@@ -1,0 +1,33 @@
+[package]
+name = "drivesalvage-ecc"
+description = "Reed-Solomon error-correction data for disc images: sidecar files and augmented images (create, verify, repair), and dvdisaster RS01/RS03 ecc files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): GNU ddrescue mapfiles (erasure positions).
+drivesalvage-image = { path = "../image" }
+# MIT OR Apache-2.0; already in the workspace lock (zbus). Image digests.
+sha2 = "0.10"
+# MIT OR Apache-2.0 (RustCrypto, same family as sha2). dvdisaster md5 sums.
+md-5 = "0.10"
+# MIT OR Apache-2.0
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# MIT OR Apache-2.0
+serde_json = "1"
+
+# The GF(2^8) multiply-accumulate kernel has an AVX2 path that needs `unsafe`
+# (std::arch intrinsics), confined to `src/simd.rs`, which opts in with
+# `#![allow(unsafe_code)]`. Everywhere else in the crate `unsafe` is denied.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"

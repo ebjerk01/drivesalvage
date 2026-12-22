@@ -1,0 +1,44 @@
+[package]
+name = "drivesalvage-formats"
+description = "Optical disc image formats for drivesalvage: disc layout model, CUE/BIN, ISO, CloneCD CCD/IMG/SUB, CHD, MDS/MDF, NRG, CDI, container formats (DMG, VHD, VHDX, ISZ, AaruFormat), redumper import, redump-style hashes and DATs, conversion with a report of every lossy step"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesalvage-cdsector = { path = "../cdsector" }
+# MIT OR Apache-2.0
+serde = { version = "1", features = ["derive"] }
+# BSD-3-Clause, pure Rust: the CHD container, map and codecs (zlib, LZMA, Huffman,
+# FLAC, the CD codecs, zstd), read and write.
+chd = { version = "0.4", features = ["encode", "verify_block_crc"] }
+# Container formats (formats-b): all pure Rust.
+# MIT OR Apache-2.0
+crc32fast = "1"
+# MIT OR Apache-2.0
+md-5 = "0.10"
+# MIT OR Apache-2.0
+sha1 = "0.10"
+# MIT OR Apache-2.0 (miniz_oxide backend, pure Rust)
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# MIT OR Apache-2.0 (default backend libbz2-rs-sys, pure Rust)
+bzip2 = "0.6"
+# MIT OR Apache-2.0
+lzfse_rust = "0.2"
+# MIT
+lzma-rs = "0.3"
+# AaruFormat FLAC and Zstandard blocks (both already in the tree through chd), pure
+# Rust. Apache-2.0
+claxon = "0.4"
+# MIT
+zrip = "0.8"
+
+[dev-dependencies]
+drivesalvage-discfs = { path = "../discfs" }
+# MIT OR Apache-2.0
+serde_json = "1"
+
+[lints]
+workspace = true

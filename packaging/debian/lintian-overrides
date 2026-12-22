@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# drivesalvage is not uploaded to Debian; there is no ITP bug to close.
+drivesalvage: initial-upload-closes-no-bugs
+# The match is the Rust crate unsafe-libyaml (a translation of libyaml to
+# Rust, used by serde_yaml for the community database); there is no bundled C
+# libyaml and nothing to link against instead.
+drivesalvage: embedded-library libyaml [usr/bin/drivesalvage]
+drivesalvage: embedded-library libyaml [usr/bin/drivesalvage-ui]
+# The udev rules match device classes (optical drives, FireWire AV/C units,
+# vhba_ctl) by subsystem and attributes, not by modalias; there is no
+# hardware list to announce.
+drivesalvage: appstream-metadata-missing-modalias-provide usr/lib/udev/rules.d/70-drivesalvage.rules

@@ -1,0 +1,227 @@
+# SPDX-License-Identifier: CC0-1.0
+# Publicly documented firmware defects. Seed data; every entry cites the
+# vendor's advisory or press coverage of it.
+schema: 1
+
+failure_modes:
+  - id: crucial-m4-5184-hours
+    title: "Crucial m4: unresponsive after 5,184 power-on hours"
+    models: ["M4-CT*M4SSD*"]
+    affected_firmware: ["0001", "0002", "0009"]
+    fixed_firmware: ["0309"]
+    trigger:
+      power_on_hours: 5184
+    severity: warning
+    symptoms:
+      - The drive stops responding about once an hour after 5,184 power-on hours.
+      - Blue screens or freezes; the drive works again after a restart.
+    explanation: >-
+      Crucial's 0309 release notes describe an incorrect response to a SMART
+      counter that makes the m4 unresponsive after 5,184 hours of power-on
+      time. The data is not affected.
+    recoverable: >-
+      Everything: the defect makes the drive hang, it does not lose data. A
+      power cycle brings it back for about an hour.
+    next_step: >-
+      Back up or image the drive in short sessions (power-cycle when it hangs),
+      then update the firmware with Crucial's tool, outside drivesalvage.
+    seed: true
+    confidence: high
+    sources:
+      - url: https://www.storagereview.com/news/crucial-m4-0309-firmware-update-for-5200-hour-bug-released
+        title: "StorageReview: Crucial m4 0309 firmware update for 5200 hour bug released"
+        kind: press
+        accessed: 2026-12-22
+      - url: https://www.anandtech.com/show/5424
+        title: "AnandTech: Crucial provides a firmware update for m4 to fix the BSOD issue"
+        kind: press
+        accessed: 2026-12-22
+
+  - id: intel-320-8mb
+    title: "Intel SSD 320: capacity drops to 8 MB after a power loss"
+    models: ["INTEL SSDSA2??*G3*", "INTEL SSDSA1??*G3*"]
+    fixed_firmware: ["4PC10362"]
+    severity: warning
+    symptoms:
+      - After an unexpected power loss the drive reports a capacity of 8 MB.
+      - The serial number field reads BAD_CTX followed by an error code.
+    explanation: >-
+      Intel confirmed that the SSD 320 can enter a "Bad Context" state after an
+      unexpected power loss, reporting 8 MB and a BAD_CTX serial; firmware
+      4PC10362 (August 2011) prevents it. Intel support later described the
+      8 MB state as the drive's generic fail-safe for other faults too.
+    recoverable: >-
+      While the drive still shows its normal identity, everything. Once it is
+      in the 8 MB state the data is not reachable with standard commands, and
+      the firmware update does not bring it back.
+    next_step: >-
+      Image or back up the drive now, then update to 4PC10362 or later with
+      Intel's (Solidigm's) tool, outside drivesalvage. Avoid hard power cuts.
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://www.tomshardware.com/uk/news/intel-320-ssd-bug-8mb-firmware,13250.html
+        title: "Tom's Hardware: Intel releases new SSD firmware to fix 8 MB bug"
+        kind: press
+        accessed: 2026-12-22
+      - url: https://community.intel.com/t5/Solid-State-Drives/Intel-320-Series-SSD-BAD-CTX-with-current-firmware/td-p/491071
+        title: "Intel community: Intel 320 Series SSD BAD_CTX with current firmware"
+        kind: forum
+        accessed: 2026-12-22
+
+  - id: hpe-sas-ssd-32768-hours
+    title: "HPE SAS SSDs: fail at 32,768 power-on hours (firmware before HPD8)"
+    models: ["*MO0400JFFCF*", "*MO0800JFFCH*", "*MO1600JFFCK*", "*MO3200JFFCL*"]
+    affected_firmware: ["HPD0", "HPD1", "HPD2", "HPD3", "HPD4", "HPD5", "HPD6", "HPD7"]
+    fixed_firmware: ["HPD8"]
+    trigger:
+      power_on_hours: 32768
+    severity: critical
+    symptoms:
+      - The drive fails at 32,768 power-on hours (3 years, 270 days, 8 hours).
+      - Drives installed together fail at about the same time.
+    explanation: >-
+      HPE's advisory: certain HPE SAS SSDs with firmware older than HPD8 fail
+      at 32,768 power-on hours, and after that neither the SSD nor its data can
+      be recovered. A separate defect (40,000 hours) has its own, different
+      firmware fix. Only the MSA models HPE named are listed here; check HPE's
+      advisory for the full model list.
+    recoverable: >-
+      Everything until the trigger; nothing after it, according to HPE.
+    next_step: >-
+      Copy the data off now if the trigger is close, then apply HPE's HPD8
+      firmware (outside drivesalvage). Check every drive of the same batch.
+    seed: true
+    confidence: high
+    sources:
+      - url: https://www.hpe.com/us/en/services/sas-ssd-advisory.html
+        title: "HPE SAS SSD remediation guide"
+        kind: vendor
+        accessed: 2026-12-22
+      - url: https://www.theregister.co.uk/2019/11/25/hpe_ssd_32768/
+        title: "The Register: HPE SSDs fail at 32,768 hours"
+        kind: press
+        accessed: 2026-12-22
+
+  - id: seagate-7200-11-bsy
+    title: "Seagate Barracuda 7200.11 family: firmware that can lock the drive at power-on"
+    models: ["ST3500320AS", "ST3500620AS", "ST3500820AS", "ST3640330AS", "ST3640530AS", "ST3750330AS", "ST3750630AS", "ST31000340AS"]
+    affected_firmware: ["AD14", "SD15", "SD16", "SD17", "SD18", "SD19", "SD81"]
+    fixed_firmware: ["SD1A"]
+    severity: warning
+    symptoms:
+      - The drive is not detected after a power-on, or reports zero capacity.
+      - The data is intact but unreachable.
+    explanation: >-
+      Seagate published firmware SD1A for these models; recovery labs
+      describe the defect it fixes as a power-on initialisation bug that
+      leaves the drive busy (BSY) or reporting no capacity. Press reports say
+      an early SD1A release itself bricked some 500 GB drives and was pulled.
+    recoverable: >-
+      While the drive still identifies normally: everything. Once locked, the
+      data is intact but needs a terminal-level unlock by a lab or an
+      experienced user.
+    next_step: >-
+      Image the drive now while it identifies; then update with Seagate's
+      current firmware for the model (back up first, as Seagate itself warns).
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://www.seagate.com/gb/en/support/kb/firmware-update-for-st3500320as-st3500620as-st3500820as-st3640330as-st3640530as-st3750330as-st3750630as-st31000340as-207951en/
+        title: "Seagate KB 207951: Firmware update for ST3500320AS ... ST31000340AS"
+        kind: vendor
+        accessed: 2026-12-22
+      - url: https://www.tomshardware.com/news/seagate-firmware-7200.11-drives-bricking,6885.html
+        title: "Tom's Hardware: Seagate employee explains firmware debacle"
+        kind: press
+        accessed: 2026-12-22
+      - url: https://rossmanngroup.com/services/data-recovery/hdd/seagate-barracuda-7200-11
+        title: "Seagate Barracuda 7200.11 (recovery lab article)"
+        kind: lab
+        accessed: 2026-12-22
+
+  - id: samsung-990-pro-health
+    title: "Samsung 990 PRO: rapid health (percentage used) decline on early firmware"
+    models: ["Samsung SSD 990 PRO*"]
+    fixed_firmware: ["1B2QJXD7", "4B2QJXD7", "7B2QJXD7"]
+    severity: warning
+    symptoms:
+      - The drive's health value drops (percentage used rises) far faster than the data written explains.
+    explanation: >-
+      Samsung released firmware 1B2QJXD7 in February 2023 to stop an abnormally
+      fast decline of the 990 PRO's health value. The fix stops further decline
+      but does not reset values already lost. Later revisions listed here come
+      from Samsung community reports.
+    recoverable: >-
+      Everything: the defect wears the health counter, not the data. A drive
+      that already shows heavy wear may be a warranty case.
+    next_step: >-
+      Back up, then update the firmware with Samsung's tool (outside
+      drivesalvage); compare the percentage-used value over time.
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://www.sammobile.com/news/samsung-990-pro-update-addresses-ssd-rapid-health-decline/
+        title: "SamMobile: Samsung 990 Pro update addresses SSD rapid health decline"
+        kind: press
+        accessed: 2026-12-22
+      - url: https://us.community.samsung.com/t5/Monitors-and-Memory/Samsung-990-PRO-2TB-Performance-Degradation-After-7B2QJXD7/td-p/3391351
+        title: "Samsung community: 990 PRO 2TB after 7B2QJXD7"
+        kind: forum
+        accessed: 2026-12-22
+
+  - id: samsung-980-pro-health
+    title: "Samsung 980 PRO: health decline and read-only failures on early firmware"
+    models: ["Samsung SSD 980 PRO*"]
+    fixed_firmware: ["5B2QGXA7"]
+    severity: warning
+    symptoms:
+      - The health value drops quickly; some drives switch to read-only mode.
+    explanation: >-
+      Samsung's firmware 5B2QGXA7 for the 980 PRO addressed failing and
+      rapidly wearing drives (reported in coverage of the later 990 PRO fix).
+    recoverable: >-
+      A drive in read-only mode still reads: image it. Otherwise everything.
+    next_step: >-
+      Image or back up first; then update the firmware with Samsung's tool,
+      outside drivesalvage.
+    seed: true
+    confidence: low
+    sources:
+      - url: https://www.sammobile.com/news/samsung-990-pro-update-addresses-ssd-rapid-health-decline/
+        title: "SamMobile: Samsung 990 Pro update addresses SSD rapid health decline"
+        kind: press
+        accessed: 2026-12-22
+
+identities:
+  - id: intel-320-bad-ctx
+    kind: failure_state
+    match:
+      serial: ["BAD_CTX*"]
+      capacity_max_bytes: 16777216
+    severity: critical
+    meaning: >-
+      The drive reports a serial number starting with BAD_CTX and a capacity
+      of about 8 MB: an Intel SSD 320 (or a relative) in its "Bad Context"
+      fail-safe state.
+    recoverable: >-
+      The data is not reachable with standard commands in this state, and
+      Intel's firmware fix does not bring it back; recovery needs a specialist
+      lab.
+    next_step: >-
+      Power the drive off and contact a recovery lab if the data matters.
+    do_not:
+      - >-
+        Do not apply the firmware update or secure erase to get the drive
+        working again: that reinitialises it and the data is gone.
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://www.tomshardware.com/uk/news/intel-320-ssd-bug-8mb-firmware,13250.html
+        title: "Tom's Hardware: Intel releases new SSD firmware to fix 8 MB bug"
+        kind: press
+        accessed: 2026-12-22
+      - url: https://community.solidigm.com/t5/solid-state-drives-nand/intel-320-series-ssd-300gb-with-latest-firmware-4pc10362-8mb-bug/m-p/20864
+        title: "Solidigm community: Intel 320 with 4PC10362 showing the 8MB bug"
+        kind: forum
+        accessed: 2026-12-22

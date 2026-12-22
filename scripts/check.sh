@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Local and CI gate: formatting, lints, tests, and a guard against committed blobs.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Blob guard: tracked files must not be firmware/images or larger than 512 KiB.
+# Outside a git checkout (e.g. a synced copy on a build host) fall back to find.
+list_files() {
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git ls-files -z
+  else
+    find . \( -path ./target -o -path ./.git \) -prune -o -type f -printf '%P\0'
+  fi
+}
+bad=0
+while IFS= read -r -d '' f; do
+  case "$f" in
+    LICENSE) continue ;;
+  esac
+  if [[ "$f" =~ \.(bin|rom|img|iso|dd|e01|fw|hex|mapfile)$ ]]; then
+    echo "blob guard: forbidden file type: $f"; bad=1
+  fi
+  size=$(wc -c <"$f")
+  if (( size > 524288 )); then
+    echo "blob guard: file over 512 KiB: $f ($size bytes)"; bad=1
+  fi
+done < <(list_files)
+(( bad == 0 )) || exit 1
+
+# Provenance guard: every non-test source file names what it was written from.
+scripts/check-provenance.sh
+
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# Licences of all dependencies (deny.toml; offline, well under a second) and
+# REUSE compliance (REUSE.toml). Skipped with a note when the tool is missing;
+# CI installs both.
+if cargo deny --version >/dev/null 2>&1; then
+  cargo deny --offline check licenses
+else
+  echo "check.sh: cargo-deny not installed (cargo install --locked cargo-deny); licence check skipped"
+fi
+if command -v reuse >/dev/null 2>&1; then
+  reuse lint --quiet || { reuse lint | tail -30; exit 1; }
+else
+  echo "check.sh: reuse not installed (pipx install reuse); REUSE check skipped"
+fi
+echo "check.sh: all green"

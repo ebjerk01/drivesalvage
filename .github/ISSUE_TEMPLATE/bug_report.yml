@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Security problems (anything that could write to a
+        device without being asked, or let a disc or image harm the system) go
+        to SECURITY.md instead, privately:
+        https://github.com/ebjerk01/drivesalvage/security/advisories/new
+
+        **Privacy:** do not attach disc images, disk images or recovered files
+        that contain personal data. Logs list file names and device serial
+        numbers; look through them and remove what you do not want to share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps or command line
+      description: The exact command (with --json if it helps), or the app page and the buttons you used.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: drivesalvage version
+      description: Output of `drivesalvage --version` (the app shows it under About).
+      placeholder: drivesalvage 1.0.0-rc1 (commit ...)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Ubuntu 26.04, Debian 13, ...
+    validations:
+      required: true
+  - type: input
+    id: drive
+    attributes:
+      label: Drive and medium
+      description: |
+        Drive vendor, model and firmware (`drivesalvage optical identify /dev/srN`
+        or `drivesalvage identify /dev/sdX` shows them; leave out the serial
+        number), how it is connected (SATA, USB bridge, ...) and the medium
+        (CD-R, DVD+R DL, BD-R, HDD, SSD, USB stick, ...).
+  - type: textarea
+    id: log
+    attributes:
+      label: Work log or error output
+      description: |
+        The job's `worklog.txt` (app: Work log page, folder button) or the
+        terminal output. For disk rescue, the case log helps too. Remove
+        personal file names if you want to.
+      render: text

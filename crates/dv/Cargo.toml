@@ -1,0 +1,20 @@
+[package]
+name = "drivesalvage-dv"
+description = "DV (IEC 61834 / SMPTE 314M 25 Mbit/s) and HDV tape capture for drivesalvage: DIF stream parsing, frame assembly from FireWire, scene splitting, multi-pass dropout recovery, raw DV / DV-AVI type 2 (OpenDML) / M2T writers, optional MP4 conversion through ffmpeg, and a synthetic tape for the simulated camcorder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): Effect and Policy.
+drivesalvage-core = { path = "../core" }
+# GPL-3.0-or-later (this workspace): FireWire bus, AV/C control, simulated camcorder.
+drivesalvage-firewire = { path = "../firewire" }
+# MIT OR Apache-2.0; already used by the workspace.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "drivesalvage-transport"
+description = "Read-only, allow-listed ATA (via SAT) and NVMe admin passthrough for drivesalvage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesalvage-core = { path = "../core" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+# This crate cannot inherit the workspace's `unsafe_code = "forbid"`: the ioctl calls
+# need `unsafe`, confined to `src/sys.rs`, which opts in with `#![allow(unsafe_code)]`.
+# Everywhere else in the crate `unsafe` is denied.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"

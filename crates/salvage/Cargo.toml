@@ -1,0 +1,18 @@
+[package]
+name = "drivesalvage-salvage"
+description = "Partial recovery of damaged photo, image and media files (drivesalvage)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# MIT OR Apache-2.0; already used by the workspace. Report types.
+serde = { version = "1", features = ["derive"] }
+# MIT OR Zlib OR Apache-2.0; pure Rust. zlib inflate (PNG IDAT) and deflate
+# (the preview PNGs we write).
+miniz_oxide = "0.8"
+
+[lints]
+workspace = true

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "drivesalvage-ui"
+description = "Native optical disc backup desktop application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesalvage = { path = "../cli" }
+drivesalvage-audio = { path = "../audio" }
+drivesalvage-core = { path = "../core" }
+drivesalvage-diag = { path = "../diag" }
+drivesalvage-dsr = { path = "../dsr" }
+drivesalvage-ecc = { path = "../ecc" }
+drivesalvage-image = { path = "../image" }
+drivesalvage-salvage = { path = "../salvage" }
+drivesalvage-transport = { path = "../transport" }
+gtk = { package = "gtk4", version = "0.9", features = ["v4_10"] }
+adw = { package = "libadwaita", version = "0.7", features = ["v1_5"] }
+async-channel = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Local time for job folder names and work-log timestamps (Unlicense OR MIT).
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+sha2 = "0.10"
+zbus = "4"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+drivesalvage-vdrive = { path = "../vdrive" }
+drivesalvage-master = { path = "../master" }

@@ -1,0 +1,21 @@
+[package]
+name = "drivesalvage-merge"
+description = "Multi-pass merge engine for optical recovery: sample store, C2-weighted voting, verified candidate search"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): GNU ddrescue mapfile model and writer.
+drivesalvage-image = { path = "../image" }
+# GPL-3.0-or-later (this workspace): ECMA-130 EDC/ECC check and repair for CdCheck.
+drivesalvage-cdsector = { path = "../cdsector" }
+# MIT OR Apache-2.0; already used by the workspace. Report and summary JSON only.
+serde = { version = "1", features = ["derive"] }
+# MIT OR Apache-2.0; already used by the workspace.
+serde_json = "1"
+
+[lints]
+workspace = true

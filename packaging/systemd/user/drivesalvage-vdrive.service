@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# drivesalvage virtual optical drives: the per-user vdrive daemon.
+#
+# Brings back the virtual drives and data views of the last session at login
+# (the list is in $XDG_STATE_HOME/drivesalvage/vdrive-state.json).
+# Install to /usr/lib/systemd/user/ (or ~/.config/systemd/user/), then, as the
+# user who wants it:  systemctl --user enable --now drivesalvage-vdrive.service
+# Without the unit, `drivesalvage vdrive mount` starts the daemon on demand.
+
+[Unit]
+Description=drivesalvage virtual optical drives
+Documentation=man:drivesalvage(1) https://github.com/ebjerk01/drivesalvage/blob/main/docs/VDRIVE.md
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/drivesalvage vdrive daemon
+# SIGTERM stops it cleanly: the drives are removed and kept in the state file.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+# Exit status 1 means a refusal (another daemon already runs, no vhba): do not
+# loop on it. Restart only after a crash.
+Restart=on-abnormal
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

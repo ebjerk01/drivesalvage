@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Feature request
+description: Suggest an improvement or a new feature
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: The problem or task, in your own words. What do you use today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could drivesalvage help?
+  - type: markdown
+    attributes:
+      value: |
+        drivesalvage does not decrypt or remove copy protection (CSS, AACS,
+        BD+, CPRM), does not bypass drive passwords or encryption, and does not
+        ship vendor firmware. Requests for those will be closed. Write
+        features stay opt-in; see docs/SAFETY.md.

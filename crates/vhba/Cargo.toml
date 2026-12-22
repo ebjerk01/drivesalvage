@@ -1,0 +1,45 @@
+[package]
+name = "drivesalvage-vhba"
+description = "System virtual optical drives for drivesalvage: the vdrive MMC engine behind the Linux vhba kernel module (a real /dev/srN), a user daemon for several drives, and read-only data mounts through FUSE and udisks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): the MMC target engine every command goes to.
+drivesalvage-vdrive = { path = "../vdrive" }
+# GPL-3.0-or-later (this workspace): image formats and the disc layout.
+drivesalvage-formats = { path = "../formats" }
+# GPL-3.0-or-later (this workspace): .dsr projects (resolved image and mapfile).
+drivesalvage-dsr = { path = "../dsr" }
+# GPL-3.0-or-later (this workspace): the stop flag for SIGINT/SIGTERM/SIGHUP.
+drivesalvage-image = { path = "../image" }
+# MIT OR Apache-2.0; already used by the workspace. Control protocol and state.
+serde = { version = "1", features = ["derive"] }
+# MIT OR Apache-2.0; already used by the workspace.
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# MIT OR Apache-2.0; already used by the workspace. The vhba identity ioctl.
+libc = "0.2"
+# Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; already used by the
+# workspace. poll(2) and setsid(2) without unsafe code.
+rustix = { version = "1", default-features = false, features = ["std", "event", "process"] }
+# MIT. Pure-Rust FUSE (no libfuse; mounts through fusermount3) for data mounts.
+fuser = { version = "0.23", default-features = false }
+# MIT. D-Bus client for udisks2 Loop.Setup and Filesystem.Mount; already used by
+# drivesalvage-ui.
+zbus = "4"
+
+# This crate cannot inherit the workspace's `unsafe_code = "forbid"`: the vhba
+# identity ioctl needs `unsafe`, confined to `src/sys.rs`, which opts in with
+# `#![allow(unsafe_code)]`. Everywhere else in the crate `unsafe` is denied.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"

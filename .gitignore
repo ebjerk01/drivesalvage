@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+/target
+# agent notes stay local
+CLAUDE.md
+# never commit drive data or firmware
+*.img
+*.bin
+*.rom
+*.iso
+*.dd
+*.e01
+*.mapfile
+dumps/
+# release output (scripts/release.sh)
+/dist

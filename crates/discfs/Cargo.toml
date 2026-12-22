@@ -1,0 +1,20 @@
+[package]
+name = "drivesalvage-discfs"
+description = "Damage-aware ISO 9660 / Joliet / Rock Ridge and UDF reader for optical disc images (drivesalvage)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesalvage-image = { path = "../image" }
+# MIT OR Apache-2.0
+serde = { version = "1", features = ["derive"] }
+# MIT OR Apache-2.0
+serde_json = "1"
+# MIT OR Apache-2.0; pure Rust. HFS+ names (stored decomposed) shown as NFC.
+unicode-normalization = "0.1"
+
+[lints]
+workspace = true

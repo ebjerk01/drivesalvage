@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- drivesalvage application icon: an optical disc with a first-aid badge.
+     Original artwork drawn for this project. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="face" x1="16" y1="16" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f6f5f4"/>
+      <stop offset="0.35" stop-color="#c0bfbc"/>
+      <stop offset="0.5" stop-color="#99c1f1"/>
+      <stop offset="0.65" stop-color="#dc8add"/>
+      <stop offset="0.8" stop-color="#deddda"/>
+      <stop offset="1" stop-color="#9a9996"/>
+    </linearGradient>
+  </defs>
+  <!-- shadow -->
+  <circle cx="62" cy="66" r="52" fill="#000000" fill-opacity="0.15"/>
+  <!-- disc -->
+  <circle cx="62" cy="62" r="52" fill="url(#face)" stroke="#77767b" stroke-width="2"/>
+  <circle cx="62" cy="62" r="40" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>
+  <circle cx="62" cy="62" r="30" fill="none" stroke="#ffffff" stroke-opacity="0.25" stroke-width="1.5"/>
+  <!-- hub and hole -->
+  <circle cx="62" cy="62" r="16" fill="#deddda" stroke="#9a9996" stroke-width="2"/>
+  <circle cx="62" cy="62" r="7" fill="#ffffff" stroke="#77767b" stroke-width="2"/>
+  <!-- a scratch -->
+  <path d="M 28 44 Q 40 30 58 24" fill="none" stroke="#5e5c64" stroke-opacity="0.6" stroke-width="2" stroke-linecap="round"/>
+  <!-- first-aid badge: white cross on green -->
+  <rect x="72" y="72" width="48" height="48" rx="10" fill="#26a269" stroke="#1b7a4e" stroke-width="2"/>
+  <path d="M 90 80 h 12 v 10 h 10 v 12 h -10 v 10 h -12 v -10 h -10 v -12 h 10 z" fill="#ffffff"/>
+</svg>

@@ -1,0 +1,11 @@
+[package]
+name = "drivesalvage-nand"
+description = "Offline raw NAND dump pipeline for drivesalvage: layouts, BCH ECC, XOR descrambling, FTL rebuild"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,32 @@
+[package]
+name = "drivesalvage-diag"
+description = "Community drive database, diagnosis and firmware identification for drivesalvage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+drivesalvage-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# YAML for the community database (db/). 0.9.34 is the final release; MIT/Apache-2.0,
+# pure Rust (unsafe-libyaml is a Rust translation of libyaml).
+serde_yaml = "0.9"
+sha2 = "0.10"
+# DEFLATE for zip members and CAB MSZIP folders (MIT/Zlib/Apache-2.0, pure Rust).
+miniz_oxide = "0.8"
+# LZX folders of CAB files (MIT, pure Rust).
+lzxd = "0.2"
+# 7z archives (Apache-2.0, pure Rust, maintained fork of sevenz-rust);
+# decoding only, in memory (never extracts to a path).
+sevenz-rust2 = { version = "0.29", default-features = false }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# Tests build 7z archives to carve.
+sevenz-rust2 = { version = "0.29", default-features = false, features = ["compress", "util"] }

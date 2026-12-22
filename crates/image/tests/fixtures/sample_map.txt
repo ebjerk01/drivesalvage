@@ -1,0 +1,14 @@
+# Mapfile. Hand-written drivesalvage test example (canonical layout).
+# Command line: ddrescue --no-scrape /dev/sdx disk.img disk.map
+# Start time:   2026-12-01 08:00:00
+# Current time: 2026-12-01 08:42:10
+# Trimming failed blocks... (forwards)
+# current_pos  current_status  current_pass
+0x0A000000     *               1
+#      pos        size  status
+0x00000000  0x04000000  +
+0x04000000  0x00010000  *
+0x04010000  0x00000400  -
+0x04010400  0x00003C00  /
+0x04014000  0x05FEC000  +
+0x0A000000  0x16000000  ?

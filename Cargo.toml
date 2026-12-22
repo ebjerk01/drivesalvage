@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/transport", "crates/cli", "crates/image", "crates/nand", "crates/cdsector", "crates/merge", "crates/discfs", "crates/formats", "crates/dsr", "crates/vdrive", "crates/vhba", "crates/master", "crates/ui", "crates/ecc", "crates/diag", "crates/audio", "crates/burn", "crates/salvage", "crates/firewire", "crates/dv"]
+
+[workspace.package]
+version = "1.0.0-rc1"
+edition = "2021"
+rust-version = "1.93"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

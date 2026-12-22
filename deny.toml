@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/).
+#
+#   cargo deny check licenses             # offline; also run by scripts/release.sh
+#   cargo deny check licenses bans sources advisories   # advisories fetch the RustSec DB
+#
+# drivesalvage is GPL-3.0-or-later, so every dependency that ends up in the
+# shipped binaries must carry a licence that is compatible with GPL-3.0.
+# Anything not on this list fails the check and needs a maintainer decision;
+# never add an exception without recording why it is compatible.
+
+[graph]
+# The release targets: the binaries are built for Linux only.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+all-features = false
+
+[licenses]
+version = 2
+# Permissive and weak-copyleft licences compatible with GPL-3.0-or-later.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-or-later",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+    "GPL-3.0-or-later",
+    "GPL-3.0-only",
+]
+confidence-threshold = 0.9
+# The allow list names every compatible licence, not only those in use today.
+unused-allowed-license = "allow"
+
+# libbz2-rs-sys (pure-Rust bzip2, used by the bzip2 crate for DMG/CHD/ISZ
+# containers) is under the bzip2 licence: a permissive BSD-style licence
+# (redistribution with notice, no advertising clause), compatible with
+# GPL-3.0-or-later. Its notice is reproduced in THIRD-PARTY-LICENSES.md.
+[[licenses.exceptions]]
+crate = "libbz2-rs-sys"
+allow = ["bzip2-1.0.6"]
+
+[licenses.private]
+# The workspace's own crates (publish = false) are GPL-3.0-or-later and are
+# checked by the allow list like any other crate.
+ignore = false
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# Path dependencies inside the workspace have no version requirement.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[advisories]
+version = 2
+yanked = "warn"
+# Reviewed advisories, each with the reason it is accepted for now. Revisit
+# them at every release (scripts/release.sh runs the licence, ban and source
+# checks; run the advisory check by hand, it needs the network).
+ignore = []

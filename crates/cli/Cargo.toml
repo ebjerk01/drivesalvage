@@ -1,0 +1,84 @@
+[package]
+name = "drivesalvage"
+description = "Back up discs and rescue failing drives (CLI and desktop app)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesalvage-core = { path = "../core" }
+drivesalvage-transport = { path = "../transport" }
+drivesalvage-image = { path = "../image" }
+drivesalvage-nand = { path = "../nand" }
+drivesalvage-cdsector = { path = "../cdsector" }
+drivesalvage-discfs = { path = "../discfs" }
+drivesalvage-formats = { path = "../formats" }
+drivesalvage-merge = { path = "../merge" }
+drivesalvage-dsr = { path = "../dsr" }
+drivesalvage-vdrive = { path = "../vdrive" }
+drivesalvage-master = { path = "../master" }
+# GPL-3.0-or-later (this workspace): system virtual drives (vhba), data mounts.
+drivesalvage-vhba = { path = "../vhba" }
+drivesalvage-ecc = { path = "../ecc" }
+drivesalvage-diag = { path = "../diag" }
+drivesalvage-audio = { path = "../audio" }
+# GPL-3.0-or-later (this workspace): optical burning (burn).
+drivesalvage-burn = { path = "../burn" }
+drivesalvage-salvage = { path = "../salvage" }
+# GPL-3.0-or-later (this workspace): DV/HDV camcorder capture over FireWire (dv).
+drivesalvage-dv = { path = "../dv" }
+drivesalvage-firewire = { path = "../firewire" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+
+[lints]
+workspace = true
+
+# Debian package (cargo-deb): one package with the CLI, the desktop app and
+# the desktop integration. Build it with scripts/release.sh, which builds both
+# binaries with the git commit embedded and generates the man pages first.
+[package.metadata.deb]
+name = "drivesalvage"
+maintainer = "ebjerk01 <34366180+ebjerk01@users.noreply.github.com>"
+copyright = "The drivesalvage contributors"
+license-file = ["../../packaging/debian/copyright", "0"]
+changelog = "../../packaging/debian/changelog"
+revision = "1"
+section = "utils"
+priority = "optional"
+extended-description = """\
+drivesalvage backs up CDs, DVDs and Blu-ray discs, including scratched and \
+failing ones, into recovery projects that resume after an interruption and \
+keep every read attempt. It retries damaged areas over several passes and \
+drives, shows which files are intact or damaged and copies them out, rescues \
+failing hard disks, SSDs and USB sticks with a GNU ddrescue compatible \
+mapfile, converts and verifies disc images, protects archives with \
+error-correction data and rips audio CDs securely. It is read-only by \
+default and does not remove copy protection. This package contains the \
+command-line tool drivesalvage and the GTK4 desktop app drivesalvage-ui."""
+depends = "$auto"
+recommends = "udisks2, fuse3"
+suggests = "vhba-dkms, gddrescue, testdisk, dvdisaster"
+assets = [
+    ["target/release/drivesalvage", "usr/bin/", "755"],
+    ["target/release/drivesalvage-ui", "usr/bin/", "755"],
+    ["../../packaging/linux/org.drivesalvage.Backup.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/org.drivesalvage.Backup.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../packaging/icons/org.drivesalvage.Backup.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../packaging/icons/org.drivesalvage.Backup-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/", "644"],
+    ["../../dist/gen/drivesalvage.1.gz", "usr/share/man/man1/", "644"],
+    ["../../dist/gen/drivesalvage-ui.1.gz", "usr/share/man/man1/", "644"],
+    ["../../packaging/completions/drivesalvage.bash", "usr/share/bash-completion/completions/drivesalvage", "644"],
+    ["../../packaging/completions/_drivesalvage", "usr/share/zsh/vendor-completions/", "644"],
+    ["../../packaging/completions/drivesalvage.fish", "usr/share/fish/vendor_completions.d/", "644"],
+    ["../../packaging/udev/70-drivesalvage.rules", "usr/lib/udev/rules.d/", "644"],
+    ["../../packaging/systemd/user/drivesalvage-vdrive.service", "usr/lib/systemd/user/", "644"],
+    ["../../packaging/debian/lintian-overrides", "usr/share/lintian/overrides/drivesalvage", "644"],
+    ["../../README.md", "usr/share/doc/drivesalvage/", "644"],
+    ["../../dist/gen/changelog.gz", "usr/share/doc/drivesalvage/", "644"],
+    ["../../dist/gen/THIRD-PARTY-LICENSES.md.gz", "usr/share/doc/drivesalvage/", "644"],
+    ["../../docs/*.md", "usr/share/doc/drivesalvage/", "644"],
+]

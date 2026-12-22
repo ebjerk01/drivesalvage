@@ -1,0 +1,36 @@
+[package]
+name = "drivesalvage-burn"
+description = "Optical disc burning for drivesalvage: CD-R/RW (TAO, SAO with CD-TEXT), DVD±R/RW (DL), DVD-RAM and BD-R/RE, with read-back verification"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): MMC reply parsers, effects and policies.
+drivesalvage-core = { path = "../core" }
+# GPL-3.0-or-later (this workspace): the allow-listed transport and the burn
+# command table (allow_burn).
+drivesalvage-transport = { path = "../transport" }
+# GPL-3.0-or-later (this workspace): image formats (ISO, CUE/BIN, CloneCD).
+drivesalvage-formats = { path = "../formats" }
+# GPL-3.0-or-later (this workspace): file-system listing for per-file verify.
+drivesalvage-discfs = { path = "../discfs" }
+# MIT OR Apache-2.0; already used by the workspace. JSON reports and events.
+serde = { version = "1", features = ["derive"] }
+# MIT OR Apache-2.0 (RustCrypto, pure Rust); already in the lockfile (ui).
+# SHA-256 of each track for verification.
+sha2 = "0.10"
+
+[dev-dependencies]
+# GPL-3.0-or-later (this workspace): the writable virtual recorder every burn
+# path is tested against.
+drivesalvage-vdrive = { path = "../vdrive" }
+# GPL-3.0-or-later (this workspace): folder sources in tests.
+drivesalvage-master = { path = "../master" }
+# MIT OR Apache-2.0; already used by the workspace. Reading saved disc summaries.
+serde_json = "1"
+
+[lints]
+workspace = true

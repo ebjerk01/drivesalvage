@@ -1,0 +1,25 @@
+[package]
+name = "drivesalvage-dsr"
+description = "The .dsr native recovery project format: observation logs, manifest, resolved image, checksums"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): sample store (observation logs), merge engine, CRC-32.
+drivesalvage-merge = { path = "../merge" }
+# GPL-3.0-or-later (this workspace): GNU ddrescue mapfiles, RFC 3339 timestamps.
+drivesalvage-image = { path = "../image" }
+# GPL-3.0-or-later (this workspace): disc layout and cue sheets for BIN/CUE export.
+drivesalvage-formats = { path = "../formats" }
+# GPL-3.0-or-later (this workspace): ECMA-130 sector layout (user data of raw sectors).
+drivesalvage-cdsector = { path = "../cdsector" }
+# MIT OR Apache-2.0; already used by the workspace. Manifest and event JSON.
+serde = { version = "1", features = ["derive"] }
+# MIT OR Apache-2.0; already used by the workspace.
+serde_json = "1"
+
+[lints]
+workspace = true

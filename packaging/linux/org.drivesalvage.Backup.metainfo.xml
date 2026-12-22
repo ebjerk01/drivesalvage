@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 The drivesalvage contributors -->
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>org.drivesalvage.Backup</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Drivesalvage</name>
+  <summary>Back up discs and rescue failing drives</summary>
+  <developer id="org.drivesalvage">
+    <name>The drivesalvage contributors</name>
+  </developer>
+  <description>
+    <p>
+      Drivesalvage makes safe, verified backups of CDs, DVDs and Blu-ray discs,
+      including scratched and failing ones, and rescues data from failing hard
+      disks, SSDs and USB sticks.
+    </p>
+    <ul>
+      <li>Disc backups that resume after an interruption and keep every read attempt</li>
+      <li>Several passes and several drives for damaged discs</li>
+      <li>Shows which files are intact and which are damaged, and copies them out</li>
+      <li>Disk rescue with a GNU ddrescue compatible map file</li>
+      <li>Disc image inspection and conversion, and error-correction data for archives</li>
+    </ul>
+    <p>
+      It is read-only by default: it never writes to a disc or a drive unless you
+      ask for it explicitly. It does not remove copy protection.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.drivesalvage.Backup.desktop</launchable>
+  <icon type="stock">org.drivesalvage.Backup</icon>
+  <url type="homepage">https://github.com/ebjerk01/drivesalvage</url>
+  <url type="bugtracker">https://github.com/ebjerk01/drivesalvage/issues</url>
+  <url type="vcs-browser">https://github.com/ebjerk01/drivesalvage</url>
+  <categories>
+    <category>Utility</category>
+    <category>Archiving</category>
+  </categories>
+  <keywords>
+    <keyword>CD</keyword>
+    <keyword>DVD</keyword>
+    <keyword>backup</keyword>
+    <keyword>recovery</keyword>
+    <keyword>disc image</keyword>
+  </keywords>
+  <provides>
+    <binary>drivesalvage</binary>
+    <binary>drivesalvage-ui</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0~rc1" date="2026-12-22" type="development">
+      <description>
+        <p>First public release candidate.</p>
+      </description>
+    </release>
+  </releases>
+</component>

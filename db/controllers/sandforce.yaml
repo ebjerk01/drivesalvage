@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: CC0-1.0
+# SandForce (later Seagate/LSI) SATA controllers. Seed data from public sources.
+schema: 1
+
+controllers:
+  - id: sandforce-sf2000
+    name: SandForce SF-2000 family (SF-2281 and relatives)
+    vendor: SandForce
+    interfaces: [sata]
+    notes: >-
+      Used by many 2011-2015 SATA SSDs (OCZ, Intel 330/335/520/535, Kingston,
+      Corsair and others). The controller compresses and encrypts data
+      internally.
+    seed: true
+    confidence: low
+    sources:
+      - url: https://rossmanngroup.com/services/ssd-data-recovery/controllers/sandforce-sf-2281
+        title: "SandForce SF-2281 (recovery lab article)"
+        kind: lab
+        accessed: 2026-12-22
+
+identities:
+  - id: sandforce-200026bb
+    kind: rom_mode
+    controller: sandforce-sf2000
+    match:
+      model: ["SandForce{200026BB}*"]
+    severity: critical
+    meaning: >-
+      The drive reports the model SandForce{200026BB} and a capacity of a few
+      kilobytes: the SandForce controller did not boot its firmware and answers
+      with its fallback identity.
+    recoverable: >-
+      The data is usually still on the flash, but SandForce drives encrypt it
+      with a key held by the controller's firmware, so it can only come back
+      through the drive's own controller. Some users report that the drive came
+      back after a long power-on idle; otherwise recovery needs a specialist lab.
+    next_step: >-
+      If the data matters, stop and contact a lab that handles SandForce
+      drives. Owners report that leaving the drive powered (connected, not
+      accessed) for 20-30 minutes and power-cycling it sometimes brings it
+      back; if it does, image it at once.
+    do_not:
+      - >-
+        Do not reflash the controller or run a vendor firmware updater on it:
+        a reflash replaces the firmware that holds the encryption context of
+        your data.
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://go.docs.blancco.com/wiki/spaces/KB/pages/11635756/Drive+model+is+shown+as+SandForce+200026BB+and+capacity+of+33KB
+        title: "Blancco KB: Drive model is shown as SandForce{200026BB} and capacity of 33KB"
+        kind: vendor
+        accessed: 2026-12-22
+      - url: https://community.solidigm.com/t5/solid-state-drives-nand/sandforce-200026bb-0-0gb/m-p/7351
+        title: "Solidigm (Intel) community: SandForce 200026BB 0.0GB"
+        kind: forum
+        accessed: 2026-12-22
+      - url: https://www.ifixit.com/Answers/View/333172/OWC+SSD+sandforce+200026BB
+        title: "iFixit Answers: OWC SSD sandforce 200026BB"
+        kind: forum
+        accessed: 2026-12-22

@@ -1,0 +1,11 @@
+[package]
+name = "drivesalvage-cdsector"
+description = "Raw 2352-byte CD-ROM sector codec for drivesalvage: layout, EDC, RSPC ECC repair with C2 erasures, scrambler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

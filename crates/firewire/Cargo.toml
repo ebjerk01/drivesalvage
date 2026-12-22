@@ -1,0 +1,31 @@
+[package]
+name = "drivesalvage-firewire"
+description = "IEEE 1394 (FireWire) access for drivesalvage: AV/C tape transport control with an allow-list, IEC 61883-1 CMP connections and CIP isochronous reception through the Linux firewire-core character device, plus a simulated DV camcorder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): Effect and Policy.
+drivesalvage-core = { path = "../core" }
+# MIT OR Apache-2.0; already used by the workspace.
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# MIT OR Apache-2.0; already used by the workspace. The firewire-cdev ioctls,
+# mmap(2) and poll(2).
+libc = "0.2"
+
+# This crate cannot inherit the workspace's `unsafe_code = "forbid"`: the
+# firewire-cdev ioctls and the mmap'ed isochronous buffer need `unsafe`,
+# confined to `src/sys.rs`, which opts in with `#![allow(unsafe_code)]`.
+# Everywhere else in the crate `unsafe` is denied.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"

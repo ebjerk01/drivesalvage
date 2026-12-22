@@ -1,0 +1,444 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# Safety policy
+
+The first rule of recovery: **do not make it worse.**
+
+## Read-only by construction (v0.x)
+
+Everything below holds unless the user chooses one of the two write
+policies. Those are `Policy::WriteMedium` for burning, through `burn
+--write`, and `Policy::WriteDevice` for `write-image --write`; see
+[Burning](#burning-opt-in) and
+[Device writing](#device-writing-write-image-opt-in). Each is off by default
+and needs an explicit flag and a confirmation naming the target.
+
+- Every command the tool can send is listed in a compile-time allow-list. Each entry
+  has an `Effect` and cites the standard or spec it comes from.
+- `drivesalvage-core::Policy::ReadOnly` is the default: transports refuse any
+  command whose effect is not `Effect::Read`. `Effect::Unknown` is treated as a
+  write under every policy, and no policy permits `Effect::Write`.
+- One opt-in exception: `Effect::DriveState`, a
+  volatile drive setting that is not on the medium and not kept across a power
+  cycle (the read speed and the drive's Read Retry Count). Only
+  `Policy::ReadOnlyWithDriveState` permits it, and the CLI uses that policy only
+  with `--allow-drive-state`. See [Drive state](#drive-state-opt-in) below.
+- A vendor command enters the allow-list only after it has been shown to be read-only
+  on a sacrificial drive, and that validation is recorded in its spec.
+- Commands that look like reads but can change drive state are classified as `Write`
+  until proven otherwise. Examples are commands that trigger a background scan, a
+  self-test or a firmware-slot activation.
+
+## Working on a failing drive
+
+- Image first, then work on the image or a copy of it.
+- Images, mapfiles and case logs go on a different physical disk from the source.
+- `image` opens its source read-only (`O_RDONLY`, optionally `O_DIRECT`) and only
+  reads it. A block-device source is refused unless the operator passes
+  `--allow-device-source`, and a source in an imported ZFS pool unless
+  `--allow-zfs-member`. Both overrides are recorded in the case log.
+- `optical` sends only the MMC commands in its own allow-list
+  (`crates/transport/src/allow_mmc.rs`): reads, sense, inquiry, configuration, TOC,
+  disc and track information, MODE SENSE of pages 01h/2Ah, and READ CD. Each entry
+  is `Effect::Read` and cites MMC-6, except the three drive-state entries below.
+  Eject, medium lock, MODE SELECT (6), write, blank, format and vendor commands
+  are refused before any I/O; without `--allow-drive-state` so are speed and
+  MODE SELECT (10). READ (10/12) are
+  sent with FUA=0 (MMC-6 6.14.2.3). There is no decryption of any kind; protection
+  features are only reported.
+- Powering the drive on and off costs it life. `diagnose` and `identify` keep the
+  number of commands small.
+- `image --wait-reconnect` and `image --read-timeout` are opt-in; see
+  [Lost sources and read timeouts](#lost-sources-and-read-timeouts-opt-in).
+- SSDs that support TRIM may lose data on every power-up of the host OS (auto-mount,
+  fstrim timers). The docs will cover blocking those.
+
+## Lost sources and read timeouts (opt-in)
+
+Why: on 2026-12-19 a failing SATA SSD behind a USB 2.0 bridge (usb-storage) hung
+on one read; after Linux's 30 s SCSI command timeout the kernel reset the bridge,
+the disk dropped off the bus and the run stopped (mapfile saved). Plugged in again,
+it came back under another node name. Both options are off by default, native
+engine only, and for block-device sources only (an image file is refused).
+
+`--wait-reconnect[=S]` (default 600 s per disappearance), `--max-reconnects N`
+(default 20), `--reconnect-by-link`:
+
+- When the source goes away (ENODEV/ENXIO, an EIO after which the node or its
+  sysfs entry is gone, or a read that ends before the device's size), the read
+  that was under way is marked non-trimmed, the mapfile is saved, and the run
+  waits. Without the option the run stops exactly as before.
+- **Identity rule.** At the start the source's identity is read with the
+  allow-listed, read-only identify commands (ATA IDENTIFY DEVICE through SAT:
+  model, serial, reported capacity; NVMe Identify Controller and Namespace:
+  model, serial, namespace ID and size); no new command was added. A block device
+  is taken back only when its size equals the source's (checked first, so no
+  command goes to a disk of another size) **and** its identity is exactly the
+  same, with a non-empty serial. Node names play no part. Anything else is ignored
+  and logged once per disappearance. If the identity cannot be read at the start
+  (no SAT, not root), the run is refused unless `--reconnect-by-link`, which
+  matches the `/dev/disk/by-id` link names and size instead (weaker: some USB
+  bridges put their own serial number there); the override is in the case log.
+  Partitions are refused (only whole disks can come back).
+- While waiting, same-size disks are sent IDENTIFY (once each while the list of
+  disks does not change). Nothing else is sent to any disk.
+- Every pre-flight check runs again with the new node as the source (not mounted,
+  not in a ZFS pool unless allowed, outputs not on it, mapfile matches). A
+  refusal stops the run, as at the start. A desktop automounter that mounts the
+  reappeared disk therefore stops the run: disable automounting first.
+- The node is reopened `O_RDONLY` and refused unless it has the same size.
+- Bounds: S seconds per disappearance, N reconnects per run (the next
+  disappearance stops the run at once), Ctrl-C while waiting stops cleanly with
+  the mapfile saved.
+- Wear: after a reconnect the read that was under way counts as failed, so pass 1
+  skips ahead by the current skip size instead of going straight back to the
+  sector that hung; that area is read again only in the trimming, sweeping or
+  scraping phase.
+- The case log gets the captured identity (`source-identity`) and every step
+  (`reconnect`: lost at byte X, waiting, ignored disks, reappeared as /dev/sdX
+  with the identity matched, checks passed, resumed).
+
+`--read-timeout S` (1-3600 s):
+
+- Writes the source disk's `/sys/block/DISK/device/timeout` (the kernel's SCSI
+  command timeout, default 30 s) for the run. It is a **host setting**: nothing is
+  sent to the drive. Needs root and an sd disk (SATA, USB, UAS); NVMe has no
+  per-disk timeout and is refused.
+- **It does not prevent resets.** When a command times out the kernel still runs
+  its error handling (abort, then resets; on usb-storage that is a bridge reset),
+  and so would an SG_IO read with a short timeout. What it changes is how long a
+  hang lasts, so the engine learns of it sooner, skips past it and spends less
+  of the drive's time stuck. Pair it with `--wait-reconnect`.
+- A read that times out (ETIMEDOUT, or a failure that took at least S) is a
+  *timeout*: counted, logged (`read-timeout`), and treated like a failed read in
+  ddrescue's mapfile terms: non-trimmed while copying (pass 1 skips ahead),
+  non-scraped while trimming (so scraping tries it once more), bad while
+  scraping (retry passes read it again).
+- Restore guarantees: the old value is read first; it is written back after the
+  run on every path (finished, failed, interrupted by the first Ctrl-C, an early
+  error, a panic). After a reconnect the setting is applied to the new node and
+  that node is restored; a node that went away took its setting with it, which
+  is logged as such. Each change is a `host-setting` case-log entry. A failed
+  restore is a WARNING with the command to fix it by hand, and exit status 1.
+  Not covered: a second Ctrl-C, `kill -9`, power loss; the value then stays until
+  the disk is re-plugged or the host reboots.
+
+## Drive state (opt-in)
+
+`optical read --allow-drive-state` with `--read-speed`, `--retry-speed` and/or
+`--drive-retries` changes two volatile drive settings for the run. Implemented
+and tested against the virtual drive (`crates/vdrive`) only; **not yet run on a
+real drive** (checklist below).
+
+The allow-list (`crates/transport/src/allow_mmc.rs`) permits, under
+`Policy::ReadOnlyWithDriveState` only, with the CDB control byte zero:
+
+- **SET CD SPEED** (BBh, MMC-6 6.39): any Drive Read Speed; Drive Write Speed
+  must be FFFFh (no write setting); Rotational Control 00b; reserved bytes zero;
+  no data.
+- **SET STREAMING** (B6h, MMC-6 6.41): Type 0 only, Parameter List Length exactly
+  28 and equal to the data (one Performance Descriptor, Table 625). Either RDD = 1
+  (back to the drive's defaults) with every other byte zero, or RDD = 0 with HIE,
+  WRC, Exact, MRW and reserved bits zero, Start LBA <= End LBA, nonzero Read Size
+  and Read Time, and Write Size / Write Time equal to them.
+- **MODE SELECT (10)** (55h, MMC-6 6.11): PF = 1, SP = 0 (never saved), reserved
+  bytes zero, Parameter List Length equal to the data. The list is an all-zero
+  8-byte header (no block descriptor) and page 01h with PS = 0, byte-identical
+  to the drive's current page 01h except byte 3, the Read Retry Count, whose
+  change must lie within the drive's changeable mask. The transport reads the
+  reference itself (MODE SENSE (10) current and changeable values) in the same
+  call; a caller cannot supply a page.
+- Read-back uses read-only entries: MODE SENSE (10) pages 01h/2Ah and GET
+  PERFORMANCE (ACh, MMC-6 6.7) Type 00h nominal read performance only.
+
+Restore guarantees (`crates/cli/src/optical/drivestate.rs`):
+
+- The originals are read before any change: the nominal read speed (GET
+  PERFORMANCE) and the whole page 01h.
+- After every change the value is read back and reported (drives round
+  speeds); the report and a `.dsr` project's pass settings record requested and
+  accepted values.
+- At the end the speed goes back to the drive's default (SET CD SPEED FFFFh, or
+  SET STREAMING with RDD = 1: MMC cannot read back a speed another program
+  selected earlier) and the Read Retry Count to its original byte, after which
+  the whole page 01h must equal the original.
+- The restore runs on every path: a finished read, a read error, Ctrl-C (the
+  stop flag), an early return (e.g. a bad store) and a panic. After the read, a
+  UNIT ATTENTION is retried once; with no medium the speed restore is moot (the
+  drive drops the speed with the medium). During the read a unit attention is
+  never retried by this code, so a medium change still stops the reader.
+- A failed restore prints a WARNING and makes the exit status non-zero.
+- A second Ctrl-C quits without a restore. Both settings are volatile: the drive
+  returns to its defaults at power-off, the speed also when the disc is removed.
+- On Linux the kernel's SG_IO filter is expected to refuse these commands on the
+  read-only descriptor for a user without CAP_SYS_RAWIO (unverified); the error
+  says so. The device is never reopened for writing.
+
+### Real-drive checklist (not yet run)
+
+On a drive whose loss is acceptable first, with a good, undamaged pressed CD,
+then a DVD; root (or CAP_SYS_RAWIO):
+
+1. `drivesalvage optical identify /dev/srN --json`: note page 01h (Read Retry
+   Count, its changeable mask), page 2Ah, the Real Time Streaming feature
+   (SET CD SPEED bit).
+2. As a normal user (cdrom group), `optical read ... --allow-drive-state
+   --drive-retries 5`: expect a clear refusal naming root/CAP_SYS_RAWIO, exit
+   non-zero, nothing changed (re-run identify).
+3. As root, `--read-speed 4x --range 0..2000`: the report shows requested and
+   accepted speeds and the speed before (GET PERFORMANCE; a note if the drive
+   did not answer); the read is audibly slower; the restore line says restored;
+   identify afterwards shows the same page 01h and the default speed.
+4. `--drive-retries 0` then `--drive-retries 255` on a short range: accepted
+   value read back; page 01h after the run identical to before (identify
+   `--json` diff).
+5. `--read-speed max --retry-speed min` on the damaged photo CDs (or the JLR
+   disc range LBA 337652-337673): pass reports show the forward speed on pass 1
+   and the retry speed on later passes only.
+6. Ctrl-C once during pass 1: "interrupted", restore reported; identify shows
+   the defaults. Ctrl-C twice: no restore (documented); power-cycle the drive
+   and check identify shows the defaults again.
+7. Remove the disc during a retry pass (if the tray is not locked): the run
+   stops; the speed note says the drive dropped it with the medium; page 01h
+   restored.
+8. On a DVD: `--read-speed 2x`: SET STREAMING used, accepted speed reported,
+   restored with RDD.
+9. Keep the JSON reports and the identify diffs in the case log; record the
+   drive model and firmware in the hardware notes.
+
+## Audio ripping (`audio`)
+
+`drivesalvage audio info|rip` adds one MMC command to the allow-list:
+**READ SUB-CHANNEL (42h)**, `Effect::Read`, cited from MMC-3 r10g 5.22 (MMC-6
+no longer describes the command; drives still implement it). It returns the
+current position, the media catalog number or a track's ISRC from the Q
+sub-channel and changes nothing on the drive or the medium. The allow-list
+entry admits only SubQ=1 with formats 01h-03h, a track number only with format
+03h, and an allocation length equal to the buffer; anything else is refused
+before I/O. Every other command `audio` sends was already listed for `optical`
+(INQUIRY, GET CONFIGURATION, MODE SENSE (10) page 2Ah, READ TOC formats 0, 2
+and 5, READ CD). No speed, MODE SELECT, lock or eject command is sent; the
+drive's cache is defeated by reading sectors far away, not by drive settings.
+
+The optional AccurateRip lookup (`--accuraterip`, off by default) is the only
+network access of the tool: one HTTP GET whose URL contains only the disc ID
+(track count and two sums of track offsets, and the CDDB-style ID). No
+checksums, no drive or user data are sent. Outputs never replace existing
+files without `--force`, and an interrupted rip leaves no files behind.
+
+## Camcorders over FireWire (`dv`)
+
+`drivesalvage dv` ([DV-CAPTURE.md](DV-CAPTURE.md)) talks to DV/HDV
+camcorders through `drivesalvage-firewire`, which has its own compile-time
+allow-list (`crates/firewire/src/allow.rs`, checked by a `const` assertion)
+and a new effect class:
+
+- **`Effect::TapeMotion`** moves the tape or changes playback, or sets up
+  the camera's volatile isochronous output connection. It never records and
+  never writes to the tape or the camera's memory. Only the new policy
+  **`Policy::ReadOnlyWithTapeMotion`** permits it (with `Read`); the default
+  `ReadOnly` refuses it before any I/O. `dv list`, `dv status` and `dv info`
+  run under `ReadOnly`; `dv control`, `dv capture` and `dv recover` under
+  `ReadOnlyWithTapeMotion`, because moving the tape is what the operator
+  asked for. `dv capture --no-control` sends no transport command.
+- **Read** (AV/C STATUS / SPECIFIC INQUIRY): UNIT INFO, SUBUNIT INFO, PLUG
+  INFO, TRANSPORT STATE, TIME CODE, MEDIUM INFO, OUTPUT SIGNAL MODE (AV/C
+  General 4.2, Tape Recorder/Player Subunit 2.4); quadlet reads of the
+  configuration ROM and the output plug registers (oMPR, oPCR, IEC 61883-1);
+  isochronous reception.
+- **TapeMotion** (AV/C CONTROL to the tape subunit only, exact operands):
+  PLAY forward / forward pause / reverse / reverse pause / next frame /
+  previous frame / fastest forward / fastest reverse; WIND stop / rewind /
+  fast forward. Lock transactions on oPCR\[n\] only, changing only the
+  point-to-point count by one (and the channel when establishing the first
+  connection); allocating an isochronous channel and bandwidth at the IRM
+  (released when the device is closed).
+- **Never sent** (refused with a named reason): RECORD, INPUT SIGNAL MODE,
+  LOAD MEDIUM (eject), POWER, VENDOR-DEPENDENT, any NOTIFY, anything not
+  listed. The only bus writes are the checked AV/C frames to the FCP
+  command register and the checked oPCR lock; no other write path exists
+  (no iPCR, no configuration ROM, no other register).
+
+Outputs: a capture always creates a new project folder; recovery replaces
+frames in its own scene files in place, block by block, only with a better
+copy, and keeps everything it received in `passes/`; MP4 and AVI files are
+never overwritten (`convert --force` excepted). The work log records every
+command sent with its effect and response. **Tested against the simulated
+camcorder only; not yet run on a real camera or FireWire card.**
+
+## Virtual drives (M9)
+
+`drivesalvage vdrive` ([VDRIVE.md](VDRIVE.md)) adds devices to the system; it
+sends nothing to any real device.
+
+- **What it creates.** Each `vdrive mount` opens `/dev/vhba_ctl` once, which
+  makes the vhba kernel module add one SCSI target; closing it (unmount,
+  daemon stop, process exit, even SIGKILL) removes the target. No other device
+  node is opened for writing. A user needs explicit access to `/dev/vhba_ctl`.
+- **Direction of commands.** The bridge only *answers* commands the kernel
+  queues for the virtual target, with the `vdrive` engine. The allow-list of
+  `crates/transport` does not apply (nothing is sent), and the engine refuses
+  every command that would change its medium: write, blank, format and
+  similar commands fail with DATA PROTECT, WRITE PROTECTED. A future writable
+  virtual recorder (M10) will change only its own recording file, never the
+  image a drive was loaded with.
+- **Inputs are read only.** Images, sample stores, mapfiles and `.dsr`
+  projects are opened read-only (regular files only; a device path is
+  refused). A raw CD project is exported once to BIN/CUE in
+  `~/.cache/drivesalvage/vdrive/`; the project is not changed.
+- **Data mounts are read-only at every layer**: the FUSE file system is
+  mounted `ro,nodev,nosuid,noexec` and refuses opens for writing (EROFS); the
+  udisks2 loop device is set up read-only and mounted `ro`. An unreadable
+  sector fails with EIO and is never returned as zeros.
+- **Mounted discs.** `vdrive unmount` and `vdrive eject` refuse while the
+  drive's disc is mounted, unless `--force`.
+- **Access.** The daemon's socket is mode 0600 in a 0700 directory under
+  `$XDG_RUNTIME_DIR`; its state file is in the user's `$XDG_STATE_HOME`. It runs
+  as the user, never as root, and the systemd user unit is not enabled by
+  installation.
+- **Grey line.** Replay is faithful only: captured failures and raw sectors,
+  no invented errors, no protection-specific behaviour, no imitation of a
+  real drive's identity, and nothing that hides the drive from programs that
+  refuse virtual drives (the product is always `VIRTUAL OPTICAL`). The vendor
+  string is configurable for test isolation (`DSTEST`), not for disguise.
+## Device writing (write-image, opt-in)
+
+`write-image IMAGE --to DEVICE` writes an image to a block device. It is the
+only block-device write in drivesalvage (M10). User guide:
+[WRITE-IMAGE.md](WRITE-IMAGE.md).
+
+- **Effect and policy.** Writes and the cache flush are `Effect::WriteDevice`;
+  only `Policy::WriteDevice` permits them, and only `write-image --write`
+  chooses it, after the confirmation. The compile-time list
+  `crates/transport/src/blockdev.rs` (`BLOCK_ALLOW_LIST`) names the three
+  operations and cites SBC-4: BLOCK WRITE (`pwrite(2)`, which the sd driver
+  sends as WRITE (10)/(16), 5.40/5.42), BLOCK FLUSH (`fsync(2)`, SYNCHRONIZE
+  CACHE (10), 5.30), both WriteDevice, and BLOCK READ (READ (10)/(16),
+  5.16/5.18, Read) for the verify. No SCSI passthrough command is involved.
+- **Policy before open.** `BlockWriter::open` checks the policy before it
+  touches the path; under `ReadOnly`, `ReadOnlyWithDriveState` or
+  `WriteMedium` nothing is opened (tested). A writer can only come from that
+  call, so no write is reachable without the check.
+- **Dry run by default.** Without `--write` only system facts are read
+  (`stat`, sysfs, `/proc/self/mountinfo`, `/proc/swaps`, `lsblk`, `zpool
+  list`); the target is never opened.
+- **Gates** (each refused before any open): the image is a regular file; the
+  target is a whole, hardware-backed disk (not a partition, optical drive, loop,
+  dm, MD or zram); not read-only; removable or on USB unless
+  `--allow-fixed-disk`; no mounted filesystem on it or a partition (or, with
+  `--unmount`, unmounted through udisks after the confirmation, then every gate
+  again); no active swap; no holders (device mapper, LVM, MD, dm-crypt); not in
+  an imported ZFS pool; not the disk of `/`, `/boot`, `/boot/efi`, `/usr`,
+  `/var` or `/home`; not the disk the image file is stored on (the source is
+  never the target); the image fits. An inactive ZFS/LVM/MD/swap signature is a
+  warning.
+- **Confirmation.** `--confirm` must equal the disk's identity (serial number,
+  or `MODEL-SIZE` without one), shown with vendor, model and size by the dry
+  run; on a terminal it can be typed at a prompt instead. `--yes` never
+  replaces it.
+- **The opened descriptor is checked.** `O_RDWR | O_EXCL | O_DIRECT`: the
+  kernel refuses the exclusive open (EBUSY) while anything mounts or holds the
+  disk; then the descriptor must be a block device with the confirmed device
+  number and size, or nothing is written.
+- **Bounds.** Only bytes 0 to the image length rounded up to the logical block
+  size are written (the last block zero-padded); every request is whole,
+  aligned logical blocks inside the device, checked before the call.
+- **Stop and failure.** Ctrl-C stops between 4 MiB chunks; the written part is
+  flushed and reported as a partial, not bootable image (exit 128+N). A write
+  error is reported with its offset after a flush. A failed verify is exit 1
+  with the number of differing blocks.
+- Tested against `scsi_debug` disks only (see WRITE-IMAGE.md); not yet on a
+  real USB stick.
+
+## Burning (opt-in)
+
+`burn DEVICE IMAGE|DIR` writes optical media. `burn --blank` and `--format`
+erase them. These are the only medium writes in drivesalvage (M10). User
+guide: [BURN.md](BURN.md).
+
+- **Effect and policy.** Every command that changes a medium is
+  `Effect::WriteMedium`, and only `Policy::WriteMedium` permits it. The
+  commands are:
+  - WRITE (10)/(12), SEND CUE SHEET, SEND OPC INFORMATION;
+  - RESERVE TRACK, CLOSE TRACK/SESSION, BLANK, FORMAT UNIT, SYNCHRONIZE
+    CACHE;
+  - MODE SELECT (10) of the Write Parameters Page;
+  - write speed (SET CD SPEED, SET STREAMING).
+
+  They are listed with MMC-3/MMC-6 citations in a separate compile-time
+  table, `crates/transport/src/allow_burn.rs` (`BURN_ALLOW_LIST`). The
+  read-only tables are unchanged, so the read and drive-state paths cannot
+  reach a write entry (tested). The burn queries (READ BUFFER CAPACITY, READ
+  FORMAT CAPACITIES, GET PERFORMANCE write speeds, MODE SENSE page 05h) are
+  `Effect::Read`.
+- **Every field is checked before I/O:**
+  - block sizes and transfer lengths;
+  - the cue sheet: lead-in first, lead-out last, listed data forms, times in
+    range and not going backwards, catalog and ISRC entries;
+  - CLOSE functions 1, 2, 3, 5, 6; BLANK types; FORMAT UNIT list and format
+    types;
+  - MODE SELECT, which may change only the write fields of page 05h, within
+    the drive's own changeable mask, read just before.
+
+  A hostile-CDB fuzz loop runs in the tests.
+- **Open after confirmation.** `LinuxDevice::open_for_burning` refuses unless
+  the policy is WriteMedium. The CLI chooses that policy only with `--write`
+  and after the confirmation. Before that, the drive is open read-only.
+- **Dry run by default.** Without `--write`, only read-only queries are sent.
+- **Confirmation.** `--confirm` must equal `SERIAL:MEDIUM`, the drive's serial
+  number (or `VENDOR-PRODUCT` without one) and the medium kind. A terminal
+  prompt can be used instead; `--yes` never replaces it. After opening for
+  burning, the identity is probed again, so a swapped disc is not written.
+- **Erasing needs `--erase`.** That covers BLANK, FORMAT UNIT, and
+  overwriting a random-writable disc whose first blocks are not all zeros (a
+  read error counts as data). A finalized or appendable disc is never
+  blanked without it. Appending needs `--append-at` equal to the drive's
+  next writable address.
+- **The source is never the target.** A source that is the drive's node, or
+  that sits on a file system whose device is the drive, is refused.
+- **Stop and failure.** The stop flag is checked between WRITE commands. Track
+  at once, incremental and sequential media get a flush, a closed partial
+  track and a closed (appendable) session. Session and disc at once cannot be
+  stopped cleanly, and the result says the disc is not usable. The reported
+  state always comes from READ DISC INFORMATION afterwards.
+- **Read-back.** Verification after the burn uses only read-only commands.
+- **Testing so far.** Tested against the writable virtual recorder (in
+  process) only; nothing has been burned on a real drive yet. The hardware
+  checklist is in BURN.md.
+
+## Recovery engine read extensions (opt-in)
+
+Three commands, each in its own allow-list in
+`crates/transport/src/allow_ext.rs` that `mmc_in` never consults, each sent
+only through its own transport method, all `Effect::Read` (they return data
+and change nothing on the medium or in drive settings). Every field and the
+buffer length are checked before sending; no policy change is needed.
+
+- **FUA re-reads** (`optical read --fua-retries`, off by default): READ (12)
+  (A8h) with FUA = 1, DPO = Streaming = 0 (MMC-6 6.15, 6.14.2.3: read from the
+  medium, not the cache). FUA can make a drive first record cached data not
+  yet written; on a medium nobody writes to there is none, so the CLI sends
+  it only to ROM profiles (08h, 10h, 40h) and finalized discs (Disc Status
+  2), and refuses otherwise. Sent by `Transport::mmc_read_fua`.
+- **OmniDrive READ DISC RAW** (C0h, `optical read --omnidrive`, off by
+  default): a vendor command, sent by `Transport::mmc_vendor_in` only with
+  `VendorCommandSet::OmniDrive`, which the CLI passes only when
+  `optical::special::special_firmware()` identified OmniDrive firmware by a
+  documented read-only method (never, with the seed database). LBA addressing
+  only, descrambled DVD/BD only, reserved bits zero. Fields and sources:
+  docs/OMNIDRIVE.md. An unidentified drive never receives C0h (whose meaning
+  on other firmware is unknown).
+- **READ (16) through SG_IO** (`image --command-timeout MS`, off by default):
+  SBC-3 5.13 READ (16) (88h), RDPROTECT = DPO = FUA = 0, group 0, whole
+  512/1024/2048/4096-byte blocks, at most 65 535 per command, on an sd block
+  device opened read-only, with the SG_IO timeout set per command. Sent by
+  `Transport::scsi_read16`. A timeout leads the kernel to abort the command
+  and possibly reset the device or bridge, as a timed-out `read(2)` would.
+
+Tested against the virtual drive (FUA, OmniDrive emulation in
+`crates/vdrive/src/omnidrive.rs`) and scsi_debug (READ (16)); **not yet run on
+a real optical drive** (FUA, C0h).
+
+## Out of scope, permanently
+
+- Defeating encryption or passwords (SED/Opal, ATA security).
+- Modifying firmware or bypassing firmware signature checks.

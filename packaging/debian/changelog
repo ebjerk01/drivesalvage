@@ -1,0 +1,6 @@
+drivesalvage (1.0.0~rc1-1) unstable; urgency=medium
+
+  * First public release candidate. The upstream changelog is
+    /usr/share/doc/drivesalvage/changelog.gz.
+
+ -- ebjerk01 <34366180+ebjerk01@users.noreply.github.com>  Tue, 22 Dec 2026 12:00:00 +0000

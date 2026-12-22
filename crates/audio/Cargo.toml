@@ -1,0 +1,28 @@
+[package]
+name = "drivesalvage-audio"
+description = "Secure audio CD ripping for drivesalvage: offsets, test and copy, paranoid re-reads with C2 and voting, AccurateRip v1/v2, CD-TEXT/ISRC/MCN, pregaps and HTOA, WAV/FLAC/cue output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): MMC parsers.
+drivesalvage-core = { path = "../core" }
+# GPL-3.0-or-later (this workspace): allow-listed MMC commands.
+drivesalvage-transport = { path = "../transport" }
+# GPL-3.0-or-later (this workspace): cue sheets, CD-TEXT and Q codecs, output safety.
+drivesalvage-formats = { path = "../formats" }
+# GPL-3.0-or-later (this workspace): the per-byte vote and CRC-32.
+drivesalvage-merge = { path = "../merge" }
+# MIT OR Apache-2.0; already used by the workspace.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# GPL-3.0-or-later (this workspace): the virtual audio CD drive.
+drivesalvage-vdrive = { path = "../vdrive" }
+
+[lints]
+workspace = true

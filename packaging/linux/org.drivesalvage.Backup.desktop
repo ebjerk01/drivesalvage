@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=Drivesalvage
+GenericName=Disc Backup and Recovery
+Comment=Back up CDs and DVDs, rescue failing disks and work with disc images
+Exec=drivesalvage-ui
+Icon=org.drivesalvage.Backup
+Terminal=false
+Categories=GTK;GNOME;Utility;Archiving;
+Keywords=CD;DVD;Blu-ray;disc;backup;rescue;recovery;image;ISO;ddrescue;scratch;
+StartupNotify=true
+SingleMainWindow=true

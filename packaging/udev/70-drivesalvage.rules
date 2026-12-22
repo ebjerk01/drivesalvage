@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# drivesalvage device access. Installed to /usr/lib/udev/rules.d/; override
+# with a file of the same name in /etc/udev/rules.d/.
+#
+# The number 70 puts these rules before 73-seat-late.rules, which turns the
+# "uaccess" tag into an ACL for the user at the local desktop. Group
+# membership (cdrom, video) covers use outside the desktop session (SSH).
+#
+# What this file grants, and nothing else:
+#  - optical drives (SCSI peripheral type 4 and 5): the block node /dev/srN
+#    and its SCSI generic node /dev/sgN;
+#  - FireWire AV/C units (DV camcorders and decks) for DV tape capture;
+#  - the vhba control node, which creates drivesalvage's virtual drives.
+# It grants no access to hard disks, SSDs, USB sticks or any other storage.
+# Rescuing such disks needs root (or the disk group) on purpose.
+#
+# Stock systemd (50-udev-default.rules, 70-uaccess.rules) and vhba-dkms
+# (60-vhba-dkms.rules) already contain equivalent rules on Ubuntu 26.04 and
+# Debian 13; these repeat them for systems whose defaults lack them.
+
+ACTION=="remove", GOTO="drivesalvage_end"
+
+# Optical drives.
+SUBSYSTEM=="block", KERNEL=="sr[0-9]*", GROUP="cdrom", TAG+="uaccess"
+SUBSYSTEM=="scsi_generic", SUBSYSTEMS=="scsi", ATTRS{type}=="4|5", GROUP="cdrom", TAG+="uaccess"
+
+# FireWire AV/C units: unit spec ID 0x00a02d (1394 Trade Association),
+# software version 0x010001 (AV/C). Only these nodes, not every /dev/fw*.
+SUBSYSTEM=="firewire", ATTR{units}=="*0x00a02d:0x010001*", GROUP="video", TAG+="uaccess"
+
+# vhba control device (virtual optical drives).
+KERNEL=="vhba_ctl", SUBSYSTEM=="misc", TAG+="uaccess"
+
+LABEL="drivesalvage_end"

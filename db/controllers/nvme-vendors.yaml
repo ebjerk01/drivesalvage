@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: CC0-1.0
+# NVMe controller designers by PCI vendor ID (Identify Controller VID).
+# Seed data from the public pci.ids registry. A drive brand may put its own ID
+# in VID, so these entries only match drives that keep the designer's ID.
+schema: 1
+
+controllers:
+  - id: silicon-motion-nvme
+    name: Silicon Motion NVMe controllers (SM22xx/SM25xx)
+    vendor: Silicon Motion
+    interfaces: [nvme]
+    pci_vendor_ids: ["126f"]
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://pci-ids.ucw.cz/read/PC/126f
+        title: "pci.ids: 126f Silicon Motion, Inc."
+        kind: registry
+        accessed: 2026-12-22
+
+  - id: realtek-nvme
+    name: Realtek NVMe controllers (RTS5762/RTS5763/RTS5765 and relatives)
+    vendor: Realtek
+    interfaces: [nvme]
+    pci_vendor_ids: ["10ec"]
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://pci-ids.ucw.cz/read/PC/10ec
+        title: "pci.ids: 10ec Realtek Semiconductor Co., Ltd."
+        kind: registry
+        accessed: 2026-12-22
+
+  - id: maxio-nvme
+    name: MAXIO NVMe controllers (MAP1202 and relatives)
+    vendor: MAXIO
+    interfaces: [nvme]
+    pci_vendor_ids: ["1e4b"]
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://pci-ids.ucw.cz/read/PC/1e4b
+        title: "pci.ids: 1e4b MAXIO Technology (Hangzhou) Ltd."
+        kind: registry
+        accessed: 2026-12-22
+
+  - id: innogrit-nvme
+    name: InnoGrit NVMe controllers
+    vendor: InnoGrit
+    interfaces: [nvme]
+    pci_vendor_ids: ["1dbe"]
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://pci-ids.ucw.cz/read/PC/1dbe
+        title: "pci.ids: 1dbe INNOGRIT Corporation"
+        kind: registry
+        accessed: 2026-12-22
+
+  - id: samsung-in-house
+    name: Samsung in-house SSD controllers
+    vendor: Samsung
+    interfaces: [sata, nvme]
+    pci_vendor_ids: ["144d"]
+    model_patterns: ["Samsung SSD *", "SAMSUNG MZ*"]
+    notes: >-
+      Samsung's retail and OEM SSDs use Samsung-designed controllers; the exact
+      controller generation follows from the model.
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://pci-ids.ucw.cz/read/PC/144d
+        title: "pci.ids: 144d Samsung Electronics Co Ltd"
+        kind: registry
+        accessed: 2026-12-22

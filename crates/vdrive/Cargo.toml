@@ -1,0 +1,32 @@
+[package]
+name = "drivesalvage-vdrive"
+description = "Virtual optical drive for drivesalvage: an MMC-6 target engine over disc images, with opt-in faithful replay of captured reads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): raw sector building, analysis and ECC repair.
+drivesalvage-cdsector = { path = "../cdsector" }
+# GPL-3.0-or-later (this workspace): image formats, disc layout, subchannel.
+drivesalvage-formats = { path = "../formats" }
+# GPL-3.0-or-later (this workspace): GNU ddrescue mapfiles for replay.
+drivesalvage-image = { path = "../image" }
+# GPL-3.0-or-later (this workspace): sample stores for replay.
+drivesalvage-merge = { path = "../merge" }
+# GPL-3.0-or-later (this workspace): the in-process MMC device interface.
+drivesalvage-transport = { path = "../transport" }
+# MIT OR Apache-2.0; already used by the workspace. Summaries for JSON output.
+serde = { version = "1", features = ["derive"] }
+# MIT OR Apache-2.0; already used by the workspace. The saved disc's summary.
+serde_json = "1"
+
+[dev-dependencies]
+# GPL-3.0-or-later (this workspace): the MMC response parsers the tests check
+# every reply against.
+drivesalvage-core = { path = "../core" }
+
+[lints]
+workspace = true

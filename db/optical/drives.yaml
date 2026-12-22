@@ -1,0 +1,263 @@
+# SPDX-License-Identifier: CC0-1.0
+# Optical drives: chipsets, AccurateRip read offsets, quirks and special
+# firmware. Seed data from public sources (2026-12-22).
+schema: 1
+
+optical_chipsets:
+  - id: mediatek-mt1959
+    name: MediaTek MT1959
+    vendor: MediaTek
+    notes: >-
+      Blu-ray drive chipset used by Hitachi-LG Data Storage (HLDS) drives sold
+      under the LG and ASUS names, among them the ASUS BW-16D1HT (desktop) and
+      the LG BU40N (slim).
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://github.com/RibShark/OmniDrive
+        title: "OmniDrive README (MT1959-based HLDS drives)"
+        kind: readme
+        accessed: 2026-12-22
+      - url: https://wiki.redump.org/index.php?title=Optical_Disc_Drives:_CD_Compatibility_Technical_Details
+        title: "Redump wiki: Optical Disc Drives, CD Compatibility Technical Details"
+        kind: wiki
+        accessed: 2026-12-22
+        note: read through a mirror; the canonical wiki was unreachable that day
+
+special_firmware:
+  - id: omnidrive
+    name: OmniDrive
+    chipsets: [mediatek-mt1959]
+    detection:
+      method: none
+      why: >-
+        OmniDrive's public README and wiki document its own command, READ DISC
+        RAW (C0h), but no identity string or other read-only marker a host
+        could check; ripping tools reportedly detect it by sending its
+        commands. C0h is not on drivesalvage's allow-list, so the status
+        cannot be read.
+    capabilities:
+      - raw sector reads of CD (2352 bytes), DVD (2064) and BD (2072) through READ DISC RAW (C0h)
+      - lead-in and lead-out reads
+      - optional FUA (cache bypass) and descrambling flags
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://github.com/RibShark/OmniDrive
+        title: "OmniDrive README"
+        kind: readme
+        accessed: 2026-12-22
+      - url: https://github.com/RibShark/OmniDrive/wiki/Custom-ATAPI-Commands
+        title: "OmniDrive wiki: Custom ATAPI Commands"
+        kind: readme
+        accessed: 2026-12-22
+      - url: https://forum.makemkv.com/forum/viewtopic.php?p=207415
+        title: "MakeMKV forum: OmniDrive-related warning for Buffalo BRXL-PUS6U3B (enclosures blocking detection)"
+        kind: forum
+        accessed: 2026-12-22
+
+  - id: libredrive
+    name: LibreDrive (MakeMKV)
+    chipsets: [mediatek-mt1959]
+    detection:
+      method: none
+      why: >-
+        LibreDrive is a mode MakeMKV switches on in supported drives (some
+        need MakeMKV's patched firmware). MakeMKV documents the status it
+        shows ("Enabled", "Possible, not yet enabled", "Possible (with patched
+        firmware)") but no method another program could use, so the status
+        cannot be read.
+    capabilities:
+      - per MakeMKV, raw access to UHD/BD discs on supported drives (used by MakeMKV; drivesalvage uses none of it)
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://forum.makemkv.com/forum/viewtopic.php?p=92859
+        title: "MakeMKV forum: BW-16D1HT, Drive platform MT1959, Status: Possible (with patched firmware)"
+        kind: forum
+        accessed: 2026-12-22
+      - url: https://forum.makemkv.com/forum/viewtopic.php?p=75355
+        title: "MakeMKV forum: Custom firmware pack with LibreDrive patches"
+        kind: forum
+        accessed: 2026-12-22
+
+optical_drives:
+  - id: asus-bw-16d1ht
+    name: ASUS BW-16D1HT
+    vendor: ["ASUS"]
+    product: ["BW-16D1HT*"]
+    chipset: mediatek-mt1959
+    read_offset: 6
+    special_firmware: [omnidrive, libredrive]
+    quirks:
+      - The "BW-16D1HT PRO" is the same drive (Redump wiki).
+      - Redump lists official firmware up to 3.02 as compatible with its dumping method.
+      - C2 error pointers are reported but their accuracy is questioned on firmware 3.02 (EAC C2 test failed; DiscImageCreator issue 154); do not trust C2 alone, verify with rereads.
+      - Retries on unreadable sectors have been reported to return wrong data as if successful (firmware 3.02 and 3.10, Aaru issue 732); confirm recovered sectors with EDC/ECC or matching rereads.
+      - wodim reported blank CDs wrongly and got INVALID FIELD on READ TOC of blank media (firmware 1.01).
+    seed: true
+    confidence: medium
+    sources:
+      - url: http://www.accuraterip.com/driveoffsets.htm
+        title: "AccurateRip drive offsets: ASUS - BW-16D1HT, +6"
+        kind: registry
+        accessed: 2026-12-22
+      - url: https://wiki.redump.org/index.php?title=Optical_Disc_Drives:_CD_Compatibility_Technical_Details
+        title: "Redump wiki: HLDS Blu-ray drives"
+        kind: wiki
+        accessed: 2026-12-22
+      - url: https://forum.makemkv.com/forum/viewtopic.php?p=92859
+        title: "MakeMKV forum: BW-16D1HT drive platform MT1959"
+        kind: forum
+        accessed: 2026-12-22
+      - url: https://github.com/RibShark/OmniDrive
+        title: "OmniDrive README: BW-16D1HT firmware for desktop drives"
+        kind: readme
+        accessed: 2026-12-22
+      - url: https://github.com/saramibreak/DiscImageCreator/issues/154
+        title: "DiscImageCreator issue 154: C2 positions vs sector data on BW-16D1HT 3.02"
+        kind: forum
+        accessed: 2026-12-22
+      - url: https://github.com/aaru-dps/Aaru/issues/732
+        title: "Aaru issue 732: retries return wrong data on BW-16D1HT 3.02/3.10"
+        kind: forum
+        accessed: 2026-12-22
+      - url: https://askubuntu.com/questions/1022644/blank-cds-are-not-correctly-idd
+        title: "Ask Ubuntu: wodim on BW-16D1HT, blank CDs not identified"
+        kind: forum
+        accessed: 2026-12-22
+
+  - id: lg-bu40n
+    name: LG (HLDS) BU40N slim
+    vendor: ["HL-DT-ST"]
+    product: ["*BU40N*"]
+    chipset: mediatek-mt1959
+    read_offset: 6
+    special_firmware: [omnidrive]
+    seed: true
+    confidence: medium
+    sources:
+      - url: http://www.accuraterip.com/driveoffsets.htm
+        title: "AccurateRip drive offsets: LG Electronics - BD-RE BU40N, +6"
+        kind: registry
+        accessed: 2026-12-22
+      - url: https://github.com/RibShark/OmniDrive
+        title: "OmniDrive README: BU40N firmware for slim drives"
+        kind: readme
+        accessed: 2026-12-22
+
+  - id: lg-wh16ns40
+    name: LG (HLDS) WH16NS40
+    vendor: ["HL-DT-ST"]
+    product: ["*WH16NS40*"]
+    read_offset: 6
+    quirks:
+      - Redump lists official firmware up to 1.02 as compatible; only newer units (SVC code NS51) are the later hardware revision.
+    seed: true
+    confidence: medium
+    sources:
+      - url: http://www.accuraterip.com/driveoffsets.htm
+        title: "AccurateRip drive offsets: LG Electronics - BD-RE WH16NS40, +6"
+        kind: registry
+        accessed: 2026-12-22
+      - url: https://wiki.redump.org/index.php?title=Optical_Disc_Drives:_CD_Compatibility_Technical_Details
+        title: "Redump wiki: HLDS Blu-ray drives"
+        kind: wiki
+        accessed: 2026-12-22
+
+  - id: lg-wh16ns60
+    name: LG (HLDS) WH16NS60
+    vendor: ["HL-DT-ST"]
+    product: ["*WH16NS60*"]
+    read_offset: 6
+    seed: true
+    confidence: medium
+    sources:
+      - url: http://www.accuraterip.com/driveoffsets.htm
+        title: "AccurateRip drive offsets: LG Electronics - BD-RE WH16NS60, +6"
+        kind: registry
+        accessed: 2026-12-22
+
+  - id: lg-bh16ns40
+    name: LG (HLDS) BH16NS40
+    vendor: ["HL-DT-ST"]
+    product: ["*BH16NS40*"]
+    read_offset: 6
+    seed: true
+    confidence: medium
+    sources:
+      - url: http://www.accuraterip.com/driveoffsets.htm
+        title: "AccurateRip drive offsets: LG Electronics - BD-RE BH16NS40, +6"
+        kind: registry
+        accessed: 2026-12-22
+
+  - id: lg-gh24nsd1
+    name: LG (HLDS) GH24NSD1
+    vendor: ["HL-DT-ST"]
+    product: ["*GH24NSD1*"]
+    read_offset: 6
+    seed: true
+    confidence: medium
+    sources:
+      - url: http://www.accuraterip.com/driveoffsets.htm
+        title: "AccurateRip drive offsets: LG Electronics - DVDRAM GH24NSD1, +6"
+        kind: registry
+        accessed: 2026-12-22
+
+  - id: liteon-ihas124
+    name: Lite-On iHAS124
+    vendor: ["ATAPI", "LITE-ON", "LITEON"]
+    product: ["iHAS124*"]
+    read_offset: 6
+    quirks:
+      - AccurateRip lists it under the INQUIRY vendor ATAPI.
+    seed: true
+    confidence: medium
+    sources:
+      - url: http://www.accuraterip.com/driveoffsets.htm
+        title: "AccurateRip drive offsets: ATAPI - iHAS124, +6"
+        kind: registry
+        accessed: 2026-12-22
+
+  - id: plextor-px-760
+    name: Plextor PX-760 (A, SA, AUF)
+    vendor: ["PLEXTOR"]
+    product: ["*PX-760*"]
+    quirks:
+      - Among the Plextor drives able to read the whole lead-in of a CD (Redump wiki).
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://wiki.redump.org/index.php?title=Optical_Disc_Drives:_CD_Compatibility_Technical_Details
+        title: "Redump wiki: Good Plextors"
+        kind: wiki
+        accessed: 2026-12-22
+
+  - id: plextor-px-716
+    name: Plextor PX-716 (A, AL, SA, UF)
+    vendor: ["PLEXTOR"]
+    product: ["*PX-716*"]
+    quirks:
+      - Among the Plextor drives able to read the whole lead-in of a CD (Redump wiki).
+      - Buffalo DVM-DM16FBS and DVM-DM16U2 are rebadged PX-716 drives.
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://wiki.redump.org/index.php?title=Optical_Disc_Drives:_CD_Compatibility_Technical_Details
+        title: "Redump wiki: Good Plextors"
+        kind: wiki
+        accessed: 2026-12-22
+
+  - id: plextor-premium
+    name: Plextor Premium (PX-W5232TA)
+    vendor: ["PLEXTOR"]
+    product: ["*Premium*", "*PX-W5232TA*"]
+    quirks:
+      - Among the Plextor drives able to read the whole lead-in of a CD (Redump wiki).
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://wiki.redump.org/index.php?title=Optical_Disc_Drives:_CD_Compatibility_Technical_Details
+        title: "Redump wiki: Good Plextors"
+        kind: wiki
+        accessed: 2026-12-22

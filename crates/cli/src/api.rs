@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! In-process entry points for the desktop app: every command as a function that
+//! returns its output instead of printing it.
+//!
+//! Provenance: original code; it only dispatches to the command modules.
+//! [`run`] takes the same arguments as the `drivesalvage` binary (without the
+//! program name) and runs any command except a real `image` run, which needs a
+//! caller-owned stop flag and a progress sink: use [`image`] for that. The
+//! same allow-list, policy and safety gates apply as on the command line.
+
+use std::io::Write;
+use std::sync::atomic::AtomicBool;
+
+use crate::args::{self, Command};
+use crate::Done;
+
+/// Run one command (`identify`, `logs`, `map`, `disc`, `inspect`, `convert`,
+/// `master`, `optical`, `dsr`, `vdrive`, `cd`, `nand`, `image --dry-run`).
+pub fn run(argv: &[String]) -> Done {
+    match args::parse(argv) {
+        Ok(Command::Help) => Done::ok(args::HELP.to_owned()),
+        Ok(Command::Version) => Done::ok(format!("drivesalvage {}", crate::version_line())),
+        Ok(Command::Run(t)) => target(&t),
+        Ok(Command::MapStats(a)) => crate::map::stats(&a),
+        Ok(Command::MapCheck(p)) => crate::map::check(&p),
+        Ok(Command::Image(a)) if a.run.dry_run => {
+            crate::imaging::dry_run(&a, &drivesalvage_image::LinuxProbe::default())
+        }
+        Ok(Command::Image(_)) => Done::fail("image: use api::image for a real run"),
+        Ok(Command::NandReconstruct(a)) => crate::nand::reconstruct(&a),
+        Ok(Command::NandSynth(a)) => crate::nand::synth(&a),
+        Ok(Command::CdCheck(a)) => crate::cd::check(&a),
+        Ok(Command::Disc(a)) => crate::disc::run(&a),
+        Ok(Command::Inspect(a)) => crate::convert::inspect_cmd(&a),
+        Ok(Command::Convert(a)) => crate::convert::convert_cmd(&a),
+        Ok(Command::Master(a)) => crate::master::master_cmd(&a),
+        Ok(Command::Optical(a)) => crate::optical::run(&a),
+        Ok(Command::Dsr(a)) => crate::dsr::run(&a),
+        // A daemon or a foreground drive would serve until a signal: not here.
+        Ok(Command::Vdrive(a))
+            if a.iter().any(|w| w == "--foreground")
+                || (a.first().map(String::as_str) == Some("daemon")
+                    && !a.iter().any(|w| w == "--stop")) =>
+        {
+            Done::fail("vdrive: the daemon and --foreground do not run in-process")
+        }
+        Ok(Command::Vdrive(a)) => crate::vdrive::run(&a),
+        // No signal handlers in the caller's process: no cancel, no progress.
+        Ok(Command::Ecc(a)) => ecc(&a, &AtomicBool::new(false), &|_| {}),
+        Ok(Command::Diagnose(a)) => crate::diagnose::run_diagnose(&a),
+        Ok(Command::Firmware(a)) => crate::diagnose::run_firmware(&a),
+        Ok(Command::Db(a)) => crate::diagnose::run_db(&a),
+        Ok(Command::ImageTool(c, a)) => crate::imagetools::run(&c, &a),
+        Ok(Command::Audio(a)) if a.first().map(String::as_str) == Some("rip") => {
+            Done::fail("audio rip: use api::audio for a rip")
+        }
+        Ok(Command::Audio(a)) => crate::audio::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Dv(a))
+            if matches!(
+                a.first().map(String::as_str),
+                Some("capture" | "recover" | "convert")
+            ) =>
+        {
+            Done::fail("dv capture/recover/convert: use api::dv")
+        }
+        Ok(Command::Dv(a)) => crate::dv::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Burn(a)) => crate::burn::run(&a),
+        Ok(Command::WriteImage(a)) => crate::write_image::run(&a),
+        Err(msg) => Done {
+            out: String::new(),
+            err: msg,
+            code: 2,
+        },
+    }
+}
+
+/// `audio info|rip|verify ...` (arguments after `audio`). `stop` ends a rip
+/// cleanly (nothing is kept), like Ctrl-C on the command line. With
+/// `--progress jsonl`, `live` receives JSON Lines (`progress`, `event`); the
+/// final result is in the returned [`Done`].
+pub fn audio(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
+    use std::sync::atomic::Ordering;
+    crate::audio::run_with(argv, &|| stop.load(Ordering::Relaxed), live)
+}
+
+/// `dv list|status|control|capture|recover|convert|info|avi ...` (arguments
+/// after `dv`). `stop` ends a capture, recovery or conversion cleanly (the
+/// project is saved), like Ctrl-C on the command line. With `--progress
+/// jsonl`, `live` receives JSON Lines (`progress`, `event`); the final
+/// result is in the returned [`Done`]. For the Tape capture page.
+pub fn dv(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
+    use std::sync::atomic::Ordering;
+    crate::dv::run_with(argv, &|| stop.load(Ordering::Relaxed), live)
+}
+
+/// `image SOURCE DEST MAPFILE ...` (a real run, or a dry run). `stop` ends the
+/// run cleanly (the mapfile is saved), like the first Ctrl-C on the command
+/// line. With `--progress jsonl`, `live` receives JSON Lines (`progress`,
+/// `event`); the final result is in the returned [`Done`].
+pub fn image(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
+    let mut full = vec!["image".to_owned()];
+    full.extend_from_slice(argv);
+    match args::parse(&full) {
+        Ok(Command::Image(a)) if a.run.dry_run => {
+            crate::imaging::dry_run(&a, &drivesalvage_image::LinuxProbe::default())
+        }
+        Ok(Command::Image(a)) => {
+            crate::image_run::run(&a, &drivesalvage_image::LinuxProbe::default(), stop, live)
+        }
+        Ok(_) => Done::fail("not an image command"),
+        Err(msg) => Done {
+            out: String::new(),
+            err: msg,
+            code: 2,
+        },
+    }
+}
+
+/// `ecc create|augment|verify|repair|info ...` (the words after `ecc`) with a
+/// caller-owned stop flag (partial outputs are removed) and a progress
+/// callback (called from worker threads).
+pub fn ecc(
+    argv: &[String],
+    stop: &AtomicBool,
+    progress: &(dyn Fn(&drivesalvage_ecc::Progress) + Sync),
+) -> Done {
+    match crate::ecc::parse(argv) {
+        Ok(None) => Done::ok(args::HELP.to_owned()),
+        Ok(Some((c, common))) => {
+            let ctl = drivesalvage_ecc::Control {
+                cancel: Some(stop),
+                progress: Some(progress),
+                threads: common.threads,
+            };
+            match crate::ecc::execute(&c, &common, &ctl) {
+                Ok(d) => d,
+                Err(_) if stop.load(std::sync::atomic::Ordering::Relaxed) => {
+                    Done::fail("Cancelled; partial outputs were removed")
+                }
+                Err(e) => Done::fail(e),
+            }
+        }
+        Err(msg) => Done {
+            out: String::new(),
+            err: msg,
+            code: 2,
+        },
+    }
+}
+
+/// `identify` / `logs` on an ATA or NVMe device, returned instead of printed.
+#[cfg(target_os = "linux")]
+fn target(t: &args::Target) -> Done {
+    use crate::args::Interface;
+    use drivesalvage_transport::linux::{DeviceKind, LinuxDevice};
+
+    let kind = match t.interface {
+        Some(Interface::Ata) => DeviceKind::AtaSat,
+        Some(Interface::Nvme) => DeviceKind::Nvme,
+        None => match DeviceKind::from_path(&t.device) {
+            Some(k) => k,
+            None => {
+                return Done::fail(format!(
+                    "cannot tell whether {} is ATA or NVMe; use --type ata|nvme",
+                    t.device.display()
+                ))
+            }
+        },
+    };
+    let iface = match kind {
+        DeviceKind::AtaSat => Interface::Ata,
+        DeviceKind::Nvme => Interface::Nvme,
+        DeviceKind::Mmc => {
+            return Done::fail(format!(
+                "{} is an optical drive; use optical identify",
+                t.device.display()
+            ))
+        }
+    };
+    let mut dev = match LinuxDevice::open(&t.device, kind) {
+        Ok(d) => d,
+        Err(e) => return Done::fail(format!("cannot open {} read-only: {e}", t.device.display())),
+    };
+    let nsid = dev.nvme_namespace_id();
+    let outcome = crate::collect::execute(&mut dev, t.op, iface, nsid);
+    let (text, code) = crate::finish(t, iface, &outcome);
+    Done {
+        out: text,
+        err: String::new(),
+        code,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn target(t: &args::Target) -> Done {
+    Done::fail(format!(
+        "{}: device access is only implemented on Linux",
+        t.device.display()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+
+    fn s(a: &[&str]) -> Vec<String> {
+        a.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn usage_errors_are_code_2() {
+        assert_eq!(run(&s(&["nope"])).code, 2);
+        assert_eq!(run(&s(&["audio", "rip", "/dev/x", "-o", "d"])).code, 1);
+        assert_eq!(
+            audio(&s(&["rip"]), &AtomicBool::new(false), &mut Vec::new()).code,
+            2
+        );
+        assert_eq!(
+            image(&s(&["a"]), &AtomicBool::new(false), &mut Vec::new()).code,
+            2
+        );
+    }
+
+    #[test]
+    fn image_runs_in_process_with_jsonl_progress() {
+        let tmp = TempDir::new("api-image");
+        let data: Vec<u8> = (0..(1u32 << 18)).map(|i| (i * 7) as u8).collect();
+        std::fs::write(tmp.join("src.img"), &data).unwrap();
+        let argv = s(&[
+            tmp.join("src.img").to_str().unwrap(),
+            tmp.join("out.img").to_str().unwrap(),
+            tmp.join("out.map").to_str().unwrap(),
+            "--progress",
+            "jsonl",
+            "--allow-unverified-placement",
+        ]);
+        let mut live = Vec::new();
+        let d = image(&argv, &AtomicBool::new(false), &mut live);
+        assert_eq!(d.code, 0, "{} {}", d.out, d.err);
+        assert_eq!(std::fs::read(tmp.join("out.img")).unwrap(), data);
+        let text = String::from_utf8(live).unwrap();
+        assert!(text.lines().any(|l| l.contains("\"type\":\"progress\"")));
+        let v: serde_json::Value = serde_json::from_str(&d.out).unwrap();
+        assert_eq!(v["type"], "result");
+    }
+
+    #[test]
+    fn ecc_runs_in_process_and_long_runners_are_refused() {
+        let tmp = TempDir::new("api-ecc");
+        let data: Vec<u8> = (0..(2048u32 * 64)).map(|i| (i * 13) as u8).collect();
+        let img = tmp.join("a.iso");
+        std::fs::write(&img, &data).unwrap();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let progress = |_: &drivesalvage_ecc::Progress| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        };
+        let i = img.to_str().unwrap();
+        let d = ecc(
+            &s(&["create", i, "--redundancy", "low"]),
+            &AtomicBool::new(false),
+            &progress,
+        );
+        assert_eq!(d.code, 0, "{}", d.err);
+        assert!(tmp.join("a.iso.ecc").exists());
+        assert!(calls.load(std::sync::atomic::Ordering::Relaxed) > 0);
+        let v = run(&s(&[
+            "ecc",
+            "verify",
+            i,
+            "--ecc",
+            tmp.join("a.iso.ecc").to_str().unwrap(),
+        ]));
+        assert_eq!(v.code, 0, "{} {}", v.out, v.err);
+        // A stop that is already set cancels and leaves no output.
+        let d = ecc(
+            &s(&["create", i, "-o", tmp.join("b.ecc").to_str().unwrap()]),
+            &AtomicBool::new(true),
+            &|_| {},
+        );
+        assert_ne!(d.code, 0);
+        assert!(!tmp.join("b.ecc").exists());
+        assert_ne!(run(&s(&["vdrive", "daemon"])).code, 0);
+        assert_ne!(run(&s(&["vdrive", "mount", i, "--foreground"])).code, 0);
+    }
+}

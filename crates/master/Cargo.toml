@@ -1,0 +1,22 @@
+[package]
+name = "drivesalvage-master"
+description = "Offline disc image mastering for drivesalvage: ISO 9660 levels 1-3 with Joliet and Rock Ridge, UDF 1.02-2.60, bridge images, El Torito (BIOS and UEFI) and hybrid MBR/GPT images, with deterministic output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesalvage-cdsector = { path = "../cdsector" }
+drivesalvage-formats = { path = "../formats" }
+# MIT OR Apache-2.0
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+drivesalvage-discfs = { path = "../discfs" }
+# MIT OR Apache-2.0
+serde_json = "1"
+
+[lints]
+workspace = true

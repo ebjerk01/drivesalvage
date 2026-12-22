@@ -1,0 +1,30 @@
+[package]
+name = "drivesalvage-image"
+description = "Native ddrescue-compatible imaging engine, GNU ddrescue mapfile handling, map statistics and imaging plans for drivesalvage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# MIT OR Apache-2.0
+serde = { version = "1", features = ["derive"] }
+# MIT OR Apache-2.0
+serde_json = "1"
+# Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used only for statvfs.
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+# MIT OR Apache-2.0; already used by drivesalvage-transport. errno and O_DIRECT
+# constants, and sigaction for the stop handler in src/signal.rs.
+libc = "0.2"
+
+# This crate cannot inherit the workspace's `unsafe_code = "forbid"`: installing a
+# signal handler needs `unsafe`, confined to `src/signal.rs`, which opts in with
+# `#![allow(unsafe_code)]`. Everywhere else in the crate `unsafe` is denied.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: CC0-1.0
+# Western Digital hard disks. Seed data from public forum reports.
+schema: 1
+
+identities:
+  - id: wd-rom-model-alias
+    kind: factory_alias
+    match:
+      model: ["WDC ROM MODEL-*"]
+    severity: critical
+    meaning: >-
+      The disk reports a factory alias such as "WDC ROM MODEL-HAWK" instead of
+      its model: the drive could not load its identity and firmware modules
+      from the platters' service area (or the board's ROM does not match the
+      drive), so it falls back to the family name its ROM holds.
+    recoverable: >-
+      The user data on the platters is normally untouched. The drive cannot
+      read it until its firmware modules load, which needs service-area work
+      (a specialist tool or lab, or a matching board ROM); drivesalvage cannot
+      do that yet.
+    next_step: >-
+      Power the disk off. If the board was swapped, the original board's ROM
+      chip belongs on the replacement board. Otherwise contact a recovery lab
+      and quote the alias shown here.
+    do_not:
+      - Do not run manufacturer diagnostics that write ("write zeros", "repair").
+      - Do not swap in a donor board without moving the original ROM chip.
+    seed: true
+    confidence: low
+    sources:
+      - url: https://forum.hddguru.com/viewtopic.php?p=117759
+        title: "HDD Guru forum: WD drive identifying as WDC ROM MODEL-HAWK"
+        kind: forum
+        accessed: 2026-12-22

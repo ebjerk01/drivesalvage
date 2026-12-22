@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: CC0-1.0
+# Phison controllers. Seed data from public sources (2026-12-22); see docs/DB.md.
+schema: 1
+
+controllers:
+  - id: phison-ps3111-s11
+    name: Phison PS3111-S11 (SATA, DRAM-less)
+    vendor: Phison
+    interfaces: [sata]
+    notes: >-
+      A low-cost SATA controller used in many budget SSDs. Public recovery
+      write-ups name the Kingston A400, PNY CS900 and Patriot Burst among the
+      drives built on it, but these models also shipped with other controllers,
+      so a model string alone is only a weak hint.
+    seed: true
+    confidence: low
+    sources:
+      - url: https://rossmanngroup.com/services/ssd-data-recovery/controllers/phison-satafirm-s11
+        title: "Phison SATAFIRM S11 (recovery lab article)"
+        kind: lab
+        accessed: 2026-12-22
+      - url: https://www.pitsdatarecovery.com/blog/blog-ssd-satafirm-s11-recovery/
+        title: "Understanding and Fixing SSD Satafirm S11 Issues"
+        kind: lab
+        accessed: 2026-12-22
+
+  - id: phison-nvme
+    name: Phison NVMe controllers (E-series)
+    vendor: Phison
+    interfaces: [nvme]
+    pci_vendor_ids: ["1987"]
+    notes: >-
+      Drives that keep Phison's PCI vendor ID in Identify Controller VID. Many
+      brands replace VID with their own, so a missing match proves nothing.
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://pci-ids.ucw.cz/read/PC/1987
+        title: "pci.ids: 1987 Phison Electronics Corporation"
+        kind: registry
+        accessed: 2026-12-22
+
+identities:
+  - id: phison-satafirm-s11
+    kind: safe_mode
+    controller: phison-ps3111-s11
+    match:
+      model: ["SATAFIRM*S11*"]
+    severity: critical
+    meaning: >-
+      The drive reports the model SATAFIRM S11 instead of its own name: the
+      Phison S11 controller did not load its firmware or its mapping tables and
+      fell back to a minimal identity. This is a failure state, not a model.
+    recoverable: >-
+      Your files are usually still on the flash chips, but the drive cannot map
+      them while in this state, so no ordinary tool (and no drivesalvage command
+      yet) can read them. Getting the data back needs controller-level work: a
+      specialist lab, or a future drivesalvage controller plug-in for the S11.
+    next_step: >-
+      Stop using the drive and keep it powered off. If the data matters,
+      contact a data recovery lab that handles Phison SATA controllers; say that
+      the drive shows SATAFIRM S11.
+    do_not:
+      - >-
+        Do not run a "SATAFIRM S11 fix", the vendor's mass-production tool or a
+        firmware updater: they re-initialise the drive and erase the tables that
+        map your data, making recovery impossible.
+      - Do not secure-erase, format or initialise the drive.
+    seed: true
+    confidence: medium
+    sources:
+      - url: https://rossmanngroup.com/problems/satafirm-s11-phison-firmware-fix
+        title: "SATAFIRM S11 Phison firmware fix (recovery lab article)"
+        kind: lab
+        accessed: 2026-12-22
+      - url: https://www.pitsdatarecovery.com/blog/blog-ssd-satafirm-s11-recovery/
+        title: "Understanding and Fixing SSD Satafirm S11 Issues"
+        kind: lab
+        accessed: 2026-12-22
+      - url: https://www.elektroda.com/rtvforum/topic3859967.html
+        title: "Elektroda forum thread on SATAFIRM S11 drives"
+        kind: forum
+        accessed: 2026-12-22

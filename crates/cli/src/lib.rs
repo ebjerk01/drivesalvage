@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! drivesalvage command-line interface.
+//!
+//! Provenance: original code. Device access goes through `drivesalvage-transport`,
+//! whose allow-list and read-only policy apply to every command. `map` and `image`
+//! use `drivesalvage-image` (written from the public GNU ddrescue manual); `nand`
+//! uses `drivesalvage-nand` (written from public textbooks and papers). `image`
+//! reads its source only, and refuses a block-device source unless the operator
+//! passes `--allow-device-source` (see [`image_run`]); `image --dry-run` opens
+//! nothing.
+
+/// In-process entry points for the desktop app (feat/ui2).
+pub mod api;
+mod args;
+pub mod audio;
+pub mod burn;
+mod cd;
+mod collect;
+mod convert;
+pub mod diagnose;
+pub mod disc;
+pub mod discsessions;
+pub mod discsrc;
+pub mod dsr;
+pub mod dv;
+pub mod ecc;
+mod files;
+mod image_run;
+pub mod imagetools;
+mod imaging;
+mod map;
+pub mod mapfeed;
+mod master;
+mod nand;
+pub mod optical;
+mod render;
+pub mod salvage;
+pub mod sg_source;
+mod vdrive;
+#[cfg(target_os = "linux")]
+pub mod vdrive_os;
+pub mod write_image;
+
+use std::process::ExitCode;
+
+use serde::Serialize;
+
+use args::{Command, Interface, Target};
+use collect::{Report, StepError};
+
+/// What a command prints and how it exits.
+#[derive(Debug, Default)]
+pub struct Done {
+    /// Printed on standard output.
+    pub out: String,
+    /// Printed on standard error.
+    pub err: String,
+    /// Exit code: 0 success, 1 failure or refusal, 2 usage error.
+    pub code: u8,
+}
+
+impl Done {
+    pub fn ok(out: String) -> Done {
+        Done {
+            out,
+            err: String::new(),
+            code: 0,
+        }
+    }
+
+    pub fn fail(err: impl Into<String>) -> Done {
+        Done {
+            out: String::new(),
+            err: err.into(),
+            code: 1,
+        }
+    }
+
+    fn emit(self) -> ExitCode {
+        for (text, to_stderr) in [(&self.out, false), (&self.err, true)] {
+            if text.is_empty() {
+                continue;
+            }
+            let nl = if text.ends_with('\n') { "" } else { "\n" };
+            if to_stderr {
+                eprint!("drivesalvage: {text}{nl}");
+            } else {
+                print!("{text}{nl}");
+            }
+        }
+        ExitCode::from(self.code)
+    }
+}
+
+/// The JSON envelope fields shared by every command.
+pub(crate) const TOOL: &str = "drivesalvage";
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The git commit this binary was built from: the build environment's
+/// `DRIVESALVAGE_GIT_COMMIT` (set by `scripts/release.sh`), if any.
+pub const GIT_COMMIT: Option<&str> = option_env!("DRIVESALVAGE_GIT_COMMIT");
+
+/// The version for people: `1.0.0-rc1 (commit 0123456789ab)`, or the bare
+/// version when the build did not record a commit. Shown by `--version` and
+/// the desktop app's About dialog.
+pub fn version_line() -> String {
+    match GIT_COMMIT.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => format!("{VERSION} (commit {})", c.get(..12).unwrap_or(c)),
+        None => VERSION.to_owned(),
+    }
+}
+
+/// Serialise pretty JSON; serialising our own types cannot fail in practice.
+pub(crate) fn to_json<T: Serialize>(v: &T) -> String {
+    serde_json::to_string_pretty(v)
+        .unwrap_or_else(|e| format!("{{\"serialization_error\": \"{e}\"}}"))
+}
+
+/// JSON envelope.
+#[derive(Serialize)]
+struct Output<'a> {
+    tool: &'static str,
+    version: &'static str,
+    command: &'static str,
+    device: String,
+    interface: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<&'a Report>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fatal_error: Option<&'a StepError>,
+}
+
+pub fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    match args::parse(&argv) {
+        Ok(Command::Help) => {
+            println!("{}", args::HELP);
+            println!("\nPolicy: {:?}", drivesalvage_core::Policy::default());
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Version) => {
+            println!("drivesalvage {}", version_line());
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Run(t)) => run(&t),
+        Ok(Command::MapStats(a)) => map::stats(&a).emit(),
+        Ok(Command::MapCheck(p)) => map::check(&p).emit(),
+        Ok(Command::Image(a)) if a.run.dry_run => {
+            imaging::dry_run(&a, &drivesalvage_image::LinuxProbe::default()).emit()
+        }
+        Ok(Command::Image(a)) => {
+            let stop = match drivesalvage_image::signal::install() {
+                Ok(s) => s,
+                Err(e) => {
+                    return Done::fail(format!("cannot install the signal handlers: {e}")).emit()
+                }
+            };
+            let probe = drivesalvage_image::LinuxProbe::default();
+            let done = if a.run.progress == args::ProgressMode::Jsonl {
+                image_run::run(&a, &probe, stop, &mut std::io::stdout())
+            } else {
+                image_run::run(&a, &probe, stop, &mut std::io::stderr())
+            };
+            done.emit()
+        }
+        Ok(Command::NandReconstruct(a)) => nand::reconstruct(&a).emit(),
+        Ok(Command::NandSynth(a)) => nand::synth(&a).emit(),
+        Ok(Command::CdCheck(a)) => cd::check(&a).emit(),
+        Ok(Command::Disc(a)) => disc::run(&a).emit(),
+        Ok(Command::Inspect(a)) => convert::inspect_cmd(&a).emit(),
+        Ok(Command::Convert(a)) => convert::convert_cmd(&a).emit(),
+        Ok(Command::Master(a)) => master::master_cmd(&a).emit(),
+        Ok(Command::Optical(a)) => optical::run(&a).emit(),
+        Ok(Command::Dsr(a)) => dsr::run(&a).emit(),
+        Ok(Command::Vdrive(a)) => vdrive::run(&a).emit(),
+        Ok(Command::Audio(a)) => audio::run(&a).emit(),
+        Ok(Command::Dv(a)) => dv::run(&a).emit(),
+        Ok(Command::Ecc(a)) => ecc::run(&a).emit(),
+        Ok(Command::Diagnose(a)) => diagnose::run_diagnose(&a).emit(),
+        Ok(Command::Firmware(a)) => diagnose::run_firmware(&a).emit(),
+        Ok(Command::Db(a)) => diagnose::run_db(&a).emit(),
+        Ok(Command::ImageTool(c, a)) => imagetools::run(&c, &a).emit(),
+        Ok(Command::Burn(a)) => burn::run(&a).emit(),
+        Ok(Command::WriteImage(a)) => write_image::run(&a).emit(),
+        Err(msg) => {
+            eprintln!("drivesalvage: {msg}\n\n{}", args::HELP);
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Format the outcome and choose the exit code: 0 if every step succeeded, 1 if
+/// any step failed (partial results are still printed).
+fn finish(t: &Target, iface: Interface, outcome: &Result<Report, StepError>) -> (String, u8) {
+    let code = match outcome {
+        Ok(r) if r.errors().is_empty() => 0,
+        _ => 1,
+    };
+    let text = if t.json {
+        let out = Output {
+            tool: TOOL,
+            version: VERSION,
+            command: t.op.name(),
+            device: t.device.display().to_string(),
+            interface: iface.name(),
+            result: outcome.as_ref().ok(),
+            fatal_error: outcome.as_ref().err(),
+        };
+        to_json(&out)
+    } else {
+        let head = format!(
+            "{:<22}{} ({})\n",
+            "Device:",
+            t.device.display(),
+            match iface {
+                Interface::Ata => "ATA via SAT",
+                Interface::Nvme => "NVMe",
+            }
+        );
+        match outcome {
+            Ok(r) => head + &render::render(r),
+            Err(e) => format!("{head}{} failed: {}", e.step, e.error),
+        }
+    };
+    (text, code)
+}
+
+#[cfg(target_os = "linux")]
+fn run(t: &Target) -> ExitCode {
+    use drivesalvage_transport::linux::{DeviceKind, LinuxDevice};
+
+    let kind = match t.interface {
+        Some(Interface::Ata) => DeviceKind::AtaSat,
+        Some(Interface::Nvme) => DeviceKind::Nvme,
+        None => match DeviceKind::from_path(&t.device) {
+            Some(k) => k,
+            None => {
+                eprintln!(
+                    "drivesalvage: cannot tell whether {} is ATA or NVMe; use --type ata|nvme",
+                    t.device.display()
+                );
+                return ExitCode::from(2);
+            }
+        },
+    };
+    let iface = match kind {
+        DeviceKind::AtaSat => Interface::Ata,
+        DeviceKind::Nvme => Interface::Nvme,
+        DeviceKind::Mmc => {
+            eprintln!(
+                "drivesalvage: {} is an optical drive; use drivesalvage optical identify",
+                t.device.display()
+            );
+            return ExitCode::from(2);
+        }
+    };
+    let mut dev = match LinuxDevice::open(&t.device, kind) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!(
+                "drivesalvage: cannot open {} read-only: {e}",
+                t.device.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let nsid = dev.nvme_namespace_id();
+    let outcome = collect::execute(&mut dev, t.op, iface, nsid);
+    let (text, code) = finish(t, iface, &outcome);
+    if outcome.is_err() && !t.json {
+        eprintln!("{text}");
+        if let Err(e) = &outcome {
+            if e.error.contains("Operation not permitted") {
+                eprintln!("hint: passthrough commands need root (CAP_SYS_RAWIO / CAP_SYS_ADMIN)");
+            }
+        }
+    } else {
+        println!("{text}");
+    }
+    ExitCode::from(code)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run(t: &Target) -> ExitCode {
+    let _ = finish;
+    eprintln!(
+        "drivesalvage: {}: device access is only implemented on Linux",
+        t.device.display()
+    );
+    ExitCode::FAILURE
+}
+
+/// Helpers for tests: temporary directories only, never devices.
+#[cfg(test)]
+pub(crate) mod testutil {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// A fresh directory under the system temp dir, removed on drop.
+    pub struct TempDir(PathBuf);
+
+    impl TempDir {
+        pub fn new(tag: &str) -> Self {
+            static N: AtomicU32 = AtomicU32::new(0);
+            let p = std::env::temp_dir().join(format!(
+                "drivesalvage-cli-{tag}-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).expect("create temp dir");
+            TempDir(p)
+        }
+
+        pub fn path(&self) -> &Path {
+            &self.0
+        }
+
+        pub fn join(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::Op;
+    use crate::collect::tests::ata_identify_data;
+    use drivesalvage_transport::mock::{MockReply, MockTransport};
+    use drivesalvage_transport::AtaCommand;
+
+    fn target(json: bool) -> Target {
+        Target {
+            op: Op::Identify,
+            device: "/dev/mock".into(),
+            json,
+            interface: Some(Interface::Ata),
+        }
+    }
+
+    #[test]
+    fn json_output_labels_guess() {
+        let mut m = MockTransport::new().on_ata(
+            AtaCommand::identify_device(),
+            MockReply::Data(ata_identify_data(true)),
+        );
+        let outcome = collect::execute(&mut m, Op::Identify, Interface::Ata, None);
+        let (text, code) = finish(&target(true), Interface::Ata, &outcome);
+        assert_eq!(code, 0);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["command"], "identify");
+        assert_eq!(v["interface"], "ata");
+        let id = &v["result"]["identify"];
+        assert_eq!(id["model"], "Samsung SSD 870 EVO 1TB");
+        assert_eq!(id["rotation"]["kind"], "non_rotating");
+        let g = &v["result"]["controller_guess"];
+        assert_eq!(g["is_guess"], true);
+        assert_eq!(g["confidence"], "medium");
+        assert!(v.get("fatal_error").is_none());
+    }
+
+    #[test]
+    fn json_fatal_error() {
+        let mut m = MockTransport::new();
+        let outcome = collect::execute(&mut m, Op::Identify, Interface::Ata, None);
+        let (text, code) = finish(&target(true), Interface::Ata, &outcome);
+        assert_eq!(code, 1);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["fatal_error"]["step"], "IDENTIFY DEVICE");
+        assert!(v.get("result").is_none());
+    }
+
+    #[test]
+    fn text_output_has_device_header() {
+        let mut m = MockTransport::new().on_ata(
+            AtaCommand::identify_device(),
+            MockReply::Data(ata_identify_data(true)),
+        );
+        let outcome = collect::execute(&mut m, Op::Identify, Interface::Ata, None);
+        let (text, _) = finish(&target(false), Interface::Ata, &outcome);
+        assert!(text.starts_with("Device:"));
+        assert!(text.contains("ATA via SAT"));
+    }
+}
