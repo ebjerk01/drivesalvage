@@ -16,7 +16,7 @@ jobs:
     # later).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: System packages
         run: |
           sudo apt-get update
@@ -39,7 +39,7 @@ jobs:
     # Cargo.toml (1.93, set by the locked dependencies). Raise both together.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: System packages
         run: |
           sudo apt-get update
@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans sources

@@ -39,6 +39,9 @@ cargo test --workspace
 # REUSE compliance (REUSE.toml). Skipped with a note when the tool is missing;
 # CI installs both.
 if cargo deny --version >/dev/null 2>&1; then
+  # cargo-deny reads the metadata of every platform's dependencies (also the
+  # Windows-only ones a Linux build never downloads): fetch them first.
+  cargo fetch --locked --quiet
   cargo deny --offline check licenses
 else
   echo "check.sh: cargo-deny not installed (cargo install --locked cargo-deny); licence check skipped"
