@@ -10,12 +10,14 @@ publish.workspace = true
 
 [dependencies]
 drivesalvage = { path = "../cli" }
+drivesalvage-archive = { path = "../archive" }
 drivesalvage-audio = { path = "../audio" }
 drivesalvage-core = { path = "../core" }
 drivesalvage-diag = { path = "../diag" }
 drivesalvage-dsr = { path = "../dsr" }
 drivesalvage-ecc = { path = "../ecc" }
 drivesalvage-image = { path = "../image" }
+drivesalvage-notify = { path = "../notify" }
 drivesalvage-salvage = { path = "../salvage" }
 drivesalvage-transport = { path = "../transport" }
 gtk = { package = "gtk4", version = "0.9", features = ["v4_10"] }

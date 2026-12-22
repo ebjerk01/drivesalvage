@@ -253,6 +253,74 @@ Running the same command again continues where it stopped. `dsr export`
 never overwrites a file, so pick a new name or move the old export away
 first. Detail: [RECOVERY.md](RECOVERY.md).
 
+### Archiving a box of discs
+
+For a shoebox of photo CDs, use the **Disc library** page instead of one
+backup at a time:
+
+1. **Choose** an empty folder for the library (it is remembered), pick the
+   drive, and set how long one disc may take (*Minutes per disc*, 20 by
+   default).
+2. **Start Batch** and insert the first disc. The page says **Insert the
+   next disc** whenever it is waiting.
+3. Each disc is identified, backed up, its files extracted and checked,
+   catalogued, and the tray opens (with a sound, if you like). Put the next
+   disc in and close the tray; nothing else to click.
+4. A disc the library already has is skipped and ejected. A damaged disc,
+   or one that takes longer than its time, is saved as far as it got and
+   goes on the **needs another pass** list, so it does not hold up the box.
+   **Retry Discs That Need Another Pass** reads only those again, later or
+   in another drive.
+5. **Stop Batch** whenever you like; a disc stopped half-way continues
+   where it stopped when you insert it again.
+
+With more than one drive, choose **All drives at once**: each drive gets a
+card (what it is doing, its disc, its progress) and you feed whichever
+drive opens. The same disc in two drives is read once. A drive whose discs
+fail three times in a row stops and says it **needs attention**; the
+others go on. **Stop after this many discs** ends the batch at a count.
+
+Copy-protected DVDs and Blu-ray discs are recognised (from what the drive
+and the disc report) and, by default, copied as they are: drivesalvage
+never decrypts. Set **Copy-protected discs** to *Skip and eject* to leave
+them out.
+
+Settings you use for a kind of box (more passes for scratched CDs, a
+longer time per disc) can be kept as a **preset** in the library. When a
+batch ends the page shows its **batch report**: every disc, how it ended,
+which drive read it and the image's SHA-256, also saved as a page in the
+library's `batches` folder (**Batch Reports…** lists them).
+
+Below the batch, the **catalogue** lists every disc with its photos. Search
+for a label, a file name, a date or your own notes ("Grandma"), or show only
+photos; open a disc for its files, damage, notes and folder.
+**Duplicates…** shows discs and files you have more than once, and
+**Export HTML Index** writes a page you can open in any browser, offline.
+
+On the command line:
+
+```sh
+drivesalvage archive run --drive /dev/sr0 --library ~/Discs
+drivesalvage archive run --drive /dev/sr0 --drive /dev/sr1 --library ~/Discs
+drivesalvage archive retry --drive /dev/sr0 --library ~/Discs
+drivesalvage archive batches ~/Discs
+drivesalvage archive search ~/Discs lofoten --type photo
+drivesalvage archive export ~/Discs --html ~/Discs/html
+```
+
+Now and then, **Check Library…** (`drivesalvage archive check ~/Discs`)
+reads everything in the library again and tells you about files that
+changed, went missing or cannot be read, so you notice a failing disk while
+the discs are still there. Images with error-correction data can be
+repaired into a copy. A weekly check can be switched on as a systemd user
+timer.
+
+To be told when a disc or a batch needs you, switch on **Settings →
+Alerts**: desktop notifications, and if you like ntfy (your phone), a
+webhook or e-mail ([ALERTS.md](ALERTS.md)). Disc robots: [LOADER.md](LOADER.md).
+
+Detail: [ARCHIVE.md](ARCHIVE.md).
+
 ## 4. What the results mean
 
 ### The end of a disc backup (app)
@@ -571,6 +639,38 @@ opened on the app's **Images** page. For a disc image of a CD/DVD, use
 `disc files` / `disc extract` with `--map rescue.map`. More: [RECOVERY.md](RECOVERY.md),
 [SAFETY.md](SAFETY.md).
 
+### Getting files back from a rescued disk or memory card
+
+The rescued image holds the disk's partitions and file systems (FAT and
+exFAT on memory cards and USB sticks, NTFS on Windows disks, ext on Linux
+disks). drivesalvage reads them from the image, so the failing disk is not
+needed again and nothing is mounted.
+
+In the app: after the rescue, **Browse the Files** (or open **Files** and
+choose the image; the map is found next to it), then **Read Files**. The
+page says in one line what is there ("1,204 photos intact, 12 damaged, 37
+deleted files can probably be recovered") and lists the files as a tree.
+Each file is *Intact*, *Damaged* (parts were not rescued), *Lost* (its
+record is gone) or, with **Show deleted files**, *Deleted* with how likely
+it comes back. Select files or folders, or nothing, and use **Copy
+Selected…** or **Copy Everything…** into a new folder: damaged files get
+zeros where nothing could be read and a `.damage.json` listing the holes;
+deleted files go into `_deleted/` with a `.recovery.json`; overwritten ones
+are left out.
+
+On the command line:
+
+```sh
+drivesalvage disk info rescue.img                    # what is on it, in plain words
+drivesalvage disk files rescue.img --deleted         # every file and its state
+drivesalvage disk extract rescue.img -o recovered --include-damaged --deleted
+```
+
+If no partition shows up (a wiped or damaged partition table), add
+`--search`; the app searches by itself when it finds nothing. Deleted files
+whose records are gone can still be found by content with the **Salvage**
+page's PhotoRec option. Details: [DISKFS.md](DISKFS.md).
+
 ## 8. Images and conversion
 
 **App:** the **Images** page opens an image and shows its layout, the map
@@ -698,8 +798,10 @@ drivesalvage audio verify ~/Music/album/disc.json
   takes it from drivesalvage's small built-in database and refuses if your
   drive is not listed. The default is 0.
 - **AccurateRip:** `--accuraterip` checks your rip against the online
-  database. Only the disc ID is sent. It is off by default, and this is the
-  only network access in drivesalvage.
+  database. Only the disc ID is sent. It is off by default.
+- **Names:** `--names` (or `drivesalvage audio names /dev/sr0`) looks the
+  album and track names up in MusicBrainz, sending only the disc ID and the
+  track offsets. Off by default ([AUDIO.md](AUDIO.md)).
 - `--format wav` (default) or `flac`. Nothing is overwritten without
   `--force`, and an interrupted rip leaves no files behind.
 
@@ -924,8 +1026,9 @@ The first rule of recovery is **do not make it worse**.
 - **Virtual drives** never send anything to a real device, and refuse every
   write to their medium. Data mounts are read-only at every layer, and
   unreadable sectors are errors, never zeros.
-- **Network.** Only `audio --accuraterip` uses the network, and it sends only
-  the disc ID.
+- **Network.** Nothing goes online unless you switch it on: AccurateRip and
+  MusicBrainz lookups send only disc IDs and track offsets; ntfy, webhook
+  and e-mail alerts send the alert to the server you set.
 
 The full policy: [SAFETY.md](SAFETY.md).
 

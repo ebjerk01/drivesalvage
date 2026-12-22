@@ -67,6 +67,12 @@ pub struct Settings {
     /// Burn policy: let the Burn page write discs and USB sticks (each
     /// write still needs its dry run and the typed identity). Off.
     pub allow_writing: bool,
+    /// Disc library: the library folder (docs/ARCHIVE.md).
+    pub archive_library: Option<PathBuf>,
+    /// Disc library: time budget per disc in minutes (0: none).
+    pub archive_minutes: u32,
+    /// Disc library: a sound when a disc is done and the tray opens.
+    pub archive_sound: bool,
 }
 
 impl Default for Settings {
@@ -92,6 +98,9 @@ impl Default for Settings {
             audio_folder: None,
             audio_flac: true,
             allow_writing: false,
+            archive_library: None,
+            archive_minutes: 20,
+            archive_sound: true,
         }
     }
 }

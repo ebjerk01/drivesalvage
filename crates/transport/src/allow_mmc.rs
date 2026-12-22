@@ -36,6 +36,13 @@
 //!   still implement it for audio CDs) only with SubQ = 1 and formats 01h
 //!   (current position), 02h (media catalog number) and 03h (track ISRC); it
 //!   returns Q sub-channel data and changes nothing.
+//! - READ DISC STRUCTURE (MMC-6 6.22) only with Media Type 0h (DVD), Format
+//!   Code 01h (DVD copyright information: the Copyright Protection System
+//!   Type and the Region Management Information), Address 0, AGID 0 and
+//!   exactly 8 bytes. It tells whether a DVD uses CSS/CPPM or CPRM, for the
+//!   batch archiver's copy-protection check; it carries no key and starts no
+//!   authentication. Every other format (disc key, BCA, manufacturing data,
+//!   ...) and every other media type stays unlisted.
 //!
 //! # Drive state (opt-in)
 //!
@@ -74,9 +81,9 @@
 //! Not listed, therefore refused as [`Effect::Unknown`]: START STOP UNIT (eject,
 //! load, spin), PREVENT ALLOW MEDIUM REMOVAL, every write, blank, format, close
 //! and reserve command, READ BUFFER and WRITE BUFFER, vendor-specific opcodes,
-//! MODE SELECT (6), and REPORT KEY / SEND KEY / READ DISC STRUCTURE (by design
-//! there is no CSS/AACS handling: encrypted sectors are read as they come or
-//! fail).
+//! MODE SELECT (6), and REPORT KEY / SEND KEY (by design there is no CSS/AACS
+//! handling: nothing is ever decrypted; encrypted sectors are read as they
+//! come or fail).
 
 use drivesalvage_core::{Effect, Policy, Refused};
 
@@ -106,6 +113,8 @@ pub enum MmcShape {
     ReadCd,
     GetPerformance,
     ReadSubChannel,
+    /// READ DISC STRUCTURE, DVD copyright information only.
+    ReadDvdCopyright,
     /// Drive state, no data.
     SetCdSpeed,
     /// Drive state, one Performance Descriptor out.
@@ -174,7 +183,7 @@ const fn entry(
     }
 }
 
-const MMC_ENTRIES: [AllowEntry; 18] = [
+const MMC_ENTRIES: [AllowEntry; 19] = [
     mmc(
         "TEST UNIT READY",
         "MMC-6 6.44 TEST UNIT READY (00h); no data",
@@ -284,6 +293,15 @@ const MMC_ENTRIES: [AllowEntry; 18] = [
         mmc::OP_READ_SUB_CHANNEL,
         10,
         MmcShape::ReadSubChannel,
+    ),
+    mmc(
+        "READ DISC STRUCTURE",
+        "MMC-6 6.22 READ DISC STRUCTURE (ADh), Media Type 0h, Format Code 01h only: DVD \
+         copyright information (Copyright Protection System Type, Region Management \
+         Information); AGID 0, no key",
+        mmc::OP_READ_DISC_STRUCTURE,
+        12,
+        MmcShape::ReadDvdCopyright,
     ),
     state(
         "SET CD SPEED",
@@ -525,6 +543,25 @@ fn check_shape(shape: MmcShape, c: &[u8], buf_len: usize) -> Result<bool, String
                 return Err("a track number is only given with format 03h (ISRC)".into());
             }
             alloc_eq(be16(c, 7))?;
+            Ok(false)
+        }
+        MmcShape::ReadDvdCopyright => {
+            // Byte 1: Media Type 0h (DVD), reserved bits zero; Address 0;
+            // Format Code 01h; byte 10: AGID 0, reserved zero.
+            if !zero(c, &[1, 2, 3, 4, 5, 10]) || c[7] != 0x01 || c[6] > 1 {
+                return Err(
+                    "only Media Type 0h, Format Code 01h (DVD copyright information), \
+                     Address 0, layer 0 or 1 and AGID 0"
+                        .into(),
+                );
+            }
+            if be16(c, 8) != usize::from(mmc::DVD_COPYRIGHT_LEN) {
+                return Err(format!(
+                    "allocation length must be {} (the copyright information)",
+                    mmc::DVD_COPYRIGHT_LEN
+                ));
+            }
+            alloc_eq(be16(c, 8))?;
             Ok(false)
         }
         MmcShape::SetCdSpeed | MmcShape::SetStreaming | MmcShape::ModeSelect10 => {
@@ -912,7 +949,7 @@ mod tests {
 
     #[test]
     fn every_entry_is_read_or_drive_state_and_cites_mmc() {
-        assert_eq!(MMC_ALLOW_LIST.len(), 18);
+        assert_eq!(MMC_ALLOW_LIST.len(), 19);
         let mut state = Vec::new();
         for e in MMC_ALLOW_LIST {
             // READ SUB-CHANNEL is defined in MMC-3 (MMC-6 no longer describes it).
@@ -967,6 +1004,8 @@ mod tests {
             (MmcCommand::read_subchannel(1, 0, 16), 16),
             (MmcCommand::read_subchannel(2, 0, 24), 24),
             (MmcCommand::read_subchannel(3, 7, 24), 24),
+            (MmcCommand::read_dvd_copyright(0), 8),
+            (MmcCommand::read_dvd_copyright(1), 8),
             (MmcCommand::read_cd(0, 12, raw_c2), 12 * 2646),
             (MmcCommand::read_cd(-150, 1, raw_c2), 2646),
             (
@@ -1037,7 +1076,6 @@ mod tests {
             (z10(0x3c), 0),                       // READ BUFFER
             (z12(0xa3), 0),                       // SEND KEY
             (z12(0xa4), 8),                       // REPORT KEY
-            (z12(0xad), 4),                       // READ DISC STRUCTURE
             (z12(0xa6), 0),                       // LOAD/UNLOAD MEDIUM
             (z12(0xbd), 8),                       // MECHANISM STATUS (unlisted read)
             (z10(0xf1), 0),                       // vendor specific
@@ -1112,6 +1150,19 @@ mod tests {
             (cdb(&[0x42, 0, 0x41, 1, 0, 0, 0, 0, 16, 0]), 16),
             (cdb(&[0x42, 0, 0x40, 1, 1, 0, 0, 0, 16, 0]), 16),
             (MmcCommand::read_subchannel(1, 0, 16), 24),
+            // READ DISC STRUCTURE: every format but 01h (00h physical, 02h
+            // disc key, 03h BCA, FFh list), BD media type, an address, an
+            // AGID, another length, a buffer that does not match.
+            (cdb(&[0xad, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0]), 4),
+            (cdb(&[0xad, 0, 0, 0, 0, 0, 0, 0x02, 0, 8, 0, 0]), 8),
+            (cdb(&[0xad, 0, 0, 0, 0, 0, 0, 0x03, 0, 8, 0, 0]), 8),
+            (cdb(&[0xad, 0, 0, 0, 0, 0, 0, 0xff, 0, 8, 0, 0]), 8),
+            (cdb(&[0xad, 0x01, 0, 0, 0, 0, 0, 0x01, 0, 8, 0, 0]), 8),
+            (cdb(&[0xad, 0, 0, 0, 0, 0x10, 0, 0x01, 0, 8, 0, 0]), 8),
+            (cdb(&[0xad, 0, 0, 0, 0, 0, 0, 0x01, 0, 8, 0x40, 0]), 8),
+            (cdb(&[0xad, 0, 0, 0, 0, 0, 2, 0x01, 0, 8, 0, 0]), 8),
+            (cdb(&[0xad, 0, 0, 0, 0, 0, 0, 0x01, 0, 12, 0, 0]), 12),
+            (MmcCommand::read_dvd_copyright(0), 12),
         ]
     }
 

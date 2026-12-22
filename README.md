@@ -42,6 +42,10 @@ disk rescue, images, burning, tape capture and the work log.
 - **Disc backup** of CDs, DVDs and Blu-ray discs into `.dsr` recovery projects that
   keep every read, resume after an interruption and retry only what failed, over
   several passes and several drives ([RECOVERY](docs/RECOVERY.md)).
+- **Batch disc archiving**: insert disc after disc; each is identified, skipped
+  when already archived, backed up, verified, extracted and catalogued; damaged
+  discs go on a retry list. Search, duplicates and an offline HTML index
+  ([ARCHIVE](docs/ARCHIVE.md)).
 - **Files out of a backup**: intact and damaged files with exact byte ranges for
   ISO 9660/Joliet/Rock Ridge, UDF, HFS/HFS+, multi-session and XA discs; extraction,
   reconstruction of damaged directories, and salvage of partial photos and media

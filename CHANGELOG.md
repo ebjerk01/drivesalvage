@@ -8,6 +8,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Files from rescued disks and memory cards** (`drivesalvage disk parts |
+  files | extract | info`, the app's **Files** page): MBR (with logical
+  partitions) and GPT (with its backup header) partition tables, a search
+  for lost partitions, and read-only FAT12/16/32 and exFAT readers that use
+  the rescue map: every file is intact, damaged or lost; deleted files are
+  rated good / partial / poor and copied out into `_deleted/`; the second
+  FAT, the FAT32 backup boot sector and the exFAT backup boot region are used
+  when the first copies are unreadable; unreachable clusters are collected
+  into `LOST.DIR`. See docs/DISKFS.md and docs/diskfs/fat.md.
+- **Batch disc archiving** (`archive`, docs/ARCHIVE.md): `archive run`
+  backs up disc after disc into a library folder: wait for a disc,
+  identify it (table of contents, volume descriptor, hash of the first
+  MiB), skip or improve one already archived, back it up with a time
+  budget, eject, export, extract and verify the files, catalogue them.
+  Damaged or unfinished discs go on a "needs another pass" list that
+  `archive retry` works through; Ctrl-C stops between steps and a disc
+  resumes where it stopped. `list`, `show`, `search` (words, `--type`),
+  `duplicates` (by SHA-256), `note`, `rebuild` (an identical catalogue
+  from the disc folders) and `export --html` (static, offline, with
+  thumbnails) / `--csv`. New crate `drivesalvage-archive`;
+  `api::archive_batch` for the app.
+- Desktop app: **Disc library** page with "Insert the next disc", the live
+  sector map, the batch's queue, an optional sound and notification per
+  disc, and the catalogue with search, disc details and notes,
+  duplicates, HTML export and rebuild.
+- `scripts/vtest/archivetest.sh`: the batch end to end on a virtual drive.
+- Archiving with **several drives at once** (`archive run --drive A --drive
+  B`, `--drives all [--drive-vendor V]`): a worker per drive, one library,
+  lock and catalogue; the same disc in two drives is read once; a damaged
+  disc holds up only its drive. Every JSONL line has `drive`.
+- Batch **limits**: `--max-discs` (all drives together) and
+  `--max-failures N` (default 3: a drive whose discs fail N times in a row
+  stops and needs attention, the others go on).
+- Batch **presets** kept in the library (`--preset NAME`, `archive preset
+  list|show|save|delete`, the app's Preset row).
+- **Batch reports** in `LIB/batches/` (JSON, text, HTML): drives used
+  (vendor, model, firmware, serial), every disc's outcome, image SHA-256,
+  protection check and drive, the software version; `archive batches`,
+  `archive batch show`; the app shows the report when a batch ends. A
+  stable, versioned `batch_ended` progress event (docs/ARCHIVE.md).
+- **Copy-protection check** at intake from standard information only: DVD
+  copyright information (READ DISC STRUCTURE format 01h, a new read-only
+  allow-list entry, docs/SAFETY.md), an AACS directory on Blu-ray discs.
+  Recorded in the disc's record and the batch report; `--protection
+  copy|skip`. Nothing is ever decrypted.
+- `vdrive mount --dvd-copyright css|cprm|none` (DVD-ROM images): the
+  copyright information the virtual drive reports.
+- `scripts/vtest/archivemulti.sh`: three virtual drives at once.
+- **Alerts** (`alert test | send | storage | events | config`,
+  docs/ALERTS.md; the app's Settings → Alerts): disc attention, disc
+  archived (with errors), protected disc set aside, drives idle, batch
+  completed, storage low and loader problems, as desktop notifications (on
+  with a desktop session) and, opt-in, ntfy, a JSON webhook or e-mail (SMTP
+  with STARTTLS or TLS). Secrets in an owner-only file, never shown or
+  logged. New crates `drivesalvage-notify` and `drivesalvage-net` (the one
+  HTTP(S) client: rustls with the system's CA store).
+- **Library check** (`archive check`, the Disc library page's **Check
+  Library…**): re-hashes archived images and extracted files and reports
+  changed, missing and unreadable files; verifies images against their ECC
+  data, repairs into a copy (in place only with `--force`) and creates ECC
+  data for images without it. `--older-than`, `--sample`, resumable after
+  Ctrl-C, the last check kept per disc, `--alert`. A systemd user timer
+  (installed, not enabled) runs it weekly.
+- **MusicBrainz names** (opt-in; `audio names`, `audio rip --names`, the
+  Audio CD page's switch): MusicBrainz disc ID, release choice, "needs a
+  name" for unattended runs (`--review`), cover art from the Cover Art
+  Archive; one request per second.
+- **Robot loader interface** (`loader`, docs/LOADER.md): a simulated loader
+  and a JSON contract for external driver programs, with a sample driver.
+  No vendor protocol is implemented. New crate `drivesalvage-loader`.
+
 ### Changed
 
 - Minimum supported Rust version is 1.93 (what the locked dependencies

@@ -92,6 +92,9 @@ Usage:
                        [--no-subchannel] [--no-cdtext] [--no-pregaps]
                        [--progress text|jsonl|none] [--timeout S] [--json]
     drivesalvage audio verify <DIR/NAME.json> [--accuraterip] [--json]
+    drivesalvage audio names <DEVICE> | --toc TOC | --library LIB --disc ID ...
+                       (album and track names from MusicBrainz, online;
+                       see drivesalvage audio names --help)
 
 Commands:
     info    The disc's tracks, sessions, pregaps, HTOA, pre-emphasis, MCN, ISRCs,
@@ -121,6 +124,9 @@ Options:
     --tracks LIST    Only these tracks, e.g. 1,3-5 (per-track files).
     --accuraterip    Look the disc up in the AccurateRip database (online;
                      sends only the disc ID in the URL). Off by default.
+    --names          After the rip, look up album and track names in
+                     MusicBrainz (online; sends only the disc ID and track
+                     offsets) into NAME.names.json. Off by default.
     --data           Also read the data tracks of an Enhanced/mixed-mode CD with
                      the optical data path into NAME (track NN).bin (raw 2352).
     --max-reads N    Paranoid: reads per sector at most (default 16).
@@ -320,12 +326,16 @@ fn usage(e: String) -> Done {
 /// The command line: Ctrl-C stops a rip; progress goes to standard error
 /// (text) or standard output (`--progress jsonl`).
 pub fn run(args: &[String]) -> Done {
-    if matches!(parse(args), Ok(Some(AudioCmd::Rip(_)))) {
+    if args.first().map(String::as_str) == Some("names") {
+        return crate::audio_names::run(&args[1..]);
+    }
+    let (plain, _) = crate::audio_names::take_names_flag(args);
+    if matches!(parse(&plain), Ok(Some(AudioCmd::Rip(_)))) {
         #[cfg(target_os = "linux")]
         let _ = drivesalvage_transport::linux::catch_sigint();
     }
     let jsonl =
-        matches!(parse(args), Ok(Some(AudioCmd::Rip(ref a))) if a.progress == Progress::Jsonl);
+        matches!(parse(&plain), Ok(Some(AudioCmd::Rip(ref a))) if a.progress == Progress::Jsonl);
     let mut live = std::io::stdout();
     let mut err = std::io::stderr();
     let sink: &mut dyn Write = if jsonl { &mut live } else { &mut err };
@@ -335,12 +345,31 @@ pub fn run(args: &[String]) -> Done {
 /// Any `audio` command in process: `stop` ends a rip cleanly (nothing is
 /// kept), `live` receives its progress. For the desktop app (`api`).
 pub fn run_with(args: &[String], stop: &dyn Fn() -> bool, live: &mut dyn Write) -> Done {
-    match parse(args) {
+    if args.first().map(String::as_str) == Some("names") {
+        return crate::audio_names::run(&args[1..]);
+    }
+    let (args, names) = crate::audio_names::take_names_flag(args);
+    match parse(&args) {
         Ok(None) => Done::ok(HELP.into()),
         Ok(Some(AudioCmd::Info(a))) => device(&a.device, a.timeout_s, |d| info_with(d, &a)),
-        Ok(Some(AudioCmd::Rip(a))) => device(&a.device, a.timeout_s, |d| {
-            rip_with(d, &a, stop, online_fetch(a.accuraterip).as_deref(), live)
-        }),
+        Ok(Some(AudioCmd::Rip(a))) => {
+            let d = device(&a.device, a.timeout_s, |d| {
+                rip_with(d, &a, stop, online_fetch(a.accuraterip).as_deref(), live)
+            });
+            if names && d.code == 0 {
+                crate::audio_names::add_to_rip(
+                    d,
+                    &a.device,
+                    &a.out.dir,
+                    &a.out.name,
+                    a.timeout_s,
+                    a.json,
+                    live,
+                )
+            } else {
+                d
+            }
+        }
         Ok(Some(AudioCmd::Verify(a))) => {
             let f = online_fetch(a.accuraterip);
             verify_cmd(&a, f.as_deref())

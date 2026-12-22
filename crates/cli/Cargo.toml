@@ -14,6 +14,8 @@ drivesalvage-image = { path = "../image" }
 drivesalvage-nand = { path = "../nand" }
 drivesalvage-cdsector = { path = "../cdsector" }
 drivesalvage-discfs = { path = "../discfs" }
+# GPL-3.0-or-later (this workspace): disk partitions and file systems (disk).
+drivesalvage-diskfs = { path = "../diskfs" }
 drivesalvage-formats = { path = "../formats" }
 drivesalvage-merge = { path = "../merge" }
 drivesalvage-dsr = { path = "../dsr" }
@@ -30,6 +32,12 @@ drivesalvage-salvage = { path = "../salvage" }
 # GPL-3.0-or-later (this workspace): DV/HDV camcorder capture over FireWire (dv).
 drivesalvage-dv = { path = "../dv" }
 drivesalvage-firewire = { path = "../firewire" }
+# GPL-3.0-or-later (this workspace): disc library and catalogue (archive).
+drivesalvage-archive = { path = "../archive" }
+# GPL-3.0-or-later (this workspace): alerts (alert, archive check --alert).
+drivesalvage-notify = { path = "../notify" }
+# GPL-3.0-or-later (this workspace): robot disc loaders (loader).
+drivesalvage-loader = { path = "../loader" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
@@ -76,9 +84,13 @@ assets = [
     ["../../packaging/completions/drivesalvage.fish", "usr/share/fish/vendor_completions.d/", "644"],
     ["../../packaging/udev/70-drivesalvage.rules", "usr/lib/udev/rules.d/", "644"],
     ["../../packaging/systemd/user/drivesalvage-vdrive.service", "usr/lib/systemd/user/", "644"],
+    ["../../packaging/systemd/user/drivesalvage-library-check@.service", "usr/lib/systemd/user/", "644"],
+    ["../../packaging/systemd/user/drivesalvage-library-check@.timer", "usr/lib/systemd/user/", "644"],
+    ["../../packaging/loader/sample-driver.py", "usr/share/doc/drivesalvage/examples/loader-sample-driver.py", "644"],
     ["../../packaging/debian/lintian-overrides", "usr/share/lintian/overrides/drivesalvage", "644"],
     ["../../README.md", "usr/share/doc/drivesalvage/", "644"],
     ["../../dist/gen/changelog.gz", "usr/share/doc/drivesalvage/", "644"],
     ["../../dist/gen/THIRD-PARTY-LICENSES.md.gz", "usr/share/doc/drivesalvage/", "644"],
     ["../../docs/*.md", "usr/share/doc/drivesalvage/", "644"],
+    ["../../docs/diskfs/*.md", "usr/share/doc/drivesalvage/diskfs/", "644"],
 ]

@@ -73,6 +73,21 @@ fn u32_at(cdb: &[u8], i: usize) -> u32 {
 }
 
 /// Copies up to `alloc` bytes of `data` into `buf`.
+/// READ DISC STRUCTURE (MMC-6 6.22), Media Type 0h (DVD), Format Code 01h
+/// only: the DVD copyright information (a 4-byte header, then CPST, Region
+/// Management Information and two reserved bytes). Other media answer
+/// CANNOT READ MEDIUM - INCOMPATIBLE FORMAT; other formats INVALID FIELD.
+fn disc_structure(cdb: &[u8], m: &Medium) -> Result<Vec<u8>, Sense> {
+    if m.kind() != crate::MediaKind::DvdRom {
+        return Err(Sense::new(crate::sense::ILLEGAL_REQUEST, 0x30, 0x02));
+    }
+    if cdb[1] & 0x0f != 0 || cdb[7] != 0x01 {
+        return Err(Sense::INVALID_FIELD);
+    }
+    let (cpst, rmi) = m.dvd_copyright();
+    Ok(vec![0x00, 0x06, 0, 0, cpst, rmi, 0, 0])
+}
+
 fn respond(data: Result<Vec<u8>, Sense>, alloc: usize, buf: &mut [u8]) -> Completion {
     match data {
         Ok(d) => {
@@ -431,6 +446,10 @@ impl VirtualDrive {
                 buf,
             ),
             0xAC => self.performance(cdb, buf),
+            0xAD => {
+                let r = self.with_ready(|m| disc_structure(cdb, m));
+                respond(r, u16_at(cdb, 8), buf)
+            }
             0xBE => self.read_cd(cdb, buf, false),
             0xB9 => self.read_cd(cdb, buf, true),
             op if WRITE_OPS.contains(&op) => match self.not_ready() {

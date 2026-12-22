@@ -197,6 +197,17 @@ def cli_page(binary: str, date: str) -> str:
         "Optional user unit that restores virtual drives at login; enable it "
         "with \\fBsystemctl \\-\\-user enable \\-\\-now drivesalvage\\-vdrive.service\\fR.",
         ".TP",
+        "\\fI/usr/lib/systemd/user/drivesalvage\\-library\\-check@.timer\\fR",
+        "Optional weekly \\fBarchive check\\fR of a library, not enabled; enable it with "
+        "\\fBsystemctl \\-\\-user enable \\-\\-now "
+        "drivesalvage\\-library\\-check@$(systemd\\-escape \\-\\-path LIB).timer\\fR.",
+        ".TP",
+        "\\fI$XDG_CONFIG_HOME/drivesalvage/alerts.json\\fR, \\fIalerts\\-secrets.json\\fR",
+        "Alert settings, and their passwords and tokens (readable only by the owner).",
+        ".TP",
+        "\\fI$XDG_CONFIG_HOME/drivesalvage/loaders/\\fR, \\fI/usr/lib/drivesalvage/loaders/\\fR",
+        "Robot loader driver programs (\\fBloader list\\fR).",
+        ".TP",
         "\\fI/usr/lib/udev/rules.d/70\\-drivesalvage.rules\\fR",
         "Access for the desktop user to optical drives, FireWire AV/C camcorders "
         "and the vhba control device. No access to other disks.",

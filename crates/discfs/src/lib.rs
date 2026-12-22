@@ -50,8 +50,8 @@ pub use hfs::{HfsInfo, HfsVolume};
 pub use image::{BadRanges, ByteRange, DiscImage, ReadError, SECTOR};
 pub use iso9660::{IsoInfo, IsoVolume};
 pub use report::{
-    CrossCheck, Entry, EntryKind, Extent, ExtentKind, Issue, Mismatch, Severity, Source, Status,
-    Summary,
+    CrossCheck, Entry, EntryKind, Extent, ExtentKind, Issue, Mismatch, Recovery, Severity, Source,
+    Status, Summary,
 };
 pub use scan::{ScanInfo, ScanMode};
 pub use session::{SessionSpec, SessionsReport};

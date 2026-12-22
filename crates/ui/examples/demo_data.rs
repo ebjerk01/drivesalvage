@@ -255,6 +255,9 @@ fn main() -> Result<(), String> {
         "salvage-image: {}",
         root.join("photos/photos.iso").display()
     );
+    // A memory card image with a damaged photo and deleted files, for Files.
+    let card = drivesalvage_ui::diskfiles::demo::card(&root.join("card")).map_err(e)?;
+    println!("disk-image: {}", card.display());
 
     // A disk rescue of an image file, and one cancelled at once.
     let disk = root.join("usb-stick.img");

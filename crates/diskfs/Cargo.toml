@@ -1,0 +1,21 @@
+[package]
+name = "drivesalvage-diskfs"
+description = "Damage-aware readers for disk file systems (FAT, exFAT, NTFS, ext2/3/4) and partition tables, with deleted-file recovery (drivesalvage)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesalvage-discfs = { path = "../discfs" }
+drivesalvage-image = { path = "../image" }
+# MIT OR Apache-2.0
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# MIT OR Apache-2.0
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -34,7 +34,7 @@ Closing the window while a job runs asks first.
 
 | Keys | Action |
 |---|---|
-| Ctrl+1 … Ctrl+9 | The first nine pages in sidebar order: Disc backup, Audio CD, Disk rescue, Diagnose, Images, Create image, Error correction, Virtual drives, Drives |
+| Ctrl+1 … Ctrl+9 | The first nine pages in sidebar order: Disc backup, Audio CD, Disc library, Disk rescue, Diagnose, Images, Salvage, Create image, Burn |
 | Ctrl+, | Settings |
 | Ctrl+O | Open an image (Images page) |
 | Ctrl+Return | Start the page's job |
@@ -125,9 +125,12 @@ built-in error correction), adds the result to the project and re-exports.
 3. **Read offset**: the drive's correction in samples. With *Read offset from
    the drive database* the database's value is used (the row says which and
    that it is seed data); otherwise enter it.
-4. **Check with AccurateRip** is off by default. It is the only thing that goes
-   online: the request carries the disc's AccurateRip ID (track count and
-   checksums of the track layout), no files or audio.
+4. **Check with AccurateRip** is off by default. It goes online: the request
+   carries the disc's AccurateRip ID (track count and
+   checksums of the track layout), no files or audio. **Look up names on
+   MusicBrainz** (off by default) keeps the album and track names in
+   `NAME.names.json` after the rip; it sends the MusicBrainz disc ID and the
+   track offsets.
 5. **Rip** (Ctrl+Return). Each track shows its state live (waiting, reading,
    tested, copied, read errors, re-reading) and at the end ok, suspicious
    (with the positions) or test and copy differ, and the AccurateRip
@@ -136,6 +139,67 @@ built-in error correction), adds the result to the project and re-exports.
 The rip folder holds one file per track, the whole disc as one file with a
 cue sheet, `NAME.log` and `NAME.json` (docs/AUDIO.md). **Verify a Rip…**
 re-reads a finished rip's files and compares them with its `NAME.json`.
+
+## Disc library
+
+Archive a box of discs one after another into a library folder with a
+searchable catalogue ([ARCHIVE.md](ARCHIVE.md)).
+
+1. Choose the **library folder** (an empty folder starts a new library;
+   remembered) and the drive, or **All N drives at once** when there are
+   several. **Batch name** is optional and goes into the batch report.
+   **Preset** fills the settings below from a preset kept in the library;
+   **Save as Preset…** keeps the current settings under a name.
+2. Set **Read passes**, **Minutes per disc** (the time budget: a disc that
+   needs longer is saved as far as it got and put on the *needs another
+   pass* list; 0 for no limit), what to do with **discs already in the
+   library** (skip or finish, always skip, archive a copy), **Extract
+   files**, **Sound when a disc is done** and **Copy-protected discs**
+   (copy as is, or skip and eject; drivesalvage never decrypts). Under
+   **Limits**: stop after a number of discs, and how many failed discs in
+   a row stop a drive (it then needs attention; the others go on).
+3. **Start Batch** (Ctrl+Return). While the batch waits, the page shows
+   **Insert the next disc**; reading starts when the tray closes on a disc.
+   Each disc shows the progress bar and the live sector map of the Disc
+   backup page; when it is done, the tray opens, a sound plays (and a
+   desktop notification, when notifications are on) and the disc is added
+   to **This batch**: archived, needs another pass, skipped as already in
+   the library, or failed, with a button to open its folder.
+   With several drives the page shows a **card per drive** instead (its
+   model, what it is doing, the disc in it, its progress, or why it needs
+   attention) and the batch's totals; the queue says which drive read each
+   disc.
+4. **Stop Batch** (Ctrl+.) stops after the current step; a disc stopped
+   mid-read resumes when inserted again. When the batch ends its **batch
+   report** opens: the batch, the drives (vendor, model, firmware, serial),
+   and every disc with its outcome, drive and image SHA-256; **Open Report
+   Page** opens the HTML copy in the library. **Batch Reports…** (under the
+   catalogue) lists every past batch.
+5. **Retry Discs That Need Another Pass** accepts only discs from that list
+   and reads them again where they failed; other discs are ejected.
+
+The **Catalogue** lists every disc (photo thumbnail, medium, files, size,
+dates, state). Search by words (labels, titles, notes, volume names, file
+names, dates) and by kind (photos, videos, audio, documents). A disc opens
+its details: identity, state and damage, when and with which drive it was
+read, its folder, thumbnails, a title and notes you can edit, its audio
+tracks or files (activate a file to open its extracted copy), and **Read
+Again** for a disc on the retry list. **Duplicates…** lists discs archived
+more than once and files on several discs with the space they waste.
+**Export HTML Index** writes `LIB/html/index.html` (offline, with
+thumbnails and links to the extracted files) and opens it. **Rebuild
+Catalogue** writes the catalogue again from the disc folders, after a
+folder was moved or deleted by hand.
+
+Each disc's work log (`worklog.jsonl`, `worklog.txt`) is in its folder and
+on the Work log page.
+
+**Check Library…** opens the library check ([ARCHIVE.md](ARCHIVE.md),
+"Checking the library"): choose *Only discs not checked in 30 days* (on),
+*Repair damaged images into a copy* and *Add error-correction data*, then
+**Check**. The progress bar counts discs; the result lists every file that
+changed, is missing or cannot be read. Cancel stops after the current file;
+the next check goes on from there.
 
 ## Disk rescue
 
@@ -169,6 +233,35 @@ The progress line shows the phase, what was rescued, unreadable bytes, speed
 and time left; the map shows the disk (512-byte sectors, or larger units on big
 disks), painted live from the rescue engine's own map updates. Cancel stops after the current read; starting again with the same name
 on the same day, or Resume, continues.
+
+## Files
+
+The files of a rescued disk or memory card image (docs/DISKFS.md): FAT,
+exFAT, NTFS and ext. Choose the image (raw, VHD or VHDX); its map is found
+next to it (or choose one). **Read Files** (Ctrl+Return) reads the partition
+table and every file system as a job with a work log; *Search for lost
+partitions* also looks for volumes a wiped or damaged table no longer lists
+(done anyway when nothing else is found). **Browse the Files** on the Disk
+rescue page opens a finished rescue here.
+
+The verdict says in plain words what is there ("7 photos intact, 4 other
+files intact, 1 damaged, 1 deleted file can probably be recovered"), the
+lines under it which map and partition table were used. The tree has one top
+row per volume (partition number, label, file system, size, file count),
+then folders first. *Status* is *Intact*, *Damaged*, *Lost* (the file's
+record was not rescued) or, with **Show deleted files**, *Deleted,
+recoverable* / *partly recoverable* / *overwritten*; the tooltip explains
+each. Folders the reader made up for files found without a folder
+(`LOST.DIR`, `lost+found-recovered`) are greyed with their own icon. The
+search box lists the files whose name contains the text, with their path.
+Selecting one intact photo shows a preview.
+
+Select rows (Ctrl or Shift for more; a folder brings everything listed in
+it) and **Copy Selected…**, or **Copy Everything…**, into a new or empty
+folder: damaged files with zeros in the holes and a `.damage.json`, deleted
+ones under `_deleted/` with a `.recovery.json`, overwritten deleted files
+left out; several volumes go into `partition-N` folders. **Open Folder**
+opens the result.
 
 ## Diagnose
 
@@ -328,6 +421,11 @@ The index is `~/.local/state/drivesalvage/jobs.jsonl`; each job folder holds
 Saved immediately in `~/.config/drivesalvage/settings.json`.
 
 * **General**: appearance (follow system, light, dark), notifications.
+* **Alerts** ([ALERTS.md](ALERTS.md)): desktop notifications, and the
+  opt-in ntfy, webhook and e-mail ways with their fields (switching one on is
+  refused until its fields are valid; text fields are saved with their
+  apply button) and **Send a Test Alert**. Kept in `alerts.json`; passwords
+  and tokens in `alerts-secrets.json`, readable only by you.
 * **Audio CD**: the rip folder and format are remembered from the page.
 * **Disc backup**: backup folder, read passes, extract intact files, eject,
   error-correction data after a backup and its redundancy.

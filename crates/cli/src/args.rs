@@ -41,6 +41,14 @@ USAGE:
                        [--photorec | --no-photorec] [--photorec-timeout S]
                        [--max-file-size BYTES] [--force] [--json]
                        [--progress text|jsonl|none]
+    drivesalvage disk parts <IMAGE> [--map MAPFILE] [--search] [--json]
+    drivesalvage disk files <IMAGE> [--map MAPFILE] [--partition N | --offset BYTES]
+                       [--search] [--deleted] [--json]
+    drivesalvage disk extract <IMAGE> -o <DIR> [--map MAPFILE]
+                       [--partition N | --offset BYTES] [--search] [--deleted]
+                       [--include-damaged] [--path PREFIX] [--force] [--json]
+                       [--progress text|jsonl|none]
+    drivesalvage disk info <IMAGE> [--map MAPFILE] [--search] [--json]
     drivesalvage inspect <IMAGE> [--verify] [--json]
     drivesalvage hash <IMAGE> [--name NAME] [--dat-out FILE.dat] [--force]
                        [--json] [--progress text|jsonl|none]
@@ -82,6 +90,17 @@ USAGE:
     drivesalvage dv list|status|control|capture|recover|convert|info|avi ...
                        (DV/HDV camcorder capture over FireWire;
                        see drivesalvage dv --help)
+    drivesalvage archive run|retry|list|show|search|duplicates|rebuild|export|note ...
+                       (archive a box of discs into a searchable library;
+                       see drivesalvage archive --help)
+    drivesalvage archive check <LIB> [--older-than DAYS] [--sample N] [--repair]
+                       [--create-ecc] [--alert] [--json]   (bit-rot check;
+                       see drivesalvage archive check --help)
+    drivesalvage alert test|send|storage|events|config ...
+                       (desktop, ntfy, webhook and e-mail alerts;
+                       see drivesalvage alert --help)
+    drivesalvage loader list|status|load|unload|test ...
+                       (robot disc loaders; see drivesalvage loader --help)
     drivesalvage dsr init <DIR.dsr> --sector-size N [--medium cd|dvd|bd|unknown]
                        [--lba-range FIRST..END] [--preserve-subchannel]
                        [--preserve-timing] [--json]
@@ -109,7 +128,8 @@ USAGE:
                        [--sample rotate|N|seed:S] [--media cd|cdr|dvd|bd] [--json]
     drivesalvage vdrive mount <IMAGE|DIR.dsr> [--replay <STORE|MAPFILE>]
                        [--sample S] [--media M] [--no-replay] [--drive N]
-                       [--vendor V] [--serial S] [--foreground] [--json]
+                       [--vendor V] [--serial S] [--dvd-copyright css|cprm|none]
+                       [--foreground] [--json]
     drivesalvage vdrive mount --recorder MEDIA [--save BASE [--force]] [--drive N]
                        [--serial S] [--foreground] [--json]
     drivesalvage vdrive unmount (<N> | --all) [--force] [--json]
@@ -204,6 +224,14 @@ COMMANDS:
                partial copy DIR/partial/<path> cut before the damage and made
                valid, and DIR/salvage-report.json; runs PhotoRec over the image
                into DIR/photorec/ when installed. See docs/SALVAGE.md.
+    disk parts / files / extract / info
+               The partitions (MBR, GPT, none; --search finds lost ones) and
+               files (FAT12/16/32, exFAT, NTFS, ext2/3/4) of a rescued disk
+               image, raw .img or VHD/VHDX/DMG container, with the mapfile
+               (--map, or IMAGE.map next to it): which files are intact or
+               damaged, deleted files (--deleted) rated good / partial / poor,
+               and copying them out (deleted ones to DIR/_deleted/). See
+               drivesalvage disk --help and docs/DISKFS.md.
     inspect    Show the layout of a disc image (.cue, .ccd/.img, .iso, bare
                .bin, .chd, .mds/.mdf, .nrg, .cdi): sessions, tracks, indexes,
                gaps, flags, files. With --verify, check every sector (EDC/ECC,
@@ -269,6 +297,18 @@ COMMANDS:
     dv         Capture DV/Digital8/HDV tapes from a camcorder over FireWire:
                camera control (never RECORD), scene split by recording date,
                multi-pass dropout recovery, DV-AVI, MP4 via ffmpeg.
+    archive    Batch disc archiving: insert disc after disc; each is
+               identified, checked for duplicates, backed up (damaged ones go
+               on a retry list), its files extracted and catalogued, and
+               ejected. Search the catalogue, find duplicate files, export a
+               browsable offline HTML index. See docs/ARCHIVE.md.
+               `archive check` re-hashes the library against the catalogue
+               (bit rot) and repairs images from their ECC data.
+    alert      Alerts when a disc or a batch needs you: desktop
+               notifications, and opt-in ntfy, webhook and e-mail. See
+               docs/ALERTS.md.
+    loader     Robot disc loaders through a documented driver program
+               contract, and a simulated loader. See docs/LOADER.md.
     optical merge
                Merge every read of each sector (EDC/ECC for raw CD sectors)
                into a new image and ddrescue mapfile; --user-data writes the
@@ -329,6 +369,9 @@ COMMANDS:
                through the kernel; --save BASE keeps the burned disc as
                BASE.json/.iso (and .cue/.bin for a CD) when the tray opens or
                the drive stops. load <N> --recorder MEDIA puts in a new blank.
+               --dvd-copyright makes a DVD report a copy-protection system in
+               its copyright information, to test detection (nothing is
+               scrambled, there are no keys).
     vdrive data-mount
                Without vhba: a data track's 2048-byte user data as a file
                (FUSE), attached read-only as a loop device with udisks2 and
@@ -807,6 +850,8 @@ pub enum Command {
     CdCheck(crate::cd::CheckArgs),
     /// `disc ...`: arguments after `disc`, parsed by `disc::parse`.
     Disc(Vec<String>),
+    /// `disk ...`: arguments after `disk`, parsed by `disk::parse`.
+    Disk(Vec<String>),
     /// `inspect ...`: arguments after `inspect`, parsed by `convert::parse_inspect`.
     Inspect(Vec<String>),
     /// `convert ...`: arguments after `convert`, parsed by `convert::parse_convert`.
@@ -823,8 +868,17 @@ pub enum Command {
     Audio(Vec<String>),
     /// `dv ...`: arguments after `dv`, parsed by `dv::parse`.
     Dv(Vec<String>),
+    /// `archive ...`: arguments after `archive`, parsed by `archive::parse`.
+    Archive(Vec<String>),
     /// `ecc ...`: arguments after `ecc`, parsed by `ecc::parse`.
     Ecc(Vec<String>),
+    /// `archive check ...`: arguments after `check`, parsed by
+    /// `archive_check::parse`.
+    ArchiveCheck(Vec<String>),
+    /// `alert ...`: arguments after `alert`, parsed by `alert::run_with`.
+    Alert(Vec<String>),
+    /// `loader ...`: arguments after `loader`, parsed by `loader::parse`.
+    Loader(Vec<String>),
     /// `diagnose ...`, `firmware ...`, `db ...`: parsed by `diagnose`.
     Diagnose(Vec<String>),
     Firmware(Vec<String>),
@@ -859,6 +913,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("nand") => return parse_nand(&args[1..]),
         Some("cd") => return crate::cd::parse(&args[1..]),
         Some("disc") => return Ok(Command::Disc(args[1..].to_vec())),
+        Some("disk") => return Ok(Command::Disk(args[1..].to_vec())),
         Some("inspect") => return Ok(Command::Inspect(args[1..].to_vec())),
         Some("convert") => return Ok(Command::Convert(args[1..].to_vec())),
         Some("master") => return Ok(Command::Master(args[1..].to_vec())),
@@ -867,6 +922,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("vdrive") => return Ok(Command::Vdrive(args[1..].to_vec())),
         Some("audio") => return Ok(Command::Audio(args[1..].to_vec())),
         Some("dv") => return Ok(Command::Dv(args[1..].to_vec())),
+        Some("archive") if args.get(1).map(String::as_str) == Some("check") => {
+            return Ok(Command::ArchiveCheck(args[2..].to_vec()))
+        }
+        Some("archive") => return Ok(Command::Archive(args[1..].to_vec())),
+        Some("alert") => return Ok(Command::Alert(args[1..].to_vec())),
+        Some("loader") => return Ok(Command::Loader(args[1..].to_vec())),
         Some("ecc") => return Ok(Command::Ecc(args[1..].to_vec())),
         Some("diagnose") => return Ok(Command::Diagnose(args[1..].to_vec())),
         Some("firmware") => return Ok(Command::Firmware(args[1..].to_vec())),
@@ -1737,6 +1798,9 @@ mod tests {
             "db validate",
             "burn <DEVICE>",
             "write-image <IMAGE>",
+            "archive check <LIB>",
+            "alert test",
+            "loader list",
         ] {
             assert!(HELP.contains(c), "{c}");
         }

@@ -55,6 +55,7 @@ JSON with `--json`.
 | `--no-replay` | For a `.dsr` project: present the resolved image as is, best guesses included. |
 | `--drive N` | The drive number (0-31); the lowest free one by default. |
 | `--vendor V` | INQUIRY vendor, 1-8 printable characters (default `DRVSALV`). |
+| `--dvd-copyright css\|cprm\|none\|0xNN` | DVD-ROM only: the copy-protection system type READ DISC STRUCTURE format 01h reports (MMC-6 6.22; default none). Only the byte is reported; there is nothing to decrypt. |
 | `--serial S` | Unit serial number (default `DSVD` + drive number). |
 | `--foreground` | Serve the drive from this process until Ctrl-C instead of the daemon (for scripts and tests; with `--json` one line is printed when the drive is ready). |
 | `--recorder MEDIA` | A writable recorder with a blank disc instead of an image (below). |

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "drivesalvage-archive"
+description = "Disc library and searchable catalogue for batch disc archiving (drivesalvage)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): file-name sanitising of extracted files.
+drivesalvage-discfs = { path = "../discfs" }
+# GPL-3.0-or-later (this workspace): photo thumbnails (pure-Rust JPEG, PNG and
+# GIF decoders with bounded memory, PNG writer).
+drivesalvage-salvage = { path = "../salvage" }
+# GPL-3.0-or-later (this workspace): ECC sidecars for the library check.
+drivesalvage-ecc = { path = "../ecc" }
+# MIT OR Apache-2.0; already used by the workspace.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# Unlicense OR MIT; already used by the app. Local time for folder names and
+# catalogue dates.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+
+[lints]
+workspace = true

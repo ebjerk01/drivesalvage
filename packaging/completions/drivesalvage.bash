@@ -10,7 +10,9 @@ _drivesalvage() {
         words=("${COMP_WORDS[@]}")
         cword=$COMP_CWORD
     }
-    local cmds="identify logs map image nand cd disc inspect hash verify redumper convert master optical audio dsr ecc vdrive diagnose firmware db burn write-image dv"
+    local cmds="identify logs map image nand cd disc disk inspect hash verify redumper convert master optical audio dsr ecc vdrive diagnose firmware db burn write-image dv"
+    cmds="$cmds archive"
+    cmds="$cmds alert loader"
     local common="--json --help --force --progress"
 
     if (( cword == 1 )); then
@@ -28,6 +30,8 @@ _drivesalvage() {
         --format) COMPREPLY=($(compgen -W "image user-data cue ccd wav flac" -- "$cur")); return ;;
         --redundancy) COMPREPLY=($(compgen -W "low normal high" -- "$cur")); return ;;
         --medium) COMPREPLY=($(compgen -W "cd74 cd dvd dvd-dl bd bd-dl unknown" -- "$cur")); return ;;
+        --sink) COMPREPLY=($(compgen -W "desktop ntfy webhook email" -- "$cur")); return ;;
+        --loader) COMPREPLY=($(compgen -W "sim program:" -- "$cur")); return ;;
     esac
     local sub=""
     if (( cword == 2 )); then
@@ -36,10 +40,14 @@ _drivesalvage() {
             nand) sub="reconstruct synth" ;;
             cd) sub="check" ;;
             disc) sub="files extract sessions salvage" ;;
+            disk) sub="parts files extract info" ;;
             redumper) sub="import" ;;
             optical) sub="identify read recover merge" ;;
-            audio) sub="info rip verify" ;;
+            audio) sub="info rip verify names" ;;
             dv) sub="list status control capture recover convert info avi" ;;
+            archive) sub="run retry list show search duplicates rebuild export note check batches batch preset" ;;
+            alert) sub="test send storage events config" ;;
+            loader) sub="list info status load unload reject home pause resume recover abort test" ;;
             dsr) sub="init info import merge export verify repair" ;;
             ecc) sub="create augment verify repair info" ;;
             vdrive) sub="probe mount unmount list eject load daemon data-mount data-unmount" ;;

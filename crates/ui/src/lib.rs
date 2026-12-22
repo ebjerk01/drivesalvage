@@ -4,16 +4,20 @@
 //! Provenance: original code; disc states per MMC-6 (READ DISC INFORMATION)
 //! where cited.
 
+pub mod alerts;
 pub mod audio;
 pub mod burn;
 pub mod clock;
 pub mod damage;
 pub mod diagnose;
+pub mod diskfiles;
 pub mod disks;
 pub mod ecc;
 pub mod human;
 pub mod images;
 pub mod jobs;
+pub mod library;
+pub mod library_check;
 pub mod rescue;
 pub mod salvage;
 pub mod sectormap;

@@ -315,3 +315,25 @@ fn eject_load_and_lock() {
     ok(&mut d, &lock, 0);
     assert_eq!(fails(&mut d, &eject, 0), (2, 0x53, 2));
 }
+
+#[test]
+fn dvd_copyright_information() {
+    let tmp = Tmp::new("cpst");
+    let (iso_path, _) = iso(&tmp, "v.iso", 40, 3);
+    // READ DISC STRUCTURE, Media Type 0 (DVD), layer 0, Format 01h, 8 bytes.
+    let rds = |format: u8| [0xAD, 0, 0, 0, 0, 0, 0, format, 0, 8, 0, 0];
+    let mut m = open(&iso_path, Some(MediaKind::DvdRom));
+    assert_eq!(m.dvd_copyright(), (0, 0));
+    m.set_dvd_copyright(0x01, 0xFE).unwrap();
+    let mut d = drive(m);
+    assert_eq!(ok(&mut d, &rds(0x01), 8), [0, 6, 0, 0, 0x01, 0xFE, 0, 0]);
+    assert_eq!(fails(&mut d, &rds(0x02), 8), (5, 0x24, 0));
+    // Unprotected by default.
+    let mut d = drive(open(&iso_path, Some(MediaKind::DvdRom)));
+    assert_eq!(ok(&mut d, &rds(0x01), 8)[4], 0);
+    // A CD has no DVD structures; the field cannot be set on one.
+    let mut cd = open(&iso_path, Some(MediaKind::CdRom));
+    assert!(cd.set_dvd_copyright(1, 0).is_err());
+    let mut d = drive(cd);
+    assert_eq!(fails(&mut d, &rds(0x01), 8), (5, 0x30, 0x02));
+}

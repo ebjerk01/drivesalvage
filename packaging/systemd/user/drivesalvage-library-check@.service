@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Library bit-rot check for one disc library (docs/ARCHIVE.md, "Checking the
+# library"). Installed, never enabled by the package: turn it on in the app's
+# Preferences, or with
+#   systemctl --user enable --now \
+#     "drivesalvage-library-check@$(systemd-escape --path ~/DiscLibrary).timer"
+# Each run checks the discs not checked for 30 days (at most 50 discs), goes
+# on where a stopped run left off, and sends a disc-attention alert for each
+# disc with problems (see `drivesalvage alert`).
+[Unit]
+Description=drivesalvage: check the disc library %I for bit rot
+Documentation=man:drivesalvage(1)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/drivesalvage archive check %I --older-than 30 --sample 50 --alert --progress none
+Nice=10
+IOSchedulingClass=idle
+# The check only reads the library and writes archive-check.json files.
+NoNewPrivileges=yes
+PrivateTmp=yes
+# Exit code 1 means "problems found" (already alerted), not a failed unit.
+SuccessExitStatus=1

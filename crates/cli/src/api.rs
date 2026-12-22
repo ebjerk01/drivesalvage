@@ -31,6 +31,8 @@ pub fn run(argv: &[String]) -> Done {
         Ok(Command::NandSynth(a)) => crate::nand::synth(&a),
         Ok(Command::CdCheck(a)) => crate::cd::check(&a),
         Ok(Command::Disc(a)) => crate::disc::run(&a),
+        // No signal handlers in the caller's process: no cancel, no progress.
+        Ok(Command::Disk(a)) => crate::disk::run_with(&a, &|| false, &mut std::io::sink()),
         Ok(Command::Inspect(a)) => crate::convert::inspect_cmd(&a),
         Ok(Command::Convert(a)) => crate::convert::convert_cmd(&a),
         Ok(Command::Master(a)) => crate::master::master_cmd(&a),
@@ -64,6 +66,26 @@ pub fn run(argv: &[String]) -> Done {
             Done::fail("dv capture/recover/convert: use api::dv")
         }
         Ok(Command::Dv(a)) => crate::dv::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Archive(a)) => match crate::archive::parse(&a) {
+            Ok(Some(crate::archive::ArchiveCmd::Run(..))) => {
+                Done::fail("archive run/retry: use api::archive_batch")
+            }
+            Ok(Some(c)) => crate::archive::execute(&c),
+            Ok(None) => Done::ok(crate::archive::HELP.to_owned()),
+            Err(e) => Done {
+                out: String::new(),
+                err: e,
+                code: 2,
+            },
+        },
+        // No signal handlers in the caller's process: no cancel, no progress.
+        Ok(Command::ArchiveCheck(a)) => {
+            crate::archive_check::run_with(&a, &|| false, &mut std::io::sink())
+        }
+        // No standard input in process: secrets go through
+        // drivesalvage_notify::Secrets directly.
+        Ok(Command::Alert(a)) => crate::alert::run_with(&a, &mut std::io::empty()),
+        Ok(Command::Loader(a)) => crate::loader::run(&a),
         Ok(Command::Burn(a)) => crate::burn::run(&a),
         Ok(Command::WriteImage(a)) => crate::write_image::run(&a),
         Err(msg) => Done {
@@ -91,6 +113,46 @@ pub fn audio(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
 pub fn dv(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
     use std::sync::atomic::Ordering;
     crate::dv::run_with(argv, &|| stop.load(Ordering::Relaxed), live)
+}
+
+/// `disk parts|files|extract|info ...` (arguments after `disk`). `stop`
+/// ends a search or an extraction after the current file. With `--progress
+/// jsonl`, `live` receives JSON Lines (`progress`); the final result is in
+/// the returned [`Done`]. For typed results use [`crate::disk`] directly.
+pub fn disk(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
+    use std::sync::atomic::Ordering;
+    crate::disk::run_with(argv, &|| stop.load(Ordering::Relaxed), live)
+}
+
+/// `archive run|retry` on a real drive in process, for the Disc library page:
+/// `stop` ends the batch between steps (a disc stopped mid-read keeps its
+/// project), `events` receives its progress, `log` writes each disc's work
+/// log (see [`crate::archive::engine::folder_log`]).
+#[cfg(target_os = "linux")]
+pub fn archive_batch(
+    a: &crate::archive::RunArgs,
+    stop: &AtomicBool,
+    events: &mut dyn FnMut(Option<usize>, crate::archive::BatchEvent),
+    log: &mut dyn FnMut(&std::path::Path, &str, serde_json::Value),
+) -> Result<crate::archive::Summary, String> {
+    use std::sync::atomic::Ordering;
+    let stop = || stop.load(Ordering::Relaxed);
+    let mut hooks = crate::archive::BatchHooks {
+        stop: &stop,
+        events,
+        log,
+        namer: None,
+    };
+    crate::archive::runner::run_linux(a, &mut hooks)
+}
+
+/// `archive check LIB ...` (the words after `check`): `stop` ends the
+/// check after the current file (the next run goes on from there); with
+/// `--progress jsonl`, `live` receives JSON Lines. For typed results use
+/// [`drivesalvage_archive::check::run`] directly.
+pub fn archive_check(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
+    use std::sync::atomic::Ordering;
+    crate::archive_check::run_with(argv, &|| stop.load(Ordering::Relaxed), live)
 }
 
 /// `image SOURCE DEST MAPFILE ...` (a real run, or a dry run). `stop` ends the

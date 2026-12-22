@@ -4,7 +4,7 @@ Source: https://github.com/ebjerk01/drivesalvage
 Comment:
  The binaries are statically linked Rust programs. Besides drivesalvage's own
  code they contain third-party Rust crates under the Apache-2.0, MIT,
- BSD-3-Clause, 0BSD, Zlib, Unicode-3.0 and bzip2-1.0.6 licences, all
+ BSD-3-Clause, ISC, 0BSD, Zlib, Unicode-3.0 and bzip2-1.0.6 licences, all
  compatible with GPL-3.0-or-later. Every crate, its copyright notice and its
  licence text are listed in
  /usr/share/doc/drivesalvage/THIRD-PARTY-LICENSES.md.gz, generated from the

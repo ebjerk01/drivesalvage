@@ -60,6 +60,12 @@ pub struct DriveSpec {
     /// the disc is changed or the drive stops (absolute).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save: Option<PathBuf>,
+    /// `--dvd-copyright`: the copy-protection system a DVD reports in its
+    /// copyright information (`css`, `cprm`, `none` or a hex CPST such as
+    /// `0x03`). Detection tests only: nothing is scrambled and there are no
+    /// keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dvd_copyright: Option<String>,
 }
 
 impl DriveSpec {
@@ -75,7 +81,29 @@ impl DriveSpec {
             no_replay: false,
             recorder: None,
             save: None,
+            dvd_copyright: None,
         }
+    }
+
+    /// The `--dvd-copyright` choice as a Copyright Protection System Type.
+    pub fn dvd_cpst(&self) -> Result<Option<u8>, String> {
+        let Some(c) = &self.dvd_copyright else {
+            return Ok(None);
+        };
+        let v = match c.to_ascii_lowercase().as_str() {
+            "none" => 0,
+            "css" => 1,
+            "cprm" => 2,
+            h => h
+                .strip_prefix("0x")
+                .and_then(|x| u8::from_str_radix(x, 16).ok())
+                .ok_or_else(|| {
+                    format!(
+                        "--dvd-copyright '{c}' (expected css, cprm, none or a hex value like 0x03)"
+                    )
+                })?,
+        };
+        Ok(Some(v))
     }
 
     /// A spec for a recorder holding a blank `media` disc, saved to `save`.
@@ -126,6 +154,11 @@ impl DriveSpec {
         }
         self.sample_choice()?;
         self.media_kind()?;
+        if self.dvd_cpst()?.is_some() && self.recorder.is_some() {
+            return Err(
+                "--dvd-copyright describes an image's DVD, not a recorder's blank disc".into(),
+            );
+        }
         let v = self.vendor.trim_end();
         if v.is_empty() || v.len() > 8 || !v.bytes().all(|b| (0x21..0x7f).contains(&b)) {
             return Err(format!(
@@ -394,6 +427,11 @@ pub fn open_with_cache(spec: &DriveSpec, cache: &Path) -> Result<Loaded, String>
         medium
             .set_replay(rp)
             .map_err(|e| format!("replay {}: {e}", r.display()))?;
+    }
+    if let Some(cpst) = spec.dvd_cpst()? {
+        medium
+            .set_dvd_copyright(cpst, 0)
+            .map_err(|e| format!("--dvd-copyright: {e}"))?;
     }
     let replay = medium.replay().map(Replay::summary);
     Ok(Loaded {

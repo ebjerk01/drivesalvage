@@ -602,7 +602,8 @@ fn accuraterip_lookup_matches() {
     )
     .unwrap();
     let line = server.join().unwrap();
-    assert_eq!(line, format!("GET {expected_path} HTTP/1.0"));
+    // The shared client (drivesalvage-net) speaks HTTP/1.1.
+    assert_eq!(line, format!("GET {expected_path} HTTP/1.1"));
     assert!(
         r2.accuraterip.looked_up && r2.accuraterip.found,
         "{:?}",

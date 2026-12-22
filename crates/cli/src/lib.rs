@@ -10,9 +10,13 @@
 //! nothing.
 
 /// In-process entry points for the desktop app (feat/ui2).
+pub mod alert;
 pub mod api;
+pub mod archive;
+pub mod archive_check;
 mod args;
 pub mod audio;
+pub mod audio_names;
 pub mod burn;
 mod cd;
 mod collect;
@@ -21,6 +25,7 @@ pub mod diagnose;
 pub mod disc;
 pub mod discsessions;
 pub mod discsrc;
+pub mod disk;
 pub mod dsr;
 pub mod dv;
 pub mod ecc;
@@ -28,6 +33,7 @@ mod files;
 mod image_run;
 pub mod imagetools;
 mod imaging;
+pub mod loader;
 mod map;
 pub mod mapfeed;
 mod master;
@@ -167,6 +173,7 @@ pub fn main() -> ExitCode {
         Ok(Command::NandSynth(a)) => nand::synth(&a).emit(),
         Ok(Command::CdCheck(a)) => cd::check(&a).emit(),
         Ok(Command::Disc(a)) => disc::run(&a).emit(),
+        Ok(Command::Disk(a)) => disk::run(&a).emit(),
         Ok(Command::Inspect(a)) => convert::inspect_cmd(&a).emit(),
         Ok(Command::Convert(a)) => convert::convert_cmd(&a).emit(),
         Ok(Command::Master(a)) => master::master_cmd(&a).emit(),
@@ -175,6 +182,10 @@ pub fn main() -> ExitCode {
         Ok(Command::Vdrive(a)) => vdrive::run(&a).emit(),
         Ok(Command::Audio(a)) => audio::run(&a).emit(),
         Ok(Command::Dv(a)) => dv::run(&a).emit(),
+        Ok(Command::Archive(a)) => archive::run(&a).emit(),
+        Ok(Command::ArchiveCheck(a)) => archive_check::run(&a).emit(),
+        Ok(Command::Alert(a)) => alert::run(&a).emit(),
+        Ok(Command::Loader(a)) => loader::run(&a).emit(),
         Ok(Command::Ecc(a)) => ecc::run(&a).emit(),
         Ok(Command::Diagnose(a)) => diagnose::run_diagnose(&a).emit(),
         Ok(Command::Firmware(a)) => diagnose::run_firmware(&a).emit(),

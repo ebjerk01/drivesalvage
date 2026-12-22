@@ -195,6 +195,9 @@ pub struct RipOptions {
     pub offset: Offset,
     /// Look the disc up in AccurateRip (online; sends the disc ID).
     pub accuraterip: bool,
+    /// Look the names up in MusicBrainz after the rip (online; sends the
+    /// disc ID and track offsets).
+    pub names: bool,
 }
 
 impl RipOptions {
@@ -221,6 +224,9 @@ impl RipOptions {
         ];
         if self.accuraterip {
             a.push("--accuraterip".into());
+        }
+        if self.names {
+            a.push("--names".into());
         }
         a
     }
@@ -617,9 +623,11 @@ mod tests {
             flac: true,
             offset: Offset::Manual(0),
             accuraterip: false,
+            names: false,
         };
         assert!(o.args().contains(&"--progress".to_owned()));
         assert!(!o.args().contains(&"--accuraterip".to_owned()));
+        assert!(!o.args().contains(&"--names".to_owned()));
         let stop = AtomicBool::new(false);
         let mut lives = Vec::new();
         let mut fractions = 0;
@@ -661,6 +669,7 @@ mod tests {
             flac: false,
             offset: Offset::Manual(6),
             accuraterip: false,
+            names: false,
         };
         let stop = AtomicBool::new(true);
         let e = rip_on(&mut t, &o, &disc, &stop, &mut |_| {}).unwrap_err();

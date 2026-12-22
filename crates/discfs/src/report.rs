@@ -26,6 +26,14 @@ pub enum Source {
     Hfs,
     /// Apple HFS Plus (TN1150).
     HfsPlus,
+    /// FAT12, FAT16 or FAT32 (disks, memory cards, USB sticks).
+    Fat,
+    /// exFAT.
+    ExFat,
+    /// NTFS.
+    Ntfs,
+    /// ext2, ext3 or ext4.
+    Ext,
 }
 
 impl Source {
@@ -38,8 +46,27 @@ impl Source {
             Source::Joliet => "ISO 9660 Joliet",
             Source::Hfs => "HFS",
             Source::HfsPlus => "HFS+",
+            Source::Fat => "FAT",
+            Source::ExFat => "exFAT",
+            Source::Ntfs => "NTFS",
+            Source::Ext => "ext2/3/4",
         }
     }
+}
+
+/// How likely the data of a deleted entry is still the original.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Recovery {
+    /// Every cluster/block of the file is still unallocated and the file
+    /// system's record of it is complete: the data is very likely intact.
+    Good,
+    /// Some of its space has been reused, or its record is incomplete (only the
+    /// first cluster known, for example): part of the data may be wrong.
+    Partial,
+    /// Its space has been reused or cannot be located: the data is most likely
+    /// gone, only the name and size remain.
+    Poor,
 }
 
 /// What an entry is.
@@ -207,6 +234,14 @@ pub struct Entry {
     /// system tree: names, sizes or places may be incomplete.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reconstructed: bool,
+    /// A deleted file or directory, found in the file system's own records of
+    /// removed entries (disk file systems): its data may since have been
+    /// overwritten, see [`Entry::recovery`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    /// For a deleted entry: how likely its data is still the original.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<Recovery>,
     /// Bytes of the [`ExtentKind::Synthetic`] extents, by file offset (the
     /// buffer covers file offsets `0..synthetic.len()`).
     #[serde(skip)]
@@ -233,6 +268,8 @@ impl Entry {
             mode: None,
             notes: Vec::new(),
             reconstructed: false,
+            deleted: false,
+            recovery: None,
             synthetic: Vec::new(),
             xa: None,
         }

@@ -26,6 +26,10 @@ const AR_TEXT: &str = "Online: asks the AccurateRip database whether other peopl
      match. The request carries only the disc's AccurateRip ID (the track count and checksums of the \
      track layout); no files or audio are sent. Off by default.";
 
+const MB_TEXT: &str = "Online: after the rip, looks the disc up in MusicBrainz and keeps the album and \
+     track names in NAME.names.json. Sends only the MusicBrainz disc ID and the track offsets. Off by \
+     default.";
+
 #[derive(Default)]
 struct S {
     drives: Vec<PathBuf>,
@@ -172,6 +176,10 @@ pub fn page(ctx: &Ctx) -> Page {
         .title("Check with AccurateRip")
         .subtitle(AR_TEXT)
         .build();
+    let mb = adw::SwitchRow::builder()
+        .title("Look up names on MusicBrainz")
+        .subtitle(MB_TEXT)
+        .build();
     for w in [
         folder_row.upcast_ref::<gtk::Widget>(),
         name_row.upcast_ref(),
@@ -180,6 +188,7 @@ pub fn page(ctx: &Ctx) -> Page {
         use_db.upcast_ref(),
         offset.upcast_ref(),
         ar.upcast_ref(),
+        mb.upcast_ref(),
     ] {
         ogroup.add(w);
     }
@@ -436,13 +445,14 @@ pub fn page(ctx: &Ctx) -> Page {
             dview.clone(),
             open_btn.clone(),
         );
-        let (name_row, mode, format, use_db, offset, ar) = (
+        let (name_row, mode, format, use_db, offset, ar, mb) = (
             name_row.clone(),
             mode.clone(),
             format.clone(),
             use_db.clone(),
             offset.clone(),
             ar.clone(),
+            mb.clone(),
         );
         move || {
             let (dev, disc, folder) = {
@@ -474,6 +484,7 @@ pub fn page(ctx: &Ctx) -> Page {
                     Offset::Manual(offset.value() as i32)
                 },
                 accuraterip: ar.is_active(),
+                names: mb.is_active(),
             };
             panel.start("Ripping…");
             details.set_visible(false);

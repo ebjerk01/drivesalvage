@@ -98,6 +98,17 @@ cdrdao, growisofs and xorriso and checks every result. See
 same from the desktop app's Burn page on a private headless Weston (dry run,
 confirmed burn with verify, Cancel, Writing off) and backs up a two-session
 CD-R on its Disc backup page; see [UI.md](UI.md#for-developers-and-testers).
+`DRIVESALVAGE=target/debug/drivesalvage scripts/vtest/archivetest.sh [WORKDIR]`
+feeds a box of discs to `archive run` on one DSTEST drive (a new disc is
+loaded each time the tray opens) and checks the library, the retry list,
+stop and resume, rebuild and the exports; see
+[ARCHIVE.md](ARCHIVE.md#testing-without-a-drive).
+`scripts/vtest/archivemulti.sh [WORKDIR]` does it on three DSTEST drives at
+once, each fed its own queue: the same disc in two drives (read once), a
+damaged disc, a DVD reporting CSS (refused with `--protection skip`), a
+drive that goes away mid-batch (it needs attention, the others go on), a
+preset, and `--max-discs` across two drives; it checks the catalogue, the
+batch report and the `batch_ended` line.
 
 ```sh
 scripts/vtest/vtest --recorder cd-r --save /tmp/out -- \

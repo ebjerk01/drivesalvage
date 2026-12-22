@@ -15,10 +15,14 @@ mod create;
 mod diagnose;
 mod drives;
 mod ecc;
+mod files;
 mod images;
+mod library;
+mod library_check;
 mod rescue;
 mod salvage;
 mod settings;
+mod settings_alerts;
 mod tape;
 mod vdrives;
 mod worklog;
@@ -66,7 +70,9 @@ pub fn all(ctx: &Ctx) -> Vec<Page> {
     let mut v = vec![
         backup::page(ctx),
         audio::page(ctx),
+        library::page(ctx),
         rescue::page(ctx),
+        files::page(ctx),
         diagnose::page(ctx),
         images::page(ctx),
         salvage::page(ctx),

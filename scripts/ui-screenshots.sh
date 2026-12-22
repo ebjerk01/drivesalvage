@@ -54,6 +54,25 @@ shot 23-salvage salvage DRIVESALVAGE_UI_SALVAGE_IMAGE="$(sed -n 's/^salvage-imag
 # would ask a drive; screenshots use no real or fake drive for it).
 shot 24-burn burn DRIVESALVAGE_UI_BURN_SOURCE="$work/demo/holiday.iso" DRIVESALVAGE_UI_SHOT_DELAY=2500
 shot 25-tape tape DRIVESALVAGE_UI_TAPE=1
+# Files: a made-up memory card (MBR + FAT16, a photo with an unreadable
+# sector, deleted files); the photo folder open, one photo previewed, then
+# with deleted files shown.
+card=$(sed -n 's/^disk-image: //p' "$work/demo.txt")
+shot 26-files files DRIVESALVAGE_UI_FILES_IMAGE="$card" DRIVESALVAGE_UI_FILES_EXPAND=/DCIM,/DCIM/100CANON \
+    DRIVESALVAGE_UI_FILES_SELECT=/DCIM/100CANON/IMG_0002.JPG DRIVESALVAGE_UI_SHOT_DELAY=5000
+shot 27-files-deleted files DRIVESALVAGE_UI_FILES_IMAGE="$card" DRIVESALVAGE_UI_FILES_DELETED=1 \
+    DRIVESALVAGE_UI_FILES_EXPAND=/DCIM,/DCIM/100CANON,/Documents DRIVESALVAGE_UI_SHOT_DELAY=5000
+shot 31-library-new library
+# Library check (docs/ARCHIVE.md): a made-up library of three discs, one
+# picture changed after it was archived; the dialog runs the check.
+"$tgt/debug/examples/demo_library" "$work/check-library" >/dev/null
+shot 36-library-check library DRIVESALVAGE_UI_LIBRARY="$work/check-library" \
+    DRIVESALVAGE_UI_LIBRARY_CHECK=run DRIVESALVAGE_UI_SHOT_DELAY=5000
+# Settings, Alerts group (docs/ALERTS.md): ntfy switched on and opened.
+mkdir -p "$work/alerts"
+printf '{"ntfy": {"enabled": true, "server": "https://ntfy.sh", "topic": "my-disc-archive"}}\n' \
+    >"$work/alerts/alerts.json"
+shot 37-settings-alerts settings DRIVESALVAGE_UI_ALERTS_DIR="$work/alerts" DRIVESALVAGE_UI_ALERTS_EXPAND=ntfy
 # Real virtual drives (vhba) only with DS_SHOTS_VHBA=1: the app starts its
 # own daemon in a private runtime dir, puts holiday.iso in a drive with
 # vendor DSTEST, then opens its files (udisks may refuse outside a desktop
@@ -114,6 +133,81 @@ if [[ ${DS_SHOTS_VHBA:-0} == 1 && -w /dev/vhba_ctl ]]; then
         "$(dirname "$0")/vtest/ui-burntest.sh" "$tgt" "$work/burntest" "$out" || echo "ui-burntest failed"
     else
         echo "no $tgt/debug/drivesalvage: burn screenshots skipped"
+    fi
+    # Disc library (docs/ARCHIVE.md): two discs archived with the CLI into a
+    # new library, then the page reading a large DVD mid-batch, waiting for
+    # the next disc, searching the catalogue and a disc's details: 32 to 35.
+    if [[ -x $tgt/debug/drivesalvage ]]; then
+        lib="$work/library"; ds="$tgt/debug/drivesalvage"
+        mkdir -p "$work/family/DCIM" "$work/big"
+        if command -v magick >/dev/null; then
+            for i in 1 2 3 4 5 6; do
+                magick -seed $i -size 320x240 plasma: "$work/family/DCIM/IMG_00$i.JPG" 2>/dev/null || true
+            done
+            touch -d '2024-06-21 12:00' "$work/family/DCIM"/*
+        fi
+        printf 'Family photos\n' >"$work/family/README.TXT"
+        head -c 400M /dev/urandom >"$work/big/BACKUP.BIN"
+        xorriso -as mkisofs -quiet -R -J -V FAMILY_2024 -o "$work/family.iso" "$work/family" 2>/dev/null
+        xorriso -as mkisofs -quiet -R -J -V OFFICE_BACKUP -o "$work/big.iso" "$work/big" 2>/dev/null
+        lsr=$(vd "$ds" vdrive mount "$work/demo/holiday.iso" --media cdr --vendor DSTEST --json |
+            python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r["block"], r["drive"])' || true)
+        lnum=${lsr#* }; lsr=${lsr% *}
+        if [[ $lsr == /dev/sr* && $(tr -d ' ' <"/sys/class/block/${lsr#/dev/}/device/vendor") == DSTEST ]]; then
+            echo "library drive: $lsr"
+            vd "$ds" archive run --drive "$lsr" --library "$lib" --max-discs 1 --wait 60 >/dev/null 2>&1 || true
+            vd "$ds" vdrive load "$lnum" "$work/family.iso" --media dvd >/dev/null 2>&1 || true
+            vd "$ds" archive run --drive "$lsr" --library "$lib" --max-discs 1 --wait 60 >/dev/null 2>&1 || true
+            vd "$ds" vdrive load "$lnum" "$work/big.iso" --media dvd >/dev/null 2>&1 || true
+            lib_shot() { local n=$1; shift
+                run_vd "$n" library DRIVESALVAGE_UI_LIBRARY="$lib" DRIVESALVAGE_UI_LIBRARY_DRIVE="$lsr" "$@"; }
+            lib_shot 32-library-batch DRIVESALVAGE_UI_ACTIONS=1500:win.start DRIVESALVAGE_UI_SHOT_DELAY=9000
+            eject "$lsr" 2>/dev/null || true
+            lib_shot 33-library-insert DRIVESALVAGE_UI_ACTIONS=1500:win.start DRIVESALVAGE_UI_SHOT_DELAY=6000
+            lib_shot 34-library-catalogue DRIVESALVAGE_UI_LIBRARY_SEARCH=2024 DRIVESALVAGE_UI_SHOT_DELAY=4000
+            fam=$(vd "$ds" archive search "$lib" FAMILY_2024 --json |
+                python3 -c 'import json,sys; print(json.load(sys.stdin)["result"][0]["id"])' || true)
+            lib_shot 35-library-disc DRIVESALVAGE_UI_LIBRARY_OPEN="$fam" DRIVESALVAGE_UI_SHOT_DELAY=4000
+            # Three DSTEST drives at once (36), then a three-drive batch's
+            # report (37): a new disc, a duplicate and a DVD reporting CSS
+            # (refused with --protection skip).
+            dsr() { vd "$ds" vdrive mount "$@" --vendor DSTEST --json |
+                python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r["block"], r["drive"])' || true; }
+            head -c 200M /dev/urandom >"$work/big/BACKUP.BIN"
+            xorriso -as mkisofs -quiet -R -J -V TAX_PAPERS -o "$work/big2.iso" "$work/big" 2>/dev/null
+            mkdir -p "$work/film/VIDEO_TS" && head -c 4M /dev/urandom >"$work/film/VIDEO_TS/VTS_01_1.VOB"
+            xorriso -as mkisofs -quiet -R -J -V FILM -o "$work/film.iso" "$work/film" 2>/dev/null
+            s2=$(dsr "$work/big2.iso" --media dvd); n2=${s2#* }; s2=${s2% *}
+            s3=$(dsr "$work/family.iso" --media dvd); n3=${s3#* }; s3=${s3% *}
+            if [[ $s2 == /dev/sr* && $s3 == /dev/sr* &&
+                $(tr -d ' ' <"/sys/class/block/${s2#/dev/}/device/vendor") == DSTEST &&
+                $(tr -d ' ' <"/sys/class/block/${s3#/dev/}/device/vendor") == DSTEST ]]; then
+                echo "library drives: $lsr $s2 $s3"
+                vd "$ds" vdrive load "$lnum" "$work/big.iso" --media dvd >/dev/null 2>&1 || true
+                lib_shot 36-library-drives DRIVESALVAGE_UI_LIBRARY_DRIVES="$lsr,$s2,$s3" \
+                    DRIVESALVAGE_UI_LIBRARY_ALL=1 DRIVESALVAGE_UI_ACTIONS=1500:win.start \
+                    DRIVESALVAGE_UI_SHOT_DELAY=9000
+                for d in "$lsr" "$s2" "$s3"; do eject "$d" 2>/dev/null || true; done
+                mkdir -p "$work/garden/DCIM"
+                cp "$work/family/DCIM"/IMG_001.JPG "$work/garden/DCIM/GARDEN.JPG" 2>/dev/null || true
+                printf 'Garden\n' >"$work/garden/README.TXT"
+                xorriso -as mkisofs -quiet -R -J -V GARDEN_2025 -o "$work/garden.iso" "$work/garden" 2>/dev/null
+                vd "$ds" vdrive load "$lnum" "$work/garden.iso" --media cdr >/dev/null 2>&1 || true
+                vd "$ds" vdrive load "$n2" "$work/film.iso" --media dvd --dvd-copyright css >/dev/null 2>&1 || true
+                vd "$ds" vdrive load "$n3" "$work/family.iso" --media dvd >/dev/null 2>&1 || true
+                sleep 2
+                vd "$ds" archive run --drive "$lsr" --drive "$s2" --drive "$s3" --library "$lib" \
+                    --protection skip --name "Shoebox 2" --wait 8 >/dev/null 2>&1 || true
+                lib_shot 37-library-report DRIVESALVAGE_UI_LIBRARY_REPORT=latest DRIVESALVAGE_UI_SHOT_DELAY=4000
+            else
+                echo "no second and third library drive: screenshots 36 and 37 skipped"
+            fi
+            vd "$ds" archive list "$lib" || true
+        else
+            echo "no library drive: library screenshots skipped"
+        fi
+        vd "$ds" vdrive unmount --all --force >/dev/null 2>&1 || true
+        vdstop
     fi
     if grep -qs DSTEST /sys/class/scsi_device/*/device/vendor; then
         echo "DSTEST drives still present"

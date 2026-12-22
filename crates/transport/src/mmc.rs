@@ -71,6 +71,11 @@ pub const OP_GET_PERFORMANCE: u8 = 0xac;
 pub const OP_SET_STREAMING: u8 = 0xb6;
 /// SET CD SPEED. Drive state.
 pub const OP_SET_CD_SPEED: u8 = 0xbb;
+/// READ DISC STRUCTURE (format 01h, DVD copyright information, only).
+pub const OP_READ_DISC_STRUCTURE: u8 = 0xad;
+/// Bytes of the DVD copyright information: a 4-byte header, CPST, Region
+/// Management Information and two reserved bytes.
+pub const DVD_COPYRIGHT_LEN: u16 = 8;
 
 /// SET CD SPEED read or write speed value that asks for optimal performance
 /// (MMC-6 6.39.2.3, 6.39.2.4).
@@ -447,6 +452,28 @@ impl MmcCommand {
     pub fn read_subchannel(format: u8, track: u8, alloc: u16) -> MmcCommand {
         let [a0, a1] = be16(alloc);
         MmcCommand::build([OP_READ_SUB_CHANNEL, 0, 0x40, format, 0, 0, track, a0, a1, 0])
+    }
+
+    /// READ DISC STRUCTURE (MMC-6 6.22) with Media Type 0h (DVD), Format
+    /// Code 01h: the DVD copyright information of `layer` (Copyright
+    /// Protection System Type and Region Management Information), AGID 0,
+    /// [`DVD_COPYRIGHT_LEN`] bytes. Detection only: no key is asked for.
+    pub fn read_dvd_copyright(layer: u8) -> MmcCommand {
+        let [a0, a1] = be16(DVD_COPYRIGHT_LEN);
+        MmcCommand::build([
+            OP_READ_DISC_STRUCTURE,
+            0,
+            0,
+            0,
+            0,
+            0,
+            layer,
+            0x01,
+            a0,
+            a1,
+            0,
+            0,
+        ])
     }
 
     /// READ DISC INFORMATION (MMC-6 6.21), standard disc information.

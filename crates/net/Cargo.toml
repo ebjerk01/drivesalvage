@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "drivesalvage-net"
+description = "The one HTTP(S) and TLS client of drivesalvage, for its opt-in online features (AccurateRip, MusicBrainz, alerts)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Apache-2.0 OR ISC OR MIT. Pure-Rust TLS; the ring provider only (no
+# aws-lc C library), TLS 1.2 and 1.3.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Apache-2.0 OR ISC OR MIT. The system's CA certificates (/etc/ssl/certs).
+rustls-native-certs = "0.8"
+
+[dev-dependencies]
+# MIT OR Apache-2.0. Self-signed certificates for the local TLS test servers.
+rcgen = "0.13"
+
+[lints]
+workspace = true

@@ -181,6 +181,9 @@ pub struct Medium {
     label: String,
     notes: Vec<String>,
     replay: Option<Replay>,
+    /// DVD copyright information (READ DISC STRUCTURE format 01h): the
+    /// Copyright Protection System Type and Region Management Information.
+    dvd_copyright: (u8, u8),
 }
 
 impl std::fmt::Debug for Medium {
@@ -310,7 +313,29 @@ impl Medium {
             label: label.into(),
             notes: Vec::new(),
             replay: None,
+            dvd_copyright: (0, 0),
         })
+    }
+
+    /// Makes a DVD report a copy-protection system in its copyright
+    /// information (READ DISC STRUCTURE format 01h, MMC-6 6.22): `cpst` 01h
+    /// is CSS/CPPM, 02h CPRM; `region` the Region Management Information.
+    /// Only the reported fields change: the sectors are not scrambled, and
+    /// there are no keys (a test bench for detection, nothing more).
+    pub fn set_dvd_copyright(&mut self, cpst: u8, region: u8) -> Result<(), Error> {
+        if self.kind != MediaKind::DvdRom {
+            return Err(Error::Invalid(format!(
+                "copyright information is a DVD field; this medium is a {}",
+                self.kind.name()
+            )));
+        }
+        self.dvd_copyright = (cpst, region);
+        Ok(())
+    }
+
+    /// The DVD copyright information: (CPST, region management).
+    pub fn dvd_copyright(&self) -> (u8, u8) {
+        self.dvd_copyright
     }
 
     /// Attaches captured evidence to replay (see [`crate::replay`]). Raw (2352-byte)

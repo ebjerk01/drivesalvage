@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "drivesalvage-notify"
+description = "Alerts for drivesalvage: desktop notifications, and opt-in ntfy, webhook and e-mail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): the HTTP(S) and TLS client.
+drivesalvage-net = { path = "../net" }
+# MIT OR Apache-2.0; already used by the workspace.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# MIT. D-Bus client for desktop notifications; already used by the workspace.
+zbus = "4"
+# Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; already used by the
+# workspace. statvfs(2) for the free-space alert without unsafe code.
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+
+[dev-dependencies]
+# MIT OR Apache-2.0. A local CA and TLS server for the SMTP TLS tests (the
+# same versions the net crate uses).
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[lints]
+workspace = true

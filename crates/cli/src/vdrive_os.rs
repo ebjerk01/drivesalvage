@@ -42,6 +42,9 @@ pub struct SourceArgs {
     pub recorder: Option<String>,
     /// `--save BASE`: where the recorder keeps the burned disc.
     pub save: Option<PathBuf>,
+    /// `--dvd-copyright css|cprm|none|0xNN`: what the DVD's copyright
+    /// information reports (detection tests; nothing is scrambled).
+    pub dvd_copyright: Option<String>,
 }
 
 /// `vdrive mount`.
@@ -120,6 +123,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     let mut no_replay = false;
     let mut recorder = None;
     let mut save = None;
+    let mut dvd_copyright = None;
     let mut drive = None;
     let mut vendor = None;
     let mut serial = None;
@@ -146,6 +150,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             "--no-replay" => no_replay = true,
             "--recorder" => recorder = Some(value(w)?),
             "--save" => save = Some(PathBuf::from(value(w)?)),
+            "--dvd-copyright" => dvd_copyright = Some(value(w)?),
             "--drive" => drive = Some(num::<u32>(w, &value(w)?)?),
             "--vendor" => vendor = Some(value(w)?),
             "--serial" => serial = Some(value(w)?),
@@ -186,6 +191,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             no_replay,
             recorder: recorder.clone(),
             save: save.clone(),
+            dvd_copyright: dvd_copyright.clone(),
         })
     };
     let at_most = |n: usize| -> Result<(), String> {
@@ -300,6 +306,7 @@ fn drive_spec(s: &SourceArgs, vendor: Option<&str>, serial: Option<&str>) -> Dri
     d.no_replay = s.no_replay;
     d.recorder = s.recorder.clone();
     d.save = s.save.clone();
+    d.dvd_copyright = s.dvd_copyright.clone();
     if let Some(v) = vendor {
         d.vendor = v.to_string();
     }

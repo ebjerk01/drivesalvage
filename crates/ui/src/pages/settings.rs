@@ -44,6 +44,7 @@ pub fn page(ctx: &Ctx) -> Page {
         .build();
     general.add(&notify);
     pp.add(&general);
+    pp.add(&super::settings_alerts::group(ctx));
 
     let backup = adw::PreferencesGroup::builder()
         .title("Disc backup")

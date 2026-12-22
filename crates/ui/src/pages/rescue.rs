@@ -230,7 +230,20 @@ pub fn page(ctx: &Ctx) -> Page {
     start.add_css_class("pill");
     let open_folder = widgets::button("Open _Folder", None);
     open_folder.set_sensitive(false);
-    body.append(&widgets::button_row(&[&start, &open_folder]));
+    // After a rescue: its files on the Files page.
+    let browse = widgets::button("Browse the _Files", None);
+    browse.set_tooltip_text(Some("See the files of the rescued image and copy them out"));
+    browse.set_visible(false);
+    let rescued: Rc<RefCell<Option<std::path::PathBuf>>> = Rc::default();
+    {
+        let (ctx, rescued) = (ctx.clone(), rescued.clone());
+        browse.connect_clicked(move |_| {
+            if let Some(i) = rescued.borrow().clone() {
+                ctx.open_with("files", Some(&i));
+            }
+        });
+    }
+    body.append(&widgets::button_row(&[&start, &open_folder, &browse]));
     let panel = JobPanel::new();
     body.append(&panel.root);
     let map = MapView::new("Disk map (512-byte sectors)");
@@ -723,6 +736,8 @@ pub fn page(ctx: &Ctx) -> Page {
                 open_folder.clone(),
                 ctx.clone(),
             );
+            let (browse2, rescued2) = (browse.clone(), rescued.clone());
+            browse.set_visible(false);
             let job = runner::job(
                 &ctx,
                 "Disk rescue",
@@ -755,6 +770,10 @@ pub fn page(ctx: &Ctx) -> Page {
                             }];
                             lines.extend(o.notes.iter().cloned());
                             panel3.step(lines.join("\n").trim());
+                            if o.image.is_file() {
+                                *rescued2.borrow_mut() = Some(o.image.clone());
+                                browse2.set_visible(true);
+                            }
                             o.verdict.clone()
                         }
                         Err(e) => {

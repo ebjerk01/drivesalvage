@@ -219,11 +219,60 @@ before I/O. Every other command `audio` sends was already listed for `optical`
 and 5, READ CD). No speed, MODE SELECT, lock or eject command is sent; the
 drive's cache is defeated by reading sectors far away, not by drive settings.
 
-The optional AccurateRip lookup (`--accuraterip`, off by default) is the only
-network access of the tool: one HTTP GET whose URL contains only the disc ID
-(track count and two sums of track offsets, and the CDDB-style ID). No
-checksums, no drive or user data are sent. Outputs never replace existing
+The optional AccurateRip lookup (`--accuraterip`, off by default) is one HTTP
+GET whose URL contains only the disc ID (track count and two sums of track
+offsets, and the CDDB-style ID). No checksums, no drive or user data are
+sent.
+
+Network access is always opt-in, per feature, and off by default. Besides
+AccurateRip there are: MusicBrainz names (`audio names`, `rip --names`:
+the MusicBrainz disc ID and track offsets; the cover from the Cover Art
+Archive with `--cover`), and the alert sinks ntfy, webhook and e-mail
+([ALERTS.md](ALERTS.md)), which send the alert text to a server you set.
+All HTTP(S) goes through one client (`crates/net`) that checks certificates
+against the system's authorities with no way to turn that off; e-mail is
+never sent with a password over an unencrypted connection. Desktop
+notifications stay on the computer (session D-Bus). Outputs never replace existing
 files without `--force`, and an interrupted rip leaves no files behind.
+
+## Batch archiving (`archive`)
+
+`drivesalvage archive run|retry` ([ARCHIVE.md](ARCHIVE.md)) sends through
+the transport TEST UNIT READY to wait for a disc (every second by
+default), the identification commands of `optical identify`, READ (10) of
+the volume descriptor and the first 512 sectors for the disc's
+fingerprint, and the reads of `optical read`. With several drives each
+drive gets its own commands from its own worker; nothing changes per
+command.
+
+For the copy-protection check at intake it adds one entry to the `optical`
+allow-list: **READ DISC STRUCTURE (ADh)**, `Effect::Read`, cited from MMC-6
+6.22. The entry admits only Media Type 0 (DVD), Format Code 01h (copyright
+information: the copy-protection system type and the region byte), an
+address of 0, layer 0 or 1, AGID 0, and an allocation length of exactly 8
+bytes equal to the buffer; every other format (including the disc key and
+BCA formats) is refused before I/O. The command only returns what the disc's
+lead-in says; it starts no authentication and changes nothing on the drive
+or the medium. A Blu-ray disc is checked by looking for an `AACS` directory
+in its file system, read with READ (10) like any file listing. drivesalvage
+never decrypts: a protected disc is either copied sector for sector as the
+drive returns it or refused (`--protection skip`).
+
+To open the tray after a disc it does not send START STOP UNIT itself (that
+stays refused by the read allow-list). It asks the kernel's cdrom driver
+with the `CDROMEJECT` ioctl on the block device, as `udisks` does; the
+kernel sends ALLOW MEDIUM REMOVAL and START STOP UNIT (LoEj). When another
+program keeps the medium locked (udev's `cdrom_id`, a desktop), the drive
+refuses with 05/53/02 and the tray stays shut; then util-linux `eject` is
+run once on the block device (it releases the lock and ejects), and the
+tray is checked with TEST UNIT READY. The tray is only opened between discs,
+after the read has ended and the device is closed, never during a read.
+`--no-eject` sends nothing (the app's Disc library page always ejects).
+
+The library is written with temporary files that are synced and renamed;
+`catalogue/lock` keeps two programs from writing one library at a time.
+No file outside the library is written; an existing export is replaced only
+with `--force`.
 
 ## Camcorders over FireWire (`dv`)
 

@@ -125,6 +125,35 @@ last-track rule applies to the last audio track of an Enhanced CD is not
 confirmed by the public documentation; drivesalvage applies it only to the
 last TOC track. CUETools DB (CTDB) is not supported.
 
+## Names from MusicBrainz (opt-in)
+
+Album and track names can come from the MusicBrainz database. Nothing is
+looked up unless you ask: `audio names`, or `audio rip --names` (the app's
+*Look up names on MusicBrainz* switch, off by default).
+
+```sh
+drivesalvage audio names /dev/sr0                       # the disc in the drive
+drivesalvage audio names /dev/sr0 --release 2 -o names.json
+drivesalvage audio names --library ~/DiscLibrary --disc 4f2a --save --cover
+drivesalvage audio names --library ~/DiscLibrary --review
+```
+
+* The request carries only the MusicBrainz disc ID and the track offsets
+  (for a fuzzy match), to `musicbrainz.org/ws/2/discid/`. The disc ID is the
+  public algorithm (SHA-1 of the first and last track numbers, the lead-out
+  and the track offsets); on an Enhanced CD the lead-out is the start of the
+  data session minus 11400 sectors, as MusicBrainz defines it.
+* At most one request per second (the MusicBrainz rule), with the
+  User-Agent `drivesalvage/VERSION ( https://github.com/ebjerk01/drivesalvage )`.
+* Several matching releases: the list is shown and `--release N|MBID`
+  chooses. Without a choice (in a batch, or `--save` with several matches)
+  the disc is kept as **needs a name**; `--review` lists those.
+* `--cover` also fetches the front cover (500 px) from the Cover Art
+  Archive.
+* `rip --names` writes `NAME.names.json` next to the rip; it does not change
+  the tags or file names of the rip. `--save` for a library disc writes
+  `musicbrainz.json` (and `cover.jpg`) into its folder.
+
 ## Verify
 
 `drivesalvage audio verify DIR/disc.json` re-reads the WAV/FLAC files (and the

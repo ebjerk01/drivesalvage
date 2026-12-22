@@ -16,6 +16,11 @@ drivesalvage-transport = { path = "../transport" }
 drivesalvage-formats = { path = "../formats" }
 # GPL-3.0-or-later (this workspace): the per-byte vote and CRC-32.
 drivesalvage-merge = { path = "../merge" }
+# GPL-3.0-or-later (this workspace): the shared HTTP(S) client (AccurateRip,
+# MusicBrainz, Cover Art Archive).
+drivesalvage-net = { path = "../net" }
+# MIT OR Apache-2.0 (RustCrypto, same family as sha2): MusicBrainz disc IDs.
+sha1 = "0.10"
 # MIT OR Apache-2.0; already used by the workspace.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
