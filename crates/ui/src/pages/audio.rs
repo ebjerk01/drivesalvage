@@ -12,8 +12,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::audio::{self, Disc, Live, Offset, RipOptions, Ripped, MODES};
-use drivesalvage_ui::{disks, human, Update};
+use drivesalvage_appcore::audio::{
+    self, disc_text, track_subtitle, Disc, Live, Offset, RipOptions, Ripped, MODES,
+};
+use drivesalvage_appcore::{disks, human, Update};
 
 use super::Page;
 use crate::app::Ctx;
@@ -45,48 +47,6 @@ fn clear(l: &gtk::ListBox) {
     while let Some(c) = l.first_child() {
         l.remove(&c);
     }
-}
-
-fn disc_text(d: &Disc) -> String {
-    let audio: Vec<_> = d.tracks.iter().filter(|t| t.audio).collect();
-    let length: i64 = audio.iter().map(|t| t.sectors()).sum();
-    let mut parts = vec![format!(
-        "{} audio track{}, {}",
-        audio.len(),
-        if audio.len() == 1 { "" } else { "s" },
-        audio::duration(length)
-    )];
-    if d.tracks.len() > audio.len() {
-        parts.push(format!("{} data track(s)", d.tracks.len() - audio.len()));
-    }
-    if d.htoa > 0 {
-        parts.push(format!(
-            "hidden track one audio {}",
-            audio::duration(d.htoa)
-        ));
-    }
-    if let Some(m) = &d.mcn {
-        parts.push(format!("catalog {m}"));
-    }
-    parts.push(format!("AccurateRip ID {}", d.accuraterip_id));
-    parts.join(" · ")
-}
-
-fn track_subtitle(t: &audio::Track) -> String {
-    let mut p = vec![audio::duration(t.sectors())];
-    if t.pregap > 0 {
-        p.push(format!("pregap {}", audio::duration(t.pregap)));
-    }
-    if let Some(i) = &t.isrc {
-        p.push(format!("ISRC {i}"));
-    }
-    if t.pre_emphasis {
-        p.push("pre-emphasis".into());
-    }
-    if !t.audio {
-        p.push("data track (not ripped)".into());
-    }
-    p.join(" · ")
 }
 
 pub fn page(ctx: &Ctx) -> Page {
@@ -468,7 +428,7 @@ pub fn page(ctx: &Ctx) -> Page {
                 };
                 (dev, disc, folder)
             };
-            let name = drivesalvage_ui::safe_label(name_row.text().trim());
+            let name = drivesalvage_appcore::safe_label(name_row.text().trim());
             let o = RipOptions {
                 device: dev,
                 dir: folder.join(&name),
@@ -511,7 +471,7 @@ pub fn page(ctx: &Ctx) -> Page {
                     Update::Audio(l) => show_live2(&l),
                     _ => {}
                 },
-                move |r: &drivesalvage_ui::Result<Ripped>| {
+                move |r: &drivesalvage_appcore::Result<Ripped>| {
                     let show_live2 = show_live3;
                     state2.borrow_mut().job = None;
                     refresh2();

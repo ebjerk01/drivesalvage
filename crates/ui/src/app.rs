@@ -6,11 +6,12 @@
 //! Provenance: original code over GTK4 and libadwaita (through the gtk4-rs and
 //! libadwaita-rs bindings).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::settings::{self, Scheme, Settings};
+use drivesalvage_appcore::settings::{self, Scheme, Settings};
+use drivesalvage_appcore::task;
 use gtk::{gio, glib};
 
 use crate::pages::{self, Page};
@@ -23,7 +24,7 @@ pub struct App {
     pub window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     settings: RefCell<Settings>,
-    running: Cell<u32>,
+    running: task::Running,
     /// Called after the settings change (pages refresh their defaults).
     settings_changed: RefCell<Vec<SettingsHook>>,
     /// Switch to a page by id.
@@ -103,17 +104,13 @@ impl App {
     }
 
     pub fn job_started(&self) {
-        self.running.set(self.running.get() + 1);
+        self.running.started();
     }
 
     /// A job ended: toast, and a desktop notification when enabled.
     pub fn job_finished(&self, title: &str, summary: &str, ok: bool) {
-        self.running.set(self.running.get().saturating_sub(1));
-        let head = if ok {
-            format!("{title} finished")
-        } else {
-            format!("{title} stopped")
-        };
+        self.running.finished();
+        let head = task::end_heading(title, ok);
         self.toast(&head);
         if self.settings.borrow().notify {
             let n = gio::Notification::new(&head);
@@ -125,7 +122,7 @@ impl App {
     }
 
     pub fn busy(&self) -> bool {
-        self.running.get() > 0
+        self.running.busy()
     }
 }
 
@@ -139,7 +136,10 @@ fn apply_scheme(s: Scheme) {
 
 /// A modal error with a heading and the human message.
 pub fn show_error(window: &impl IsA<gtk::Widget>, heading: &str, body: &str) {
-    let d = adw::AlertDialog::new(Some(heading), Some(&drivesalvage_ui::human::error(body)));
+    let d = adw::AlertDialog::new(
+        Some(heading),
+        Some(&drivesalvage_appcore::human::error(body)),
+    );
     d.add_response("close", "Close");
     d.present(Some(window));
 }
@@ -222,7 +222,7 @@ fn build(app: &adw::Application) {
         window: window.clone(),
         toasts: toasts.clone(),
         settings: RefCell::new(settings),
-        running: Cell::new(0),
+        running: task::Running::default(),
         settings_changed: RefCell::new(Vec::new()),
         show_page: RefCell::new(None),
         open_with: RefCell::new(Vec::new()),

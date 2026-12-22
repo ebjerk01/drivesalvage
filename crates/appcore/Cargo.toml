@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "drivesalvage-appcore"
+description = "Toolkit-free application logic of the drivesalvage desktop apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No GUI toolkit here, directly or through features: no gtk, glib, gio or
+# libadwaita (scripts/check.sh checks `cargo tree`). The GTK app
+# (crates/ui) and later the Slint app drive this crate.
+[dependencies]
+drivesalvage = { path = "../cli" }
+drivesalvage-archive = { path = "../archive" }
+drivesalvage-audio = { path = "../audio" }
+drivesalvage-core = { path = "../core" }
+drivesalvage-diag = { path = "../diag" }
+drivesalvage-dsr = { path = "../dsr" }
+drivesalvage-ecc = { path = "../ecc" }
+drivesalvage-image = { path = "../image" }
+drivesalvage-notify = { path = "../notify" }
+drivesalvage-salvage = { path = "../salvage" }
+drivesalvage-transport = { path = "../transport" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Local time for job folder names and work-log timestamps (Unlicense OR MIT).
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+sha2 = "0.10"
+# UDisks2 over D-Bus (volume labels, eject), without gio.
+zbus = "4"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+drivesalvage-vdrive = { path = "../vdrive" }
+drivesalvage-master = { path = "../master" }

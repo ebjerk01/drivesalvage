@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// TreeTable: a tree of rows with columns, virtualised: only the rows in view
+// exist. The Rust side (src/tree.rs) keeps the flattened tree and fills
+// `rows` with the window `first .. first + count` that `window` asks for.
+// Keys: Up/Down move, Left/Right collapse/expand, Return activates,
+// PageUp/PageDown/Home/End jump.
+// Provenance: original design and code.
+
+import { FocusTrace, Theme, Tone } from "../theme.slint";
+import { TreeRow } from "../data.slint";
+import { FocusRing } from "controls.slint";
+
+export component TreeTable {
+    in property <[TreeRow]> rows;
+    in property <int> total;
+    in property <string> name-title: "Name";
+    in property <string> status-title: "Status";
+    in property <string> size-title: "Size";
+    in property <string> detail-title: "Detail";
+    in property <string> empty-text: "Nothing to show";
+    in property <string> label: "Files";
+    in-out property <int> current: 0;
+    callback window(int, int);
+    callback toggle(int);
+    callback activate(int);
+    property <length> row-h: 26px;
+    property <int> first: Math.max(0, Math.floor(-flick.content-y / root.row-h));
+    property <int> count: Math.ceil(flick.height / root.row-h) + 2;
+    property <bool> kb-focus;
+    in property <bool> narrow;
+
+    changed first => { root.window(root.first, root.count); }
+    changed count => { root.window(root.first, root.count); }
+    changed total => { root.window(root.first, root.count); }
+    init => { root.window(root.first, root.count); }
+
+    forward-focus: fs;
+    accessible-role: tree;
+    accessible-label: root.label;
+    accessible-item-count: root.total;
+
+    function reveal() {
+        let top = root.current * root.row-h;
+        if top < -flick.content-y { flick.content-y = -top; }
+        if top + root.row-h > -flick.content-y + flick.height {
+            flick.content-y = -(top + root.row-h - flick.height);
+        }
+    }
+    function move-to(i: int) {
+        root.current = Math.clamp(i, 0, Math.max(0, root.total - 1));
+        root.reveal();
+    }
+
+    Rectangle {
+        background: Theme.sunken;
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+    VerticalLayout {
+        padding: 1px;
+        header := Rectangle {
+            height: 28px;
+            background: Theme.panel;
+            border-radius: Theme.r-md;
+            HorizontalLayout {
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                spacing: Theme.s3;
+                Text { text: root.name-title; horizontal-stretch: 1; vertical-alignment: center; font-family: Theme.font-sans; font-size: Theme.t-caption; font-weight: 700; letter-spacing: 0.8px; color: Theme.text-dim; }
+                Text { text: root.status-title; width: 96px; vertical-alignment: center; font-family: Theme.font-sans; font-size: Theme.t-caption; font-weight: 700; letter-spacing: 0.8px; color: Theme.text-dim; }
+                Text { text: root.size-title; width: 78px; horizontal-alignment: right; vertical-alignment: center; font-family: Theme.font-sans; font-size: Theme.t-caption; font-weight: 700; letter-spacing: 0.8px; color: Theme.text-dim; }
+                if !root.narrow: Text { text: root.detail-title; width: 180px; vertical-alignment: center; font-family: Theme.font-sans; font-size: Theme.t-caption; font-weight: 700; letter-spacing: 0.8px; color: Theme.text-dim; }
+            }
+        }
+        flick := Flickable {
+            content-height: root.total * root.row-h;
+            content-width: self.width;
+            for r in root.rows: Rectangle {
+                y: r.index * root.row-h;
+                height: root.row-h;
+                width: flick.width;
+                background: r.index == root.current ? (fs.has-focus ? Theme.accent-tint : Theme.raised)
+                    : Math.mod(r.index, 2) == 1 ? Theme.panel.with-alpha(0.35) : transparent;
+                accessible-role: list-item;
+                accessible-label: r.name + ", " + r.status;
+                accessible-item-selected: r.index == root.current;
+                accessible-item-index: r.index;
+                accessible-expandable: r.has-children;
+                accessible-expanded: r.expanded;
+                if r.index == root.current: Rectangle {
+                    x: 0; width: 2px;
+                    background: Theme.accent;
+                }
+                HorizontalLayout {
+                    padding-left: Theme.s3 + r.depth * 16px;
+                    padding-right: Theme.s3;
+                    spacing: Theme.s3;
+                    Text {
+                        width: 12px;
+                        text: r.has-children ? (r.expanded ? "▾" : "▸") : "";
+                        vertical-alignment: center;
+                        color: Theme.text-dim;
+                        font-size: Theme.t-small;
+                        TouchArea { clicked => { root.current = r.index; root.toggle(r.index); } }
+                    }
+                    Text {
+                        text: r.name;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.t-small;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: r.status;
+                        width: 96px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        font-family: Theme.font-sans;
+                        font-size: Theme.t-small;
+                        font-weight: 600;
+                        color: Theme.tone-color(r.tone);
+                    }
+                    Text {
+                        text: r.size;
+                        width: 78px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.t-small;
+                        color: Theme.text-dim;
+                    }
+                    if !root.narrow: Text {
+                        text: r.detail;
+                        width: 180px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.t-small;
+                        color: Theme.text-dim;
+                    }
+                }
+                TouchArea {
+                    x: Theme.s3 + r.depth * 16px + 20px;
+                    width: parent.width - self.x;
+                    clicked => { root.current = r.index; fs.focus(); }
+                    double-clicked => { root.activate(r.index); }
+                }
+            }
+        }
+    }
+    if root.total == 0: Text {
+        y: header.height;
+        height: parent.height - header.height;
+        text: root.empty-text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-faint;
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
+        focus-lost => { root.kb-focus = false; }
+        key-pressed(e) => {
+            if root.total == 0 { return reject; }
+            let page = Math.max(1, root.count - 3);
+            if e.text == Key.DownArrow { root.move-to(root.current + 1); return accept; }
+            if e.text == Key.UpArrow { root.move-to(root.current - 1); return accept; }
+            if e.text == Key.PageDown { root.move-to(root.current + page); return accept; }
+            if e.text == Key.PageUp { root.move-to(root.current - page); return accept; }
+            if e.text == Key.Home { root.move-to(0); return accept; }
+            if e.text == Key.End { root.move-to(root.total - 1); return accept; }
+            if e.text == Key.RightArrow || e.text == Key.LeftArrow { root.toggle(root.current); return accept; }
+            if e.text == Key.Return { root.activate(root.current); return accept; }
+            return reject;
+        }
+    }
+    FocusRing { width: parent.width + 6px; height: parent.height + 6px; shown: fs.has-focus && root.kb-focus; }
+}

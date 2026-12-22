@@ -12,7 +12,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::disks::{self, Disk, Level};
+use drivesalvage_appcore::disks::{self, Disk, Level};
+use drivesalvage_appcore::run_text;
 
 use super::Page;
 use crate::app::Ctx;
@@ -31,16 +32,6 @@ impl Device {
             Device::Optical(p) => p.clone(),
             Device::Disk(d) => d.node.clone(),
         }
-    }
-}
-
-fn run_text(argv: &[&str]) -> String {
-    let a: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
-    let d = drivesalvage::api::run(&a);
-    if d.code == 0 || !d.out.is_empty() {
-        d.out
-    } else {
-        drivesalvage_ui::human::error(&d.err)
     }
 }
 
@@ -221,7 +212,7 @@ pub fn page(ctx: &Ctx) -> Page {
                 // Firmware revision and update support: identify data only.
                 let (fw_view, current, node) = (fw_view.clone(), current.clone(), node.clone());
                 runner::background(
-                    move || drivesalvage_ui::diagnose::firmware_text(&node),
+                    move || drivesalvage_appcore::diagnose::firmware_text(&node),
                     move |text| {
                         if current.get() == gen {
                             fw_view.buffer().set_text(&text);

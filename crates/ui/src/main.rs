@@ -8,10 +8,9 @@
 mod app;
 mod pages;
 mod runner;
-mod udisks;
 mod widgets;
 
-use drivesalvage_ui as engine;
+use drivesalvage_appcore as engine;
 use gtk::glib;
 use serde_json::json;
 
@@ -39,7 +38,7 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::from(i32::from(done.code));
     }
     // The Burn page runs a confirmed write as `<this program> burn|write-image
-    // ... --write --confirm ID --progress jsonl` (drivesalvage_ui::burn): the
+    // ... --write --confirm ID --progress jsonl` (drivesalvage_appcore::burn): the
     // command's own checks, confirmation and signal handling, in a process
     // of its own, without a window.
     if matches!(

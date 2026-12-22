@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The state the Rust side fills in (src/app.rs, src/backup.rs) and the
+// actions it answers. Pages read these globals; they hold no logic of their
+// own beyond layout.
+// Provenance: original code.
+
+import { CellState, Tone } from "theme.slint";
+import { DriveView, Stat, LegendItem, TreeRow, LogLine, NavItem } from "data.slint";
+
+export enum JobPhase { idle, running, cancelling, done, damaged, stopped }
+
+export global AppState {
+    in-out property <[NavItem]> pages;
+    in-out property <string> page: "backup";
+    in-out property <[DriveView]> drives;
+    in-out property <string> version;
+    in-out property <bool> busy;
+    // Toast.
+    in-out property <string> toast-text;
+    in-out property <Tone> toast-tone;
+    in-out property <bool> toast-shown;
+    // Confirm dialog.
+    in-out property <bool> dialog-shown;
+    in-out property <string> dialog-title;
+    in-out property <string> dialog-body;
+    in-out property <Tone> dialog-tone;
+    in-out property <string> dialog-confirm;
+    in-out property <string> dialog-cancel;
+    in-out property <bool> dialog-destructive;
+    callback navigate(string);
+    callback toast-dismissed();
+    callback dialog-confirmed();
+    callback dialog-cancelled();
+    callback set-reduced-motion(bool);
+    // Page shortcuts (Ctrl+Return, Ctrl+., F5).
+    callback start-job();
+    callback cancel-job();
+    callback refresh();
+}
+
+export global BackupState {
+    in-out property <[DriveView]> drives;
+    in-out property <int> selected: -1;
+    in-out property <bool> multi-drive-hint;
+    // The disc in the selected drive.
+    in-out property <bool> disc-ready;
+    in-out property <string> disc-title;
+    in-out property <string> disc-kind;
+    in-out property <string> disc-message: "Checking optical drives…";
+    in-out property <[Stat]> disc-stats;
+    // Options.
+    in-out property <string> folder;
+    in-out property <int> passes: 3;
+    in-out property <bool> extract: true;
+    in-out property <bool> eject: true;
+    in-out property <bool> ecc;
+    in-out property <bool> ecc-available;
+    // Job.
+    in-out property <JobPhase> phase;
+    in-out property <bool> can-start;
+    in-out property <string> start-hint;
+    in-out property <bool> can-cancel;
+    in-out property <bool> can-retry;
+    in-out property <bool> can-export;
+    in-out property <bool> can-open-folder;
+    in-out property <bool> can-eject;
+    in-out property <bool> options-enabled: true;
+    in-out property <string> step;
+    in-out property <float> progress: -1;
+    in-out property <string> progress-text;
+    in-out property <[Stat]> live-stats;
+    in-out property <string> verdict;
+    in-out property <Tone> verdict-tone;
+    in-out property <[Stat]> result-stats;
+    in-out property <string> result-folder;
+    in-out property <string> project;
+    // Sector map.
+    in-out property <[CellState]> map-cells;
+    in-out property <[LegendItem]> map-legend;
+    in-out property <int> map-reading: -1;
+    in-out property <string> map-scale;
+    in-out property <string> map-summary: "No disc read yet";
+    in-out property <bool> map-live;
+    // Log and files.
+    in-out property <[LogLine]> log;
+    in-out property <[TreeRow]> file-rows;
+    in-out property <int> file-total;
+    in-out property <string> files-note;
+    in-out property <int> bottom-tab;
+
+    callback select-drive(int);
+    callback choose-folder();
+    callback set-passes(int);
+    callback set-extract(bool);
+    callback set-eject(bool);
+    callback set-ecc(bool);
+    callback start();
+    callback cancel();
+    callback retry();
+    callback reexport();
+    callback open-project();
+    callback open-folder();
+    callback eject-disc();
+    callback new-backup();
+    callback map-geometry(int, int);
+    pure callback map-describe(int) -> string;
+    callback map-zoom-in(int);
+    callback map-zoom-out();
+    callback map-zoom-reset();
+    callback files-window(int, int);
+    callback files-toggle(int);
+    callback files-activate(int);
+}
+
+/// Demo data of the component gallery.
+export global GalleryState {
+    in-out property <[CellState]> map-cells;
+    in-out property <[LegendItem]> map-legend;
+    in-out property <int> map-reading: -1;
+    in-out property <string> map-scale;
+    in-out property <string> map-summary;
+    in-out property <[TreeRow]> rows;
+    in-out property <int> total;
+    in-out property <[LogLine]> log;
+    in-out property <[Stat]> stats;
+    in-out property <[DriveView]> drives;
+    in-out property <string> field-text;
+    in-out property <string> picked;
+    callback map-geometry(int, int);
+    pure callback map-describe(int) -> string;
+    callback map-zoom-in(int);
+    callback map-zoom-out();
+    callback map-zoom-reset();
+    callback tree-window(int, int);
+    callback tree-toggle(int);
+    callback pick();
+    callback show-toast();
+    callback show-dialog();
+}

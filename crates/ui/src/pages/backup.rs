@@ -4,182 +4,25 @@
 //! areas; re-export. All drive commands run on this page's worker thread,
 //! one at a time; background drive checks never disable a button.
 //!
+//! The drive worker (probe, backup, eject) is `drivesalvage_appcore::backup`.
+//!
 //! Provenance: original code over the app library and GTK4/libadwaita.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use adw::prelude::*;
-use drivesalvage::optical::{self, DriveReport};
-use drivesalvage_ui::{self as engine, sectormap::SectorMap, Job, Outcome, Phase, Update};
+use drivesalvage_appcore::backup::{self, describe, Command, Disc, Message};
+use drivesalvage_appcore::{self as engine, Job, Phase, Update};
 use gtk::glib;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::Page;
 use crate::app::Ctx;
-use crate::udisks;
 use crate::widgets::{self, End, FilesPanel, FilesSource, JobPanel, MapView};
-
-struct Disc {
-    device: PathBuf,
-    label: String,
-    report: DriveReport,
-}
-
-/// What the job hands back, with the files it read for the result view.
-struct Finished {
-    project: PathBuf,
-    result: Result<Outcome, String>,
-    map: Option<SectorMap>,
-    report: Option<Value>,
-}
-
-enum Message {
-    /// Drive list and the selected drive's disc (or why there is none).
-    Drives(Vec<PathBuf>, Result<Box<Disc>, String>),
-    Update(Update),
-    Finished(Box<Finished>),
-    Ejected(Result<&'static str, String>),
-}
-
-enum Command {
-    Probe(Option<PathBuf>),
-    Run(Box<Job>, bool),
-    Eject(PathBuf, Option<PathBuf>),
-}
-
-fn describe(device: &Path, report: &DriveReport, label: &str) -> String {
-    match engine::medium(report) {
-        Ok(kind) => format!(
-            "{} · {} · {} · {}",
-            if label.is_empty() {
-                "Unnamed disc"
-            } else {
-                label
-            },
-            kind.to_uppercase(),
-            engine::human::bytes(report.blocks().unwrap_or(0) * 2048),
-            report
-                .disc
-                .as_ref()
-                .map(|d| format!(
-                    "{}, {} session(s)",
-                    drivesalvage_core::mmc::disc_status_name(d.disc_status),
-                    d.sessions
-                ))
-                .unwrap_or_else(|| "session information unavailable".into())
-        ),
-        Err(e) => format!("{e} ({})", device.display()),
-    }
-}
-
-fn worker(
-    rx: std::sync::mpsc::Receiver<Command>,
-    tx: async_channel::Sender<Message>,
-    stop: Arc<AtomicBool>,
-) {
-    while let Ok(command) = rx.recv() {
-        match command {
-            Command::Probe(selected) => {
-                let list = engine::disks::optical_drives();
-                let selected = selected
-                    .filter(|p| list.contains(p))
-                    .or_else(|| list.first().cloned());
-                let disc = match selected {
-                    Some(device) => optical::open_device(&device, 3)
-                        .and_then(|mut d| optical::probe::probe(&mut d))
-                        .map(|report| {
-                            let label = if report.ready {
-                                udisks::label(&device).unwrap_or_default()
-                            } else {
-                                String::new()
-                            };
-                            Box::new(Disc {
-                                device,
-                                label,
-                                report,
-                            })
-                        }),
-                    None => Err("No optical drive found".into()),
-                };
-                let _ = tx.send_blocking(Message::Drives(list, disc));
-            }
-            Command::Run(job, auto_eject) => {
-                let project = job.project.clone();
-                let mut update = |u| {
-                    let _ = tx.send_blocking(Message::Update(u));
-                };
-                let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if job.read {
-                        let mut d = optical::open_device(&job.device, 30)?;
-                        let max = d.max_transfer_bytes();
-                        job.run(Some((&mut d, max)), &stop, &mut update)
-                    } else {
-                        job.run::<drivesalvage_transport::linux::LinuxDevice>(
-                            None,
-                            &stop,
-                            &mut update,
-                        )
-                    }
-                }))
-                .unwrap_or_else(|_| Err("Internal error; see the work log".into()));
-                if auto_eject
-                    && job.read
-                    && result.as_ref().is_ok_and(|r| r.clean)
-                    && !stop.load(Ordering::Relaxed)
-                {
-                    let e = udisks::eject(&job.device).map_err(|e| e.to_string());
-                    let _ = engine::log(
-                        project.parent(),
-                        "eject",
-                        json!({"automatic":true,"result":e}),
-                    );
-                    if let (Err(e), Ok(outcome)) = (e, &mut result) {
-                        outcome.verdict.push_str(&format!(" · Eject failed: {e}"));
-                    }
-                }
-                // Files for the result view, read here and not on the main thread.
-                let (map, report) = match &result {
-                    Ok(o) => (
-                        o.map
-                            .as_ref()
-                            .and_then(|(m, s)| engine::rescue::load_map(m, *s))
-                            .map(|mut m| {
-                                for g in &o.between_sessions {
-                                    m.set(g.clone(), engine::sectormap::Cell::Gap);
-                                }
-                                m
-                            }),
-                        o.file_report
-                            .as_ref()
-                            .and_then(|p| std::fs::read(p).ok())
-                            .and_then(|b| serde_json::from_slice(&b).ok()),
-                    ),
-                    Err(_) => (None, None),
-                };
-                let _ = tx.send_blocking(Message::Finished(Box::new(Finished {
-                    project,
-                    result,
-                    map,
-                    report,
-                })));
-            }
-            Command::Eject(device, project) => {
-                let result = udisks::eject(&device).map_err(|e| e.to_string());
-                let _ = engine::log(
-                    project.as_deref().and_then(Path::parent),
-                    "eject",
-                    json!({"device":device,"result":result}),
-                );
-                let _ = tx.send_blocking(Message::Ejected(result));
-            }
-        }
-    }
-}
 
 #[derive(Default)]
 struct State {
@@ -313,16 +156,10 @@ pub fn page(ctx: &Ctx) -> Page {
     body.append(&files.root);
 
     let state = Rc::new(RefCell::new(State::default()));
-    let stop = Arc::new(AtomicBool::new(false));
-    let (tx, rx) = std::sync::mpsc::channel();
     let (out, incoming) = async_channel::unbounded();
-    {
-        let flag = stop.clone();
-        std::thread::Builder::new()
-            .name("disc backup".into())
-            .spawn(move || worker(rx, out, flag))
-            .expect("spawn the drive worker");
-    }
+    let (tx, stop) = backup::spawn(move |m| {
+        let _ = out.send_blocking(m);
+    });
 
     let refresh = {
         let (ctx, state, start, eject, open, retry, export, open_folder, drive, folder_btn, panel) = (

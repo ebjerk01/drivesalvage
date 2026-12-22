@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Talking to the background service: one request ([`call`]) or the event
 //! stream ([`subscribe`]). Used by the `service` commands and by the
-//! desktop app (through `drivesalvage_ui::service_client`).
+//! desktop app (through `drivesalvage_appcore::service_client`).
 //!
 //! Provenance: original code; unix(7) sockets.
 

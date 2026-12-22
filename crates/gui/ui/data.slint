@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Data passed between the Rust side and the components.
+// Provenance: original code.
+
+import { CellState, Tone } from "theme.slint";
+
+export struct DriveView {
+    device: string,
+    model: string,
+    medium: string,
+    state: string,
+    tone: Tone,
+    active: bool,
+    // 0..1, or < 0 for none.
+    progress: float,
+    attention: string,
+}
+
+export struct Stat {
+    label: string,
+    value: string,
+    tone: Tone,
+}
+
+export struct LegendItem {
+    state: CellState,
+    label: string,
+    count: string,
+}
+
+export struct TreeRow {
+    // Position in the whole (flattened) tree.
+    index: int,
+    depth: int,
+    has-children: bool,
+    expanded: bool,
+    name: string,
+    status: string,
+    tone: Tone,
+    size: string,
+    detail: string,
+}
+
+export struct LogLine {
+    time: string,
+    text: string,
+    tone: Tone,
+}
+
+export struct NavItem {
+    id: string,
+    title: string,
+    // A section heading above this item ("" for none).
+    section: string,
+    live: bool,
+    shortcut: string,
+}

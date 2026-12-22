@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use drivesalvage_ui::images::{self, MasterOptions};
-use drivesalvage_ui::{human, Update};
+use drivesalvage_appcore::images::{self, MasterOptions};
+use drivesalvage_appcore::{human, Update};
 use gtk::glib;
 
 use super::Page;

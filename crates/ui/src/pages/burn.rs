@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::burn::{self, Plan, Request, Written};
-use drivesalvage_ui::disks::{self, Bus};
-use drivesalvage_ui::{human, Update};
+use drivesalvage_appcore::burn::{self, Plan, Request, Written};
+use drivesalvage_appcore::disks::{self, Bus};
+use drivesalvage_appcore::{human, Update};
 use gtk::glib;
 
 use super::Page;
@@ -619,7 +619,7 @@ pub fn page(ctx: &Ctx) -> Page {
                             _ => {}
                         }
                     },
-                    move |r: &drivesalvage_ui::Result<Written>| {
+                    move |r: &drivesalvage_appcore::Result<Written>| {
                         state3.borrow_mut().job = None;
                         // The disc changed: a new write needs a new dry run.
                         invalidate3();

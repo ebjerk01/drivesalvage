@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::diskfiles::{self, Copied, Copy, Pick, Scanned, State};
-use drivesalvage_ui::{human, images, Update};
+use drivesalvage_appcore::diskfiles::{self, Copied, Copy, Pick, Scanned, State};
+use drivesalvage_appcore::{human, images, Update};
 use gtk::{gdk, gio, glib, pango};
 
 use super::Page;
@@ -644,7 +644,7 @@ pub fn page(ctx: &Ctx) -> Page {
                     Update::Fraction(None, t) => panel2.busy(&t),
                     _ => {}
                 },
-                move |r: &drivesalvage_ui::Result<Scanned>| {
+                move |r: &drivesalvage_appcore::Result<Scanned>| {
                     st2.borrow_mut().job = None;
                     let summary = match r {
                         Ok(s) => {
@@ -735,7 +735,7 @@ pub fn page(ctx: &Ctx) -> Page {
                     Update::Fraction(None, t) => panel2.busy(&t),
                     _ => {}
                 },
-                move |r: &drivesalvage_ui::Result<Copied>| {
+                move |r: &drivesalvage_appcore::Result<Copied>| {
                     st2.borrow_mut().job = None;
                     let summary = match r {
                         Ok(c) => {

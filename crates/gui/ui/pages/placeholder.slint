@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The pages that are not in the new UI yet.
+// Provenance: original design and code.
+
+import { Theme } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { Toggle, Overline, Panel } from "../components/controls.slint";
+
+export component PlaceholderPage {
+    in property <string> title;
+    in property <string> id;
+    in property <bool> narrow;
+    VerticalLayout {
+        padding: root.narrow ? Theme.s3 : Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s4;
+        Text { text: root.title; font-family: Theme.font-sans; font-size: Theme.t-title + 4px; font-weight: 700; color: Theme.text; }
+        Panel {
+            title: "COMING IN THE NEW UI";
+            Text {
+                text: "This page is being rebuilt for the new console look. Until then, " + root.title + " is in the current desktop app (drivesalvage-ui) and in the drivesalvage command.";
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-body;
+                color: Theme.text-dim;
+            }
+        }
+        if root.id == "settings": Panel {
+            title: "APPEARANCE";
+            Toggle {
+                label: "Reduce motion";
+                description: "Stop the spinner, the pulsing status lights and the live map's pulse";
+                checked: Theme.reduced-motion;
+                toggled(v) => { AppState.set-reduced-motion(v); }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}

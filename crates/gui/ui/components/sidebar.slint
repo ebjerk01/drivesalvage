@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Sidebar navigation: the brand, every page (Up/Down move, Return opens),
+// the drives with their status lights, and the version.
+// Provenance: original design and code.
+
+import { FocusTrace, Theme, Tone } from "../theme.slint";
+import { NavItem, DriveView } from "../data.slint";
+import { FocusRing, Overline, StatusLight } from "controls.slint";
+
+export component Brand {
+    in property <bool> busy;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Rectangle {
+            width: 14px; height: 14px; y: (parent.height - 14px) / 2;
+            border-radius: 7px;
+            border-width: 2px;
+            border-color: Theme.accent;
+            Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; }
+        }
+        Text {
+            text: "DRIVESALVAGE";
+            vertical-alignment: center;
+            font-family: Theme.font-mono;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            color: Theme.text;
+        }
+    }
+}
+
+export component NavEntry {
+    in property <NavItem> item;
+    in property <bool> current;
+    in property <bool> focused-row;
+    callback activate();
+    height: 30px;
+    accessible-role: list-item;
+    accessible-label: root.item.title + (root.item.live ? "" : ", coming in the new UI");
+    accessible-item-selected: root.current;
+    accessible-action-default => { root.activate(); }
+    Rectangle {
+        border-radius: Theme.r-md;
+        background: root.current ? Theme.accent-tint : touch.has-hover ? Theme.raised : transparent;
+    }
+    if root.current: Rectangle {
+        x: 0; y: 7px; width: 3px; height: parent.height - 14px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    HorizontalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s2;
+        spacing: Theme.s2;
+        Text {
+            text: root.item.title;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            font-weight: root.current ? 600 : 400;
+            color: root.current ? Theme.accent : root.item.live ? Theme.text : Theme.text-dim;
+        }
+        Text {
+            text: root.item.shortcut;
+            vertical-alignment: center;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-caption;
+            color: Theme.text-faint;
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.activate(); } }
+    FocusRing { width: parent.width + 6px; height: parent.height + 6px; shown: root.focused-row; }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <[NavItem]> items;
+    in property <[DriveView]> drives;
+    in property <string> current;
+    in property <string> version;
+    in property <bool> busy;
+    callback navigate(string);
+    property <int> cursor: 0;
+    property <bool> kb-focus;
+    background: Theme.panel;
+    accessible-role: navigation;
+    accessible-label: "Pages";
+    forward-focus: fs;
+
+    public function focus-list() { fs.focus(); }
+
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
+    VerticalLayout {
+        padding: Theme.s3;
+        padding-top: Theme.s4;
+        spacing: Theme.s1;
+        Brand { busy: root.busy; height: 24px; }
+        Rectangle { height: Theme.s3; }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                spacing: 1px;
+                for item[i] in root.items: VerticalLayout {
+                    if item.section != "": HorizontalLayout {
+                        padding-left: Theme.s3;
+                        Overline {
+                            text: item.section;
+                            height: 28px;
+                            vertical-alignment: bottom;
+                        }
+                    }
+                    NavEntry {
+                        item: item;
+                        current: item.id == root.current;
+                        focused-row: fs.has-focus && root.kb-focus && root.cursor == i;
+                        activate => { root.cursor = i; root.navigate(item.id); }
+                    }
+                }
+            }
+        }
+        if root.drives.length > 0: VerticalLayout {
+            spacing: Theme.s1;
+            padding-top: Theme.s2;
+            Rectangle { height: 1px; background: Theme.line; }
+            Overline { text: "DRIVES"; height: 24px; vertical-alignment: bottom; }
+            for d in root.drives: HorizontalLayout {
+                height: 22px;
+                spacing: Theme.s2;
+                StatusLight { tone: d.tone; active: d.active; size: 8px; label: d.device + " " + d.state; y: (parent.height - self.height) / 2; }
+                Text { text: d.device; font-family: Theme.font-mono; font-size: Theme.t-small; color: Theme.text; vertical-alignment: center; }
+                Text { text: d.state; horizontal-stretch: 1; overflow: elide; font-family: Theme.font-sans; font-size: Theme.t-small; color: Theme.text-dim; vertical-alignment: center; }
+            }
+        }
+        Text {
+            text: root.version;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-caption;
+            color: Theme.text-faint;
+        }
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
+        focus-lost => { root.kb-focus = false; }
+        key-pressed(e) => {
+            if e.text == Key.DownArrow { root.cursor = Math.min(root.items.length - 1, root.cursor + 1); return accept; }
+            if e.text == Key.UpArrow { root.cursor = Math.max(0, root.cursor - 1); return accept; }
+            if e.text == Key.Home { root.cursor = 0; return accept; }
+            if e.text == Key.End { root.cursor = root.items.length - 1; return accept; }
+            if (e.text == Key.Return || e.text == Key.Space) && root.cursor >= 0 && root.cursor < root.items.length {
+                root.navigate(root.items[root.cursor].id);
+                return accept;
+            }
+            return reject;
+        }
+    }
+}

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// StatGrid: label/value pairs, values in monospace with tabular figures.
+// Provenance: original design and code.
+
+import { Theme } from "../theme.slint";
+import { Stat } from "../data.slint";
+
+export component StatGrid {
+    in property <[Stat]> stats;
+    in property <int> columns: 2;
+    in property <bool> large: false;
+    property <length> row-h: root.large ? 50px : 40px;
+    property <length> col-w: self.width / root.columns;
+    min-height: Math.ceil(root.stats.length / root.columns) * root.row-h;
+    preferred-height: self.min-height;
+    accessible-role: table;
+    accessible-label: "Statistics";
+    for s[i] in root.stats: Rectangle {
+        x: Math.mod(i, root.columns) * root.col-w;
+        y: Math.floor(i / root.columns) * root.row-h;
+        width: root.col-w;
+        height: root.row-h;
+        accessible-role: AccessibleRole.text;
+        accessible-label: s.label + ": " + s.value;
+        VerticalLayout {
+            padding-right: Theme.s2;
+            spacing: 1px;
+            alignment: start;
+            Text {
+                text: s.label;
+                overflow: elide;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-caption;
+                font-weight: 600;
+                letter-spacing: 0.6px;
+                color: Theme.text-dim;
+            }
+            Text {
+                text: s.value;
+                overflow: elide;
+                font-family: Theme.font-mono;
+                font-size: root.large ? 20px : Theme.t-body;
+                color: Theme.tone-color(s.tone);
+            }
+        }
+    }
+}

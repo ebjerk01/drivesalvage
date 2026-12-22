@@ -9,18 +9,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::worklog::{self, End, JobEntry, LogLine};
+use drivesalvage_appcore::worklog::{self, short_time, End, JobEntry, LogLine};
 
 use super::Page;
 use crate::app::Ctx;
 use crate::runner;
 use crate::widgets;
-
-fn short_time(t: &str) -> String {
-    // RFC 3339 "2026-12-22T10:11:12.123+01:00" -> "2026-12-22 10:11:12".
-    let t = t.replace('T', " ");
-    t.get(..19).unwrap_or(&t).to_owned()
-}
 
 pub fn page(ctx: &Ctx) -> Page {
     let (scroll, body) = widgets::page_body();

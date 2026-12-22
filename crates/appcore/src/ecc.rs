@@ -452,6 +452,20 @@ pub fn repair_project(
     )
 }
 
+/// The file name of a sibling of `image`: `STEM-SUFFIX.EXT` (`.iso` when
+/// the image has no extension).
+pub fn sibling(image: &Path, suffix: &str) -> String {
+    let stem = image
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "image".into());
+    let ext = image
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "iso".into());
+    format!("{stem}-{suffix}.{ext}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -565,5 +579,21 @@ mod tests {
         }
         assert_eq!(REDUNDANCY.len(), 3);
         assert!(media().iter().any(|m| m.0 == "dvd"));
+    }
+
+    #[test]
+    fn sibling_names() {
+        assert_eq!(
+            sibling(Path::new("/x/disc.iso"), "repaired"),
+            "disc-repaired.iso"
+        );
+        assert_eq!(
+            sibling(Path::new("/x/disc.bin"), "augmented"),
+            "disc-augmented.bin"
+        );
+        assert_eq!(
+            sibling(Path::new("/x/disc"), "repaired"),
+            "disc-repaired.iso"
+        );
     }
 }

@@ -847,6 +847,32 @@ pub fn rebuild(root: &Path, stop: &AtomicBool) -> Result<catalogue::Rebuilt> {
     catalogue::rebuild(&lib, false, &stop)
 }
 
+/// "CD · 12 files · 3.4 MB · complete".
+pub fn disc_line(e: &Entry) -> String {
+    let mut parts = vec![e
+        .record
+        .profile
+        .clone()
+        .unwrap_or_else(|| e.record.medium.to_uppercase())];
+    if e.record.content == "audio" {
+        parts.push(format!("{} audio tracks", e.audio_tracks.len()));
+    } else {
+        parts.push(format!("{} files", e.file_count));
+    }
+    parts.push(crate::human::bytes(e.total_bytes.max(e.record.size_bytes)));
+    if let Some(d) = &e.first_date {
+        parts.push(match &e.last_date {
+            Some(l) if l != d => format!("{d} to {l}"),
+            _ => d.clone(),
+        });
+    }
+    parts.push(e.record.state.describe().to_owned());
+    if let Some(c) = &e.record.copy_of {
+        parts.push(format!("copy of {c}"));
+    }
+    parts.join(" · ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

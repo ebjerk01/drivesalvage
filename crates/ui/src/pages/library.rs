@@ -5,11 +5,11 @@
 //! shows "Insert the next disc" and the live sector map, with several a card
 //! per drive; then this batch's queue, its report when it ends, presets, and
 //! the catalogue with search, disc details, duplicates and the HTML index.
-//! The states and texts come from `drivesalvage_ui::library` (no GTK there);
+//! The states and texts come from `drivesalvage_appcore::library` (no GTK there);
 //! this file only lays them out. While the opt-in background service runs
 //! (docs/SERVICE.md) the page is its client: it shows the service's batch
 //! from its event stream and its buttons send API requests
-//! (`drivesalvage_ui::service_client`); otherwise batches run in-process.
+//! (`drivesalvage_appcore::service_client`); otherwise batches run in-process.
 //!
 //! Provenance: original code over the app library and GTK4/libadwaita.
 
@@ -19,13 +19,15 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use drivesalvage::archive::{BatchEvent, OnDuplicate, ProtectionPolicy};
+use drivesalvage_appcore::library::{
+    self, disc_line, BatchOptions, BatchView, DriveCard, DriveState, Live,
+};
+use drivesalvage_appcore::service_client::{self as svc, Item};
+use drivesalvage_appcore::{self as engine, Update};
 use drivesalvage_archive::batch::{BatchReport, Outcome};
 use drivesalvage_archive::model::{Entry, Kind};
 use drivesalvage_archive::preset::Preset;
 use drivesalvage_archive::search;
-use drivesalvage_ui::library::{self, BatchOptions, BatchView, DriveCard, DriveState, Live};
-use drivesalvage_ui::service_client::{self as svc, Item};
-use drivesalvage_ui::{self as engine, Update};
 use gtk::{gio, glib};
 
 use super::Page;
@@ -316,32 +318,6 @@ fn show_batches(ctx: &Ctx, root: &Path, list: &[BatchReport]) {
     tv.set_content(Some(&sc));
     d.set_child(Some(&tv));
     d.present(Some(&ctx.window));
-}
-
-/// "CD · 12 files · 3.4 MB · complete".
-fn disc_line(e: &Entry) -> String {
-    let mut parts = vec![e
-        .record
-        .profile
-        .clone()
-        .unwrap_or_else(|| e.record.medium.to_uppercase())];
-    if e.record.content == "audio" {
-        parts.push(format!("{} audio tracks", e.audio_tracks.len()));
-    } else {
-        parts.push(format!("{} files", e.file_count));
-    }
-    parts.push(engine::human::bytes(e.total_bytes.max(e.record.size_bytes)));
-    if let Some(d) = &e.first_date {
-        parts.push(match &e.last_date {
-            Some(l) if l != d => format!("{d} to {l}"),
-            _ => d.clone(),
-        });
-    }
-    parts.push(e.record.state.describe().to_owned());
-    if let Some(c) = &e.record.copy_of {
-        parts.push(format!("copy of {c}"));
-    }
-    parts.join(" · ")
 }
 
 /// A catalogue thumbnail, scaled to fit a `size`-pixel square.

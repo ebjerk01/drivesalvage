@@ -14,9 +14,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use drivesalvage_ui::disks::{self, Disk, Level};
-use drivesalvage_ui::rescue::{self, Options, Preflight};
-use drivesalvage_ui::{clock, human, Update};
+use drivesalvage_appcore::disks::{self, Disk, Level};
+use drivesalvage_appcore::rescue::{self, Options, Preflight};
+use drivesalvage_appcore::{clock, human, Update};
 use gtk::glib;
 
 use super::Page;
@@ -292,7 +292,7 @@ pub fn page(ctx: &Ctx) -> Page {
                 Some((f, n)) => (f.clone(), n.clone()),
                 None => {
                     let base = ctx.settings().rescue_folder?;
-                    let name = engine_name(&name_row.text());
+                    let name = rescue::job_name(&name_row.text());
                     let stamp = clock::date(&clock::now());
                     (base.join(format!("{name}-{stamp}")), name)
                 }
@@ -472,7 +472,7 @@ pub fn page(ctx: &Ctx) -> Page {
                 s.disk = disk;
             }
             if let Some(n) = name {
-                name_row.set_text(&engine_name(&n));
+                name_row.set_text(&rescue::job_name(&n));
             }
             recheck();
         }
@@ -822,15 +822,4 @@ pub fn page(ctx: &Ctx) -> Page {
     p.cancel = Some(Box::new(move || cancel()));
     p.refresh = Some(Box::new(move || load_disks()));
     p
-}
-
-/// A file-name-safe job name.
-fn engine_name(s: &str) -> String {
-    let s = drivesalvage_ui::safe_label(s.trim());
-    let s = s.trim_matches('_').to_owned();
-    if s.is_empty() {
-        "disk".into()
-    } else {
-        s
-    }
 }

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "drivesalvage-gui"
+description = "drivesalvage desktop app, Slint edition (preview)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "drivesalvage-gui"
+path = "src/main.rs"
+
+[dependencies]
+drivesalvage = { path = "../cli" }
+drivesalvage-appcore = { path = "../appcore" }
+drivesalvage-core = { path = "../core" }
+drivesalvage-dsr = { path = "../dsr" }
+drivesalvage-image = { path = "../image" }
+drivesalvage-transport = { path = "../transport" }
+# Slint, used under its GPL-3.0-only option (docs/GUI.md, "Licence").
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+# Native file and folder choosers through the XDG desktop portal (MIT).
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# PNG output of the screenshot harness (MIT OR Apache-2.0).
+png = "0.18"
+# Installed font families, the same font library Slint uses (MIT OR Apache-2.0).
+fontique = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"
+drivesalvage-vdrive = { path = "../vdrive" }
+drivesalvage-master = { path = "../master" }
+
+# The workspace forbids unsafe code; Slint's generated code (src/ui.rs)
+# needs a local allow, which `forbid` would refuse. Everything else here
+# carries `#![forbid(unsafe_code)]` per module.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

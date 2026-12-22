@@ -492,6 +492,17 @@ pub fn run(o: &Options, stop: &AtomicBool, update: &mut dyn FnMut(Update)) -> Re
     )
 }
 
+/// A file-name-safe job name.
+pub fn job_name(s: &str) -> String {
+    let s = crate::safe_label(s.trim());
+    let s = s.trim_matches('_').to_owned();
+    if s.is_empty() {
+        "disk".into()
+    } else {
+        s
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,5 +618,14 @@ mod tests {
         let e = r.unwrap_err();
         assert!(!e.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn job_names_are_file_name_safe() {
+        assert_eq!(job_name("  My USB stick! "), "My_USB_stick");
+        assert_eq!(job_name("___"), "disk");
+        // An empty label is named by safe_label, as before the move.
+        assert_eq!(job_name(""), "disc");
+        assert_eq!(job_name("a/b"), "a_b");
     }
 }

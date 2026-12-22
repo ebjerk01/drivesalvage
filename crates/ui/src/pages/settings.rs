@@ -7,7 +7,7 @@
 //! Provenance: original code over GTK4/libadwaita.
 
 use adw::prelude::*;
-use drivesalvage_ui::settings::Scheme;
+use drivesalvage_appcore::settings::Scheme;
 
 use super::Page;
 use crate::app::Ctx;
@@ -89,17 +89,18 @@ pub fn page(ctx: &Ctx) -> Page {
         .title("Error-correction redundancy")
         .build();
     redundancy.set_model(Some(&gtk::StringList::new(
-        &drivesalvage_ui::ecc::REDUNDANCY.map(|r| r.1),
+        &drivesalvage_appcore::ecc::REDUNDANCY.map(|r| r.1),
     )));
     let red_index = |v: &str| {
-        drivesalvage_ui::ecc::REDUNDANCY
+        drivesalvage_appcore::ecc::REDUNDANCY
             .iter()
             .position(|r| r.0 == v)
             .unwrap_or(1) as u32
     };
     redundancy.set_selected(red_index(&s.ecc_redundancy));
-    redundancy
-        .set_subtitle(drivesalvage_ui::ecc::REDUNDANCY[red_index(&s.ecc_redundancy) as usize].2);
+    redundancy.set_subtitle(
+        drivesalvage_appcore::ecc::REDUNDANCY[red_index(&s.ecc_redundancy) as usize].2,
+    );
     backup.add(&redundancy);
     pp.add(&backup);
 
@@ -234,7 +235,7 @@ pub fn page(ctx: &Ctx) -> Page {
             ctx2.update_settings(|s| s.scheme = v);
         });
     }
-    let switch = |row: &adw::SwitchRow, f: fn(&mut drivesalvage_ui::Settings, bool)| {
+    let switch = |row: &adw::SwitchRow, f: fn(&mut drivesalvage_appcore::Settings, bool)| {
         let ctx2 = ctx.clone();
         row.connect_active_notify(move |r| {
             let v = r.is_active();
@@ -248,7 +249,7 @@ pub fn page(ctx: &Ctx) -> Page {
     {
         let ctx2 = ctx.clone();
         redundancy.connect_selected_notify(move |r| {
-            if let Some(x) = drivesalvage_ui::ecc::REDUNDANCY.get(r.selected() as usize) {
+            if let Some(x) = drivesalvage_appcore::ecc::REDUNDANCY.get(r.selected() as usize) {
                 r.set_subtitle(x.2);
                 if ctx2.settings().ecc_redundancy != x.0 {
                     ctx2.update_settings(|s| s.ecc_redundancy = x.0.into());

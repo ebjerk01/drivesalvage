@@ -71,6 +71,15 @@ pub fn error(e: &str) -> String {
     }
 }
 
+/// The text with its first letter in upper case (ASCII).
+pub fn capitalised(s: &str) -> String {
+    let mut s = s.to_owned();
+    if let Some(f) = s.get_mut(0..1) {
+        f.make_ascii_uppercase();
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,5 +103,12 @@ mod tests {
         assert_eq!(error("Cancelled; project kept"), "Cancelled; project kept");
         assert_eq!(error("odd failure"), "odd failure");
         assert!(error("").contains("work log"));
+    }
+
+    #[test]
+    fn capitalised_first_letter() {
+        assert_eq!(capitalised("stopped"), "Stopped");
+        assert_eq!(capitalised(""), "");
+        assert_eq!(capitalised("éa"), "éa");
     }
 }

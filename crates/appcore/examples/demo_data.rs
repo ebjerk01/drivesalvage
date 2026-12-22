@@ -16,8 +16,8 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use drivesalvage_appcore::{images, make_job, rescue, Job, Settings};
 use drivesalvage_master::{plan, Options, ScanOptions, Time, Tree};
-use drivesalvage_ui::{images, make_job, rescue, Job, Settings};
 use drivesalvage_vdrive::{in_process, DriveConfig, MediaKind, Medium, Replay, VirtualDrive};
 
 /// A fake `sys/` and `dev/` with two disks (no device nodes, so nothing
@@ -198,7 +198,7 @@ fn main() -> Result<(), String> {
         ..Settings::default()
     };
     settings
-        .save(&drivesalvage_ui::settings::path())
+        .save(&drivesalvage_appcore::settings::path())
         .map_err(|e| e.to_string())?;
     let mut medium = Medium::open(&iso, Some(MediaKind::DvdRom)).map_err(|e| e.to_string())?;
     medium
@@ -236,7 +236,8 @@ fn main() -> Result<(), String> {
     let iso = root.join("holiday.iso");
     let ecc_file = root.join("holiday-damaged.iso.ecc");
     if !ecc_file.exists() {
-        let r = drivesalvage_ui::ecc::create(&iso, &ecc_file, "normal", true, &stop, &mut |_| {})?;
+        let r =
+            drivesalvage_appcore::ecc::create(&iso, &ecc_file, "normal", true, &stop, &mut |_| {})?;
         println!("ecc: {}", r.verdict);
     }
     let mut damaged = fs::read(&iso).map_err(e)?;
@@ -256,7 +257,7 @@ fn main() -> Result<(), String> {
         root.join("photos/photos.iso").display()
     );
     // A memory card image with a damaged photo and deleted files, for Files.
-    let card = drivesalvage_ui::diskfiles::demo::card(&root.join("card")).map_err(e)?;
+    let card = drivesalvage_appcore::diskfiles::demo::card(&root.join("card")).map_err(e)?;
     println!("disk-image: {}", card.display());
 
     // A disk rescue of an image file, and one cancelled at once.
@@ -275,7 +276,7 @@ fn main() -> Result<(), String> {
     cancel.store(false, Ordering::Relaxed);
     // A saved smartctl report of a (made-up) failing disk, for Diagnose.
     let smart = root.join("failing-disk-smartctl.json");
-    fs::write(&smart, drivesalvage_ui::diagnose::DEMO_SMARTCTL).map_err(e)?;
+    fs::write(&smart, drivesalvage_appcore::diagnose::DEMO_SMARTCTL).map_err(e)?;
     println!("diag-json: {}", smart.display());
     fake_sysroot(&root.join("sysroot")).map_err(e)?;
     println!("sysroot: {}", root.join("sysroot").display());

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The "Alerts" group of Settings: where alerts about archive batches and
-//! library checks go. Thin rows over `drivesalvage_ui::alerts`; every change
+//! library checks go. Thin rows over `drivesalvage_appcore::alerts`; every change
 //! is saved at once (text when it is applied), a refused value is explained.
 //!
 //! Provenance: original code over GTK4/libadwaita.
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::alerts::{self, Form};
+use drivesalvage_appcore::alerts::{self, Form};
 
 use crate::app::Ctx;
 use crate::widgets;

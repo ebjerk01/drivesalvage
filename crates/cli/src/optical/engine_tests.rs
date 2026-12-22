@@ -656,6 +656,47 @@ fn skip_cfg(n: i64, passes: u32) -> ReaderConfig {
     cfg
 }
 
+/// Answers a medium error with GOOD status and a short transfer, as a USB
+/// bridge in front of a Panasonic UJ272 did on a sanded CD-R.
+struct ShortOnError<D: MmcDevice>(D);
+
+impl<D: MmcDevice> MmcDevice for ShortOnError<D> {
+    fn execute(&mut self, cdb: &[u8], buf: &mut [u8]) -> MmcReply {
+        match self.0.execute(cdb, buf) {
+            MmcReply::Check { sense, .. } if sense.get(2).map(|k| k & 0x0f) == Some(3) => {
+                MmcReply::Good {
+                    transferred: buf.len().min(598),
+                }
+            }
+            r => r,
+        }
+    }
+
+    fn execute_out(&mut self, cdb: &[u8], data: &[u8]) -> MmcReply {
+        self.0.execute_out(cdb, data)
+    }
+}
+
+#[test]
+fn short_transfers_on_bad_sectors_fail_the_sectors_not_the_run() {
+    let dir = TempDir::new("eng-short");
+    let n = 1000;
+    let (c, _) = cue(&dir, n as i32, "MODE1", |_| CdMode::Mode1);
+    // A solid bad run longer than the 8 transport failures that stop a run,
+    // and a sanded patch after it.
+    let mut bad = vec![300..330];
+    bad.extend(sanded(500..700, 19, 3));
+    let bad_count: i64 = bad.iter().map(|r| r.end - r.start).sum();
+    let mut t =
+        MockTransport::new().with_mmc(ShortOnError(slow_drive(&c, &bad, Duration::from_millis(0))));
+    let (r, _) = observe(&mut t, &dir, &skip_cfg(n, 2));
+    assert!(!r.interrupted, "{r:?}");
+    assert!(r.stopped.is_none(), "{:?}", r.stopped);
+    assert_eq!(r.untried, 0, "{r:?}");
+    assert_eq!(r.unrecovered, bad_count as u64, "{r:?}");
+    assert_eq!(r.recovered, (n - bad_count) as u64, "{r:?}");
+}
+
 fn observe(t: &mut MockTransport, dir: &TempDir, cfg: &ReaderConfig) -> (ReadReport, Vec<Event>) {
     let (mut store, _) = SampleStore::open_or_create(&dir.join("skip.dss"), 2048).unwrap();
     let mut ev = Vec::new();

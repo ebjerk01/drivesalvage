@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Overlays: a toast at the bottom and a modal confirm dialog. The window
+// keeps keyboard focus inside an open dialog (see AppWindow).
+// Provenance: original design and code.
+
+import { Theme, Tone } from "../theme.slint";
+import { Button, ButtonKind } from "controls.slint";
+
+export component Toast {
+    in property <string> text;
+    in property <Tone> tone: Tone.neutral;
+    in property <bool> shown;
+    /// The widest the toast may be (the window sets it).
+    in property <length> max-text-width: 560px;
+    callback dismissed();
+    width: Math.min(root.max-text-width, body.preferred-width);
+    height: Math.max(44px, body.preferred-height);
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: Theme.reduced-motion ? 0ms : 160ms; }
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    accessible-live-region: polite;
+    Rectangle {
+        border-radius: Theme.r-md;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000090;
+        drop-shadow-offset-y: 4px;
+    }
+    Rectangle {
+        x: 0; width: 3px; y: Theme.s2; height: parent.height - 2 * Theme.s2;
+        border-radius: 1.5px;
+        background: root.tone == Tone.neutral ? Theme.accent : Theme.tone-color(root.tone);
+    }
+    body := HorizontalLayout {
+        padding-left: Theme.s4;
+        padding-right: Theme.s4;
+        padding-top: Theme.s2;
+        padding-bottom: Theme.s2;
+        Text { text: root.text; vertical-alignment: center; wrap: word-wrap; font-family: Theme.font-sans; font-size: Theme.t-body; color: Theme.text; }
+    }
+    TouchArea { enabled: root.shown; clicked => { root.dismissed(); } }
+    Timer {
+        interval: 4s;
+        running: root.shown;
+        triggered => { root.dismissed(); }
+    }
+}
+
+export component Dialog {
+    in property <bool> shown;
+    in property <string> title;
+    in property <string> body;
+    in property <Tone> tone: Tone.neutral;
+    in property <string> confirm-text: "OK";
+    in property <string> cancel-text: "";
+    in property <bool> destructive;
+    callback confirmed();
+    callback cancelled();
+    property <int> focus-index: 0;
+
+    visible: root.shown;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    accessible-description: root.body;
+
+    /// Focus the default button: the safe one (cancel) of a destructive
+    /// question, so Return never destroys by accident.
+    public function open-focus() {
+        if root.destructive && root.cancel-text != "" {
+            root.focus-index = 1;
+            no.focus();
+        } else {
+            root.focus-index = 0;
+            ok.focus();
+        }
+    }
+    /// Moves focus between the buttons (Tab inside the dialog).
+    public function cycle() {
+        if root.cancel-text == "" { ok.focus(); return; }
+        root.focus-index = 1 - root.focus-index;
+        if root.focus-index == 0 { ok.focus(); } else { no.focus(); }
+    }
+
+    // The scrim takes every click behind the dialog.
+    Rectangle { background: Theme.scrim; }
+    TouchArea { }
+    // Keeps Tab inside the dialog and closes it on Escape.
+    FocusScope {
+        width: parent.width;
+        height: parent.height;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(e) => {
+            if !root.shown { return reject; }
+            if e.text == Key.Tab || e.text == Key.Backtab { root.cycle(); return accept; }
+            if e.text == Key.Escape { root.cancelled(); return accept; }
+            return reject;
+        }
+        card := Rectangle {
+            width: Math.min(parent.width - 2 * Theme.s4, 460px);
+            height: content.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.r-lg;
+            background: Theme.raised;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: #000000c0;
+            Rectangle {
+                y: 0; height: 3px; x: Theme.s4; width: parent.width - 2 * Theme.s4;
+                background: root.tone == Tone.neutral ? Theme.accent : Theme.tone-color(root.tone);
+            }
+            content := VerticalLayout {
+                padding: Theme.s5;
+                spacing: Theme.s3;
+                Text {
+                    text: root.title;
+                    wrap: word-wrap;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-title;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+                Text {
+                    text: root.body;
+                    wrap: word-wrap;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-body;
+                    color: Theme.text-dim;
+                }
+                HorizontalLayout {
+                    padding-top: Theme.s3;
+                    spacing: Theme.s2;
+                    alignment: end;
+                    no := Button {
+                        visible: root.cancel-text != "";
+                        width: root.cancel-text != "" ? self.preferred-width : 0px;
+                        enabled: root.cancel-text != "";
+                        text: root.cancel-text;
+                        clicked => { root.cancelled(); }
+                    }
+                    ok := Button {
+                        text: root.confirm-text;
+                        kind: root.destructive ? ButtonKind.danger : ButtonKind.primary;
+                        clicked => { root.confirmed(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use drivesalvage_ui::{make_job, Job, Update};
+use drivesalvage_appcore::{make_job, Job, Update};
 
 fn main() -> Result<(), String> {
     let a: Vec<String> = std::env::args().skip(1).collect();

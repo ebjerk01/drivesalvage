@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The component gallery: every component of the design system with demo
+// data, for design review and the screenshot harness.
+// Provenance: original design and code.
+
+import { Theme, Tone, CellState } from "../theme.slint";
+import { GalleryState, AppState } from "../state.slint";
+import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Overline, Panel } from "../components/controls.slint";
+import { DriveCard } from "../components/drivecard.slint";
+import { SectorMap } from "../components/sectormap.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { TreeTable } from "../components/treetable.slint";
+import { LogConsole } from "../components/logconsole.slint";
+
+component Swatch {
+    in property <color> color;
+    in property <string> name;
+    min-width: 48px;
+    preferred-width: 92px;
+    max-width: 92px;
+    horizontal-stretch: 1;
+    height: 54px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.name;
+    VerticalLayout {
+        spacing: 3px;
+        Rectangle { height: 30px; border-radius: Theme.r-sm; background: root.color; border-width: 1px; border-color: Theme.line; }
+        Text { text: root.name; font-family: Theme.font-mono; font-size: Theme.t-caption; color: Theme.text-dim; overflow: elide; }
+    }
+}
+
+export component GalleryPage {
+    in property <bool> narrow;
+    Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: root.narrow ? Theme.s3 : Theme.s5;
+            padding-top: Theme.s4;
+            spacing: Theme.s3;
+            Text { text: "Component gallery"; font-family: Theme.font-sans; font-size: Theme.t-title + 4px; font-weight: 700; color: Theme.text; }
+            Text { text: "The \"console\" design system: tokens, controls and the instruments of the recovery pages. Demo data only."; wrap: word-wrap; font-family: Theme.font-sans; font-size: Theme.t-small; color: Theme.text-dim; }
+            Panel {
+                title: "TOKENS";
+                note: Theme.font-sans + " · " + Theme.font-mono;
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    alignment: start;
+                    Swatch { color: Theme.bg; name: "bg"; }
+                    Swatch { color: Theme.panel; name: "panel"; }
+                    Swatch { color: Theme.raised; name: "raised"; }
+                    Swatch { color: Theme.accent; name: "accent"; }
+                    if !root.narrow: Swatch { color: Theme.good; name: "good"; }
+                    if !root.narrow: Swatch { color: Theme.warn; name: "warn"; }
+                    if !root.narrow: Swatch { color: Theme.bad; name: "bad"; }
+                    if !root.narrow: Swatch { color: Theme.unknown; name: "unknown"; }
+                }
+                HorizontalLayout {
+                    spacing: Theme.s4;
+                    Text { text: "Display 28"; font-size: Theme.t-display; font-weight: 700; color: Theme.text; font-family: Theme.font-sans; }
+                    Text { text: "Title 18"; font-size: Theme.t-title; font-weight: 600; color: Theme.text; font-family: Theme.font-sans; vertical-alignment: center; }
+                    if !root.narrow: Text { text: "0123456789 MB/s"; font-size: Theme.t-title; color: Theme.accent; font-family: Theme.font-mono; vertical-alignment: center; }
+                    if !root.narrow: Text { text: "Body 14"; font-size: Theme.t-body; color: Theme.text-dim; font-family: Theme.font-sans; vertical-alignment: center; }
+                }
+                if root.narrow: HorizontalLayout {
+                    spacing: Theme.s4;
+                    Text { text: "0123456789 MB/s"; font-size: Theme.t-title; color: Theme.accent; font-family: Theme.font-mono; vertical-alignment: center; }
+                    Text { text: "Body 14"; font-size: Theme.t-body; color: Theme.text-dim; font-family: Theme.font-sans; vertical-alignment: center; }
+                }
+            }
+            if !root.narrow: HorizontalLayout {
+                spacing: Theme.s3;
+                Panel {
+                    title: "BUTTONS";
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        alignment: start;
+                        Button { text: "Start backup"; kind: ButtonKind.primary; shortcut: "Ctrl+↵"; }
+                        Button { text: "Re-export"; }
+                        Button { text: "Cancel"; kind: ButtonKind.danger; }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        alignment: start;
+                        Button { text: "New backup"; kind: ButtonKind.ghost; }
+                        Button { text: "Disabled"; kind: ButtonKind.primary; enabled: false; }
+                        Button { text: "Disabled"; enabled: false; }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        alignment: start;
+                        Button { text: "Show toast"; clicked => { GalleryState.show-toast(); } }
+                        Button { text: "Show dialog"; clicked => { GalleryState.show-dialog(); } }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+                Panel {
+                    title: "INPUTS";
+                    horizontal-stretch: 1;
+                    Toggle { label: "Extract intact files"; checked: true; }
+                    Toggle { label: "Eject when finished"; description: "Only when every file is intact"; }
+                    Stepper { label: "Read passes"; value: 3; }
+                    Field { label: "Label"; placeholder: "Disc label"; text <=> GalleryState.field-text; }
+                    FilePicker { label: "Backup folder"; path: GalleryState.picked; choose => { GalleryState.pick(); } }
+                }
+            }
+            if root.narrow: Panel {
+                title: "BUTTONS AND INPUTS";
+                HorizontalLayout { spacing: Theme.s2; alignment: start; Button { text: "Start"; kind: ButtonKind.primary; } Button { text: "Re-export"; } Button { text: "Cancel"; kind: ButtonKind.danger; } }
+                Toggle { label: "Extract intact files"; checked: true; }
+                Stepper { label: "Read passes"; value: 3; }
+                FilePicker { label: "Backup folder"; path: GalleryState.picked; choose => { GalleryState.pick(); } }
+            }
+            Panel {
+                title: "STATUS";
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    alignment: start;
+                    StatusLight { tone: Tone.good; label: "Ready"; }
+                    StatusLight { tone: Tone.accent; active: true; label: "Reading"; }
+                    StatusLight { tone: Tone.warn; label: "Damage"; }
+                    StatusLight { tone: Tone.bad; label: "Attention"; }
+                    StatusLight { tone: Tone.unknown; label: "Empty"; }
+                    Spinner { }
+                    if !root.narrow: Badge { text: "READY"; tone: Tone.good; }
+                    if !root.narrow: Badge { text: "READING"; tone: Tone.accent; }
+                    if !root.narrow: Badge { text: "DAMAGE"; tone: Tone.warn; }
+                    if !root.narrow: Badge { text: "FAILED"; tone: Tone.bad; }
+                    if !root.narrow: Badge { text: "UNKNOWN"; tone: Tone.unknown; }
+                }
+                if root.narrow: HorizontalLayout {
+                    spacing: Theme.s2;
+                    alignment: start;
+                    Badge { text: "READY"; tone: Tone.good; }
+                    Badge { text: "READING"; tone: Tone.accent; }
+                    Badge { text: "DAMAGE"; tone: Tone.warn; }
+                    Badge { text: "FAILED"; tone: Tone.bad; }
+                }
+                ProgressBar { progress: 0.62; }
+                ProgressBar { progress: -1; tone: Tone.accent; }
+                StatGrid { stats: GalleryState.stats; columns: root.narrow ? 2 : 4; large: true; }
+            }
+            Overline { text: "DRIVE CARDS"; }
+            if !root.narrow: HorizontalLayout {
+                spacing: Theme.s3;
+                for d[i] in GalleryState.drives: DriveCard { drive: d; selected: i == 0; }
+            }
+            if root.narrow: VerticalLayout {
+                spacing: Theme.s2;
+                for d[i] in GalleryState.drives: DriveCard { drive: d; selected: i == 0; }
+            }
+            Panel {
+                height: 300px;
+                SectorMap {
+                    vertical-stretch: 1;
+                    cells: GalleryState.map-cells;
+                    legend: GalleryState.map-legend;
+                    reading: GalleryState.map-reading;
+                    scale-text: GalleryState.map-scale;
+                    summary: GalleryState.map-summary;
+                    live: true;
+                    geometry(c, r) => { GalleryState.map-geometry(c, r); }
+                    describe(i) => { return GalleryState.map-describe(i); }
+                    zoom-in(i) => { GalleryState.map-zoom-in(i); }
+                    zoom-out => { GalleryState.map-zoom-out(); }
+                    zoom-reset => { GalleryState.map-zoom-reset(); }
+                }
+            }
+            Panel {
+                title: "TREE TABLE · LOG CONSOLE";
+                height: 260px;
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    vertical-stretch: 1;
+                    TreeTable {
+                        narrow: root.narrow;
+                        label: "Demo files";
+                        rows: GalleryState.rows;
+                        total: GalleryState.total;
+                        window(f, c) => { GalleryState.tree-window(f, c); }
+                        toggle(i) => { GalleryState.tree-toggle(i); }
+                    }
+                    if !root.narrow: LogConsole { lines: GalleryState.log; width: 40%; }
+                }
+            }
+        }
+    }
+}

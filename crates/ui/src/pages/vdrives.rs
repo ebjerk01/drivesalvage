@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use drivesalvage_ui::vdrives::{self, Source, Status, Unit};
+use drivesalvage_appcore::vdrives::{self, Source, Status, Unit};
 use gtk::glib;
 
 use super::Page;
@@ -23,7 +23,7 @@ use crate::runner;
 use crate::widgets;
 
 /// A daemon action run on a worker thread; Ok carries the message to show.
-type Work = Box<dyn FnOnce() -> drivesalvage_ui::Result<String> + Send>;
+type Work = Box<dyn FnOnce() -> drivesalvage_appcore::Result<String> + Send>;
 
 const IMAGES: &[(&str, &[&str])] = &[
     (

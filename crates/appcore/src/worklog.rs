@@ -261,6 +261,13 @@ pub fn load_worklog(folder: &Path) -> Vec<LogLine> {
     parse_worklog(&fs::read_to_string(folder.join("worklog.jsonl")).unwrap_or_default())
 }
 
+/// A work-log timestamp for a list: date and time to the second.
+pub fn short_time(t: &str) -> String {
+    // RFC 3339 "2026-12-22T10:11:12.123+01:00" -> "2026-12-22 10:11:12".
+    let t = t.replace('T', " ");
+    t.get(..19).unwrap_or(&t).to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,5 +321,15 @@ mod tests {
             "Plan: dvd disc, cooked mode, 2 passes, 2048-byte sectors"
         );
         assert_eq!(l[6].text, "Drive (unknown); disc: none or unknown");
+    }
+
+    #[test]
+    fn short_times() {
+        assert_eq!(
+            short_time("2026-12-22T10:11:12.123+01:00"),
+            "2026-12-22 10:11:12"
+        );
+        assert_eq!(short_time("2026-12-22T10:11"), "2026-12-22 10:11");
+        assert_eq!(short_time(""), "");
     }
 }

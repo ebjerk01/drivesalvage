@@ -105,6 +105,14 @@
 //! 28h) or medium removal (3Ah), and after 8 consecutive transport failures that
 //! are not medium errors. A UNIT ATTENTION for a reset is retried once.
 //!
+//! A short transfer (fewer bytes than asked, without sense data) fails the
+//! sectors of that command like a medium error, and its partial data is
+//! dropped. Some USB bridges answer an unreadable sector this way: a Panasonic
+//! UJ272 behind a USB 2.0 bridge (Buffalo BRXL-PT6U2V) returned 598 of 2646
+//! bytes with GOOD status for sectors of a sanded CD-R (2026-12-22). Short
+//! transfers do not count towards the 8 transport failures; only a long run of
+//! them ([`MAX_CONSECUTIVE_SHORT_TRANSFERS`]) stops the run.
+//!
 //! Provenance: original code; MMC-6 READ CD / READ (10) / READ (12) as in
 //! `drivesalvage-transport::mmc`, C2 layout MMC-6 Table 355, sector layouts
 //! ECMA-130 (through `drivesalvage-cdsector`); OmniDrive READ DISC RAW as in
@@ -132,6 +140,9 @@ use drivesalvage_transport::{MmcCommand, Transport, TransportError};
 
 /// Consecutive non-medium transport failures that stop a run.
 const MAX_CONSECUTIVE_HOST_ERRORS: u32 = 8;
+/// Consecutive short transfers (see the module notes) that stop a run: a
+/// damaged area gives runs of a few dozen, a broken link gives nothing else.
+const MAX_CONSECUTIVE_SHORT_TRANSFERS: u32 = 512;
 /// The sense recorded for a sector a raw read identified as not readable
 /// cooked: ILLEGAL REQUEST, ILLEGAL MODE FOR THIS TRACK.
 pub const WRONG_MODE_SENSE: (u8, u8, u8) = (KEY_ILLEGAL_REQUEST, 0x64, 0x00);
@@ -683,6 +694,8 @@ struct Run<'a, T: Transport + ?Sized> {
     buf: Vec<u8>,
     since_sync: u32,
     host_errors: u32,
+    /// Consecutive short transfers.
+    short_transfers: u32,
     /// The last chunk was refused entirely (ILLEGAL REQUEST).
     in_refused_run: bool,
     /// Cooked raw fallback: read forward chunks raw (a Form 2 stretch).
@@ -813,6 +826,7 @@ impl<T: Transport + ?Sized> Run<'_, T> {
         match self.send(&route, wire * n as usize) {
             Ok(rec) => {
                 self.host_errors = 0;
+                self.short_transfers = 0;
                 let out = self
                     .buf
                     .chunks_exact(wire)
@@ -822,6 +836,7 @@ impl<T: Transport + ?Sized> Run<'_, T> {
             }
             Err(TransportError::Sense { key, asc, ascq }) => {
                 self.host_errors = 0;
+                self.short_transfers = 0;
                 let removed = asc == 0x3a || (key == KEY_UNIT_ATTENTION && asc == 0x28);
                 if key == KEY_NOT_READY || removed {
                     return Attempt::Abort(format!(
@@ -834,7 +849,18 @@ impl<T: Transport + ?Sized> Run<'_, T> {
                 }
                 Attempt::Failed(Some((key, asc, ascq)))
             }
-            Err(e @ (TransportError::Host { .. } | TransportError::ShortTransfer { .. })) => {
+            Err(e @ TransportError::ShortTransfer { .. }) => {
+                self.host_errors = 0;
+                self.short_transfers += 1;
+                if self.short_transfers >= MAX_CONSECUTIVE_SHORT_TRANSFERS {
+                    return Attempt::Abort(format!(
+                        "{MAX_CONSECUTIVE_SHORT_TRANSFERS} consecutive short transfers, last: {e}"
+                    ));
+                }
+                Attempt::Failed(None)
+            }
+            Err(e @ TransportError::Host { .. }) => {
+                self.short_transfers = 0;
                 self.host_errors += 1;
                 if self.host_errors >= MAX_CONSECUTIVE_HOST_ERRORS {
                     return Attempt::Abort(format!(
@@ -1275,6 +1301,7 @@ pub fn read_observed<T: Transport + ?Sized>(
         buf: Vec::new(),
         since_sync: 0,
         host_errors: 0,
+        short_transfers: 0,
         in_refused_run: false,
         sticky_raw: false,
         slow_failures: 0,

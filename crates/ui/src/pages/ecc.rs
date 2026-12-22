@@ -8,12 +8,12 @@
 //! GTK4/libadwaita.
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::ecc::{self, Report};
-use drivesalvage_ui::{human, Update};
+use drivesalvage_appcore::ecc::{self, sibling, Report};
+use drivesalvage_appcore::{human, Update};
 
 use super::Page;
 use crate::app::Ctx;
@@ -44,21 +44,9 @@ type Work = Box<
     dyn FnOnce(
             &std::sync::atomic::AtomicBool,
             &mut dyn FnMut(Update),
-        ) -> drivesalvage_ui::Result<Report>
+        ) -> drivesalvage_appcore::Result<Report>
         + Send,
 >;
-
-fn sibling(image: &Path, suffix: &str) -> String {
-    let stem = image
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "image".into());
-    let ext = image
-        .extension()
-        .map(|e| e.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "iso".into());
-    format!("{stem}-{suffix}.{ext}")
-}
 
 pub fn page(ctx: &Ctx) -> Page {
     let (scroll, body) = widgets::page_body();
@@ -301,7 +289,7 @@ pub fn page(ctx: &Ctx) -> Page {
                     Update::Fraction(None, t) => panel2.busy(&t),
                     _ => {}
                 },
-                move |r: &drivesalvage_ui::Result<Report>| {
+                move |r: &drivesalvage_appcore::Result<Report>| {
                     state2.borrow_mut().job = None;
                     refresh2();
                     match r {

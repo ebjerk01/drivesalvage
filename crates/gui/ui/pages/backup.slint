@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Disc backup, laid out as a recovery console: the drives on top, the live
+// sector map as the centre piece, the medium and the job on the right, the
+// work log and the file report below. Below Theme.narrow-below everything
+// stacks in one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Disc backup page (docs/UI.md).
+
+import { FocusTrace, Theme, Tone, CellState } from "../theme.slint";
+import { BackupState, JobPhase } from "../state.slint";
+import { Button, ButtonKind, Toggle, Stepper, FilePicker, Badge, Spinner, ProgressBar, Overline, Panel } from "../components/controls.slint";
+import { DriveCard } from "../components/drivecard.slint";
+import { SectorMap } from "../components/sectormap.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { TreeTable } from "../components/treetable.slint";
+import { LogConsole } from "../components/logconsole.slint";
+
+export component PhaseChip {
+    property <JobPhase> p: BackupState.phase;
+    property <Tone> tone: p == JobPhase.running || p == JobPhase.cancelling ? Tone.accent
+        : p == JobPhase.done ? Tone.good : p == JobPhase.damaged ? Tone.warn
+        : p == JobPhase.stopped ? Tone.bad : Tone.unknown;
+    property <string> text: p == JobPhase.running ? "READING" : p == JobPhase.cancelling ? "STOPPING"
+        : p == JobPhase.done ? "FINISHED" : p == JobPhase.damaged ? "FINISHED · DAMAGE"
+        : p == JobPhase.stopped ? "STOPPED" : BackupState.disc-ready ? "READY" : "IDLE";
+    height: 26px;
+    width: row.preferred-width;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "Job state: " + root.text;
+    Rectangle {
+        border-radius: 13px;
+        background: Theme.tone-tint(root.tone);
+        border-width: 1px;
+        border-color: Theme.tone-color(root.tone).with-alpha(0.5);
+    }
+    row := HorizontalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s3;
+        spacing: Theme.s2;
+        if p == JobPhase.running || p == JobPhase.cancelling: Spinner { size: 12px; y: (parent.height - 12px) / 2; }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-caption;
+            font-weight: 700;
+            letter-spacing: 1px;
+            color: Theme.tone-color(root.tone);
+        }
+    }
+}
+
+component PageHeader {
+    in property <bool> narrow;
+    HorizontalLayout {
+        spacing: Theme.s4;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: "Disc backup";
+                font-family: Theme.font-sans;
+                font-size: Theme.t-title + 4px;
+                font-weight: 700;
+                color: Theme.text;
+                accessible-role: AccessibleRole.text;
+            }
+            if !root.narrow: Text {
+                text: "Back up a CD, DVD or Blu-ray into a recovery project: every read is kept, failed sectors are retried. Nothing is ever written to the disc.";
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                color: Theme.text-dim;
+            }
+        }
+        VerticalLayout { alignment: center; PhaseChip { } }
+    }
+}
+
+/// The drives as cards, side by side or stacked.
+component DriveStrip {
+    in property <bool> stacked;
+    VerticalLayout {
+        spacing: Theme.s2;
+        if BackupState.drives.length == 0: Rectangle {
+            height: 64px;
+            border-radius: Theme.r-lg;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.panel;
+            Text {
+                text: "No optical drive found. Connect a drive; the list refreshes every few seconds (F5 now).";
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                color: Theme.text-dim;
+            }
+        }
+        if !root.stacked && BackupState.drives.length > 0: HorizontalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            for d[i] in BackupState.drives: DriveCard {
+                drive: d;
+                horizontal-stretch: 1;
+                max-width: 300px;
+                selected: i == BackupState.selected;
+                enabled: BackupState.options-enabled;
+                select => { BackupState.select-drive(i); }
+            }
+        }
+        if root.stacked: VerticalLayout {
+            spacing: Theme.s2;
+            for d[i] in BackupState.drives: DriveCard {
+                drive: d;
+                selected: i == BackupState.selected;
+                enabled: BackupState.options-enabled;
+                select => { BackupState.select-drive(i); }
+            }
+        }
+        if BackupState.multi-drive-hint: Text {
+            text: "Several drives: to retry with another drive, insert the disc there and pick it. Every drive's reads are merged into the same project.";
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-caption;
+            color: Theme.text-faint;
+        }
+    }
+}
+
+/// The medium in the selected drive.
+component MediumPanel inherits Panel {
+    title: "MEDIUM";
+    note: BackupState.disc-kind;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Text {
+            text: BackupState.disc-ready ? BackupState.disc-title : BackupState.disc-message;
+            horizontal-stretch: 1;
+            wrap: BackupState.disc-ready ? no-wrap : word-wrap;
+            overflow: elide;
+            font-family: BackupState.disc-ready ? Theme.font-mono : Theme.font-sans;
+            font-size: BackupState.disc-ready ? Theme.t-title : Theme.t-body;
+            font-weight: BackupState.disc-ready ? 600 : 400;
+            color: BackupState.disc-ready ? Theme.text : Theme.text-dim;
+        }
+        Button {
+            text: "Eject";
+            compact: true;
+            kind: ButtonKind.ghost;
+            enabled: BackupState.can-eject;
+            hint: "Open the tray of the selected drive";
+            clicked => { BackupState.eject-disc(); }
+        }
+    }
+    if BackupState.disc-ready: StatGrid { stats: BackupState.disc-stats; columns: 2; }
+}
+
+/// The backup options and the start button.
+component SetupPanel inherits Panel {
+    title: "BACKUP";
+    FilePicker {
+        label: "Backup folder (one job folder per backup)";
+        path: BackupState.folder;
+        enabled: BackupState.options-enabled;
+        choose => { BackupState.choose-folder(); }
+    }
+    Stepper {
+        label: "Read passes";
+        description: "One forward pass, then retries of the failed sectors";
+        value: BackupState.passes;
+        enabled: BackupState.options-enabled;
+        edited(v) => { BackupState.set-passes(v); }
+    }
+    Toggle {
+        label: "Extract intact files";
+        checked: BackupState.extract;
+        enabled: BackupState.options-enabled;
+        toggled(v) => { BackupState.set-extract(v); }
+    }
+    Toggle {
+        label: "Eject when finished";
+        description: "Only when every file is intact";
+        checked: BackupState.eject;
+        enabled: BackupState.options-enabled;
+        toggled(v) => { BackupState.set-eject(v); }
+    }
+    if BackupState.ecc-available: Toggle {
+        label: "Also create error-correction data";
+        checked: BackupState.ecc;
+        enabled: BackupState.options-enabled;
+        toggled(v) => { BackupState.set-ecc(v); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        padding-top: Theme.s1;
+        start := Button {
+            text: "Start backup";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            horizontal-stretch: 1;
+            enabled: BackupState.can-start;
+            hint: BackupState.start-hint;
+            clicked => { BackupState.start(); }
+        }
+        Button {
+            text: "Open project…";
+            enabled: BackupState.options-enabled;
+            hint: "Pick an earlier backup (.dsr folder) to read damaged areas again or re-export";
+            clicked => { BackupState.open-project(); }
+        }
+    }
+    if !BackupState.can-start && BackupState.start-hint != "": Text {
+        text: BackupState.start-hint;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+    }
+}
+
+/// The running job: step, progress, live figures, cancel.
+component RunPanel inherits Panel {
+    title: BackupState.phase == JobPhase.cancelling ? "STOPPING" : "READING";
+    note: BackupState.project;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Spinner { size: 14px; y: (parent.height - 14px) / 2; }
+        Text {
+            text: BackupState.step;
+            horizontal-stretch: 1;
+            overflow: elide;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: Theme.text;
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+    }
+    ProgressBar { progress: BackupState.progress; label: "Backup progress"; height: 8px; }
+    Text {
+        text: BackupState.progress-text;
+        overflow: elide;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+    }
+    StatGrid { stats: BackupState.live-stats; columns: 2; large: true; }
+    Button {
+        text: BackupState.phase == JobPhase.cancelling ? "Stopping…" : "Cancel";
+        kind: ButtonKind.danger;
+        shortcut: "Ctrl+.";
+        enabled: BackupState.can-cancel;
+        hint: "Stop after the current read; the project keeps everything read so far";
+        clicked => { BackupState.cancel(); }
+    }
+}
+
+/// The result and the next steps.
+component ResultPanel inherits Panel {
+    title: "RESULT";
+    note: BackupState.result-folder;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Rectangle {
+            width: 4px;
+            border-radius: 2px;
+            background: Theme.tone-color(BackupState.verdict-tone);
+        }
+        Text {
+            text: BackupState.verdict;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            font-weight: 600;
+            color: Theme.tone-color(BackupState.verdict-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+    }
+    StatGrid { stats: BackupState.result-stats; columns: 2; }
+    Overline { text: "NEXT STEPS"; }
+    if BackupState.can-retry: Button {
+        text: "Read damaged areas again";
+        kind: ButtonKind.primary;
+        hint: "Re-read only the sectors that failed, with the disc in the selected drive. A second drive often fills the gaps.";
+        clicked => { BackupState.retry(); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "Open folder";
+            horizontal-stretch: 1;
+            enabled: BackupState.can-open-folder;
+            hint: "Show the job folder with the image, map, checksum and file report";
+            clicked => { BackupState.open-folder(); }
+        }
+        Button {
+            text: "Re-export";
+            horizontal-stretch: 1;
+            enabled: BackupState.can-export;
+            hint: "Write the image, map and file report again from the project, without a disc";
+            clicked => { BackupState.reexport(); }
+        }
+    }
+    Button {
+        text: "New backup";
+        kind: ButtonKind.ghost;
+        hint: "Back to the backup options";
+        clicked => { BackupState.new-backup(); }
+    }
+}
+
+component JobColumn {
+    in property <bool> medium: true;
+    VerticalLayout {
+        spacing: Theme.s3;
+        if root.medium: MediumPanel { }
+        if BackupState.phase == JobPhase.idle: SetupPanel { }
+        if BackupState.phase == JobPhase.running || BackupState.phase == JobPhase.cancelling: RunPanel { }
+        if BackupState.phase == JobPhase.done || BackupState.phase == JobPhase.damaged || BackupState.phase == JobPhase.stopped: ResultPanel { }
+    }
+}
+
+component MapPanel inherits Panel {
+    SectorMap {
+        vertical-stretch: 1;
+        cells: BackupState.map-cells;
+        legend: BackupState.map-legend;
+        reading: BackupState.map-reading;
+        scale-text: BackupState.map-scale;
+        summary: BackupState.map-summary;
+        live: BackupState.map-live;
+        geometry(c, r) => { BackupState.map-geometry(c, r); }
+        describe(i) => { return BackupState.map-describe(i); }
+        zoom-in(i) => { BackupState.map-zoom-in(i); }
+        zoom-out => { BackupState.map-zoom-out(); }
+        zoom-reset => { BackupState.map-zoom-reset(); }
+    }
+}
+
+component Tab {
+    in property <string> text;
+    in property <bool> active;
+    in property <string> count;
+    callback activate();
+    property <bool> kb-focus;
+    height: 30px;
+    width: row.preferred-width + 2 * Theme.s3;
+    forward-focus: fs;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.activate(); }
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: root.active ? Theme.accent : transparent;
+    }
+    row := HorizontalLayout {
+        x: Theme.s3;
+        spacing: Theme.s2;
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            color: root.active ? Theme.text : Theme.text-dim;
+        }
+        if root.count != "": Text {
+            text: root.count;
+            vertical-alignment: center;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-caption;
+            color: Theme.text-faint;
+        }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.activate(); } }
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
+        focus-lost => { root.kb-focus = false; }
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat { root.activate(); return accept; }
+            return reject;
+        }
+    }
+    Rectangle {
+        border-radius: Theme.r-sm;
+        border-width: fs.has-focus && root.kb-focus ? Theme.focus-width : 0px;
+        border-color: Theme.focus;
+    }
+}
+
+component BottomPanel inherits Rectangle {
+    in property <bool> narrow;
+    background: Theme.panel;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: Theme.line;
+    VerticalLayout {
+        padding: Theme.s3;
+        padding-top: Theme.s1;
+        spacing: Theme.s2;
+        HorizontalLayout {
+            spacing: Theme.s1;
+            Tab { text: "WORK LOG"; active: BackupState.bottom-tab == 0; activate => { BackupState.bottom-tab = 0; } }
+            Tab {
+                text: "FILES";
+                count: BackupState.file-total > 0 ? BackupState.file-total : "";
+                active: BackupState.bottom-tab == 1;
+                activate => { BackupState.bottom-tab = 1; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: BackupState.bottom-tab == 1 ? BackupState.files-note : "";
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+                font-family: Theme.font-mono;
+                font-size: Theme.t-caption;
+                color: Theme.text-dim;
+            }
+        }
+        if BackupState.bottom-tab == 0: LogConsole { lines: BackupState.log; vertical-stretch: 1; }
+        if BackupState.bottom-tab == 1: TreeTable {
+            vertical-stretch: 1;
+            narrow: root.narrow;
+            label: "Files on the disc";
+            rows: BackupState.file-rows;
+            total: BackupState.file-total;
+            empty-text: "The file report appears here when a backup ends.";
+            window(f, c) => { BackupState.files-window(f, c); }
+            toggle(i) => { BackupState.files-toggle(i); }
+            activate(i) => { BackupState.files-activate(i); }
+        }
+    }
+}
+
+export component BackupPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageHeader { narrow: false; }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 0;
+            DriveStrip { stacked: false; horizontal-stretch: 1; }
+            MediumPanel { width: 340px; }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                MapPanel { vertical-stretch: 3; }
+                BottomPanel { vertical-stretch: 2; min-height: 150px; }
+            }
+            Flickable {
+                width: 340px;
+                content-width: self.width;
+                content-height: Math.max(self.height, column.preferred-height);
+                column := JobColumn { x: 0; y: 0; width: parent.width; height: self.preferred-height; medium: false; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageHeader { narrow: true; }
+            DriveStrip { stacked: true; }
+            JobColumn { }
+            MapPanel { height: 300px; }
+            BottomPanel { height: 320px; narrow: true; }
+        }
+    }
+}

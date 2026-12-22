@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Screenshots of every page of drivesalvage-ui on a private headless Weston
-# (never the user's display), with demo data from examples/demo_data.rs.
+# (never the user's display), with demo data from
+# crates/appcore/examples/demo_data.rs (cargo build -p drivesalvage-appcore
+# --examples).
 # Usage: scripts/ui-screenshots.sh TARGET_DIR OUT_DIR [WIDTHxHEIGHT]
 # TARGET_DIR holds debug/drivesalvage-ui and debug/examples/demo_data.
 set -euo pipefail

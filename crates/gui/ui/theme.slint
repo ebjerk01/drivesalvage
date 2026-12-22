@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Design tokens of the "console" design system (docs/GUI.md). Components use
+// these and never a colour literal. Every token is in-out so the app (or a
+// later light theme) can replace the whole set at run time; the defaults are
+// the dark console palette. The contrast of every text/background pair is
+// checked by a unit test (src/theme.rs).
+// Provenance: original design.
+
+/// State of one area of a sector map, in legend order.
+export enum CellState { good, recovered, untried, pending, bad, gap }
+
+/// Semantic tone of a status light, badge or value.
+export enum Tone { neutral, accent, good, warn, bad, unknown }
+
+export global Theme {
+    // Surfaces, darkest first.
+    in-out property <color> bg: #0d0f12;
+    in-out property <color> panel: #15191e;
+    in-out property <color> raised: #1c2128;
+    in-out property <color> sunken: #0a0c0e;
+    in-out property <color> line: #2a313a;
+    in-out property <color> line-strong: #3b444f;
+    // Text.
+    in-out property <color> text: #e7e9ec;
+    in-out property <color> text-dim: #9aa4af;
+    in-out property <color> text-faint: #8a94a0;
+    // The one accent: drivesalvage amber (the sector map's amber of the GTK app).
+    in-out property <color> accent: #eda81a;
+    in-out property <color> accent-hover: #f5bb45;
+    in-out property <color> accent-pressed: #c98c0f;
+    in-out property <color> on-accent: #17120a;
+    in-out property <color> accent-tint: #2b2414;
+    // Semantic colours (text, lights and badges).
+    in-out property <color> good: #45c27a;
+    in-out property <color> warn: #ff9a52;
+    in-out property <color> bad: #ff6b66;
+    in-out property <color> unknown: #8e99a6;
+    in-out property <color> good-tint: #12291c;
+    in-out property <color> warn-tint: #31200f;
+    in-out property <color> bad-tint: #341615;
+    // Danger buttons.
+    in-out property <color> danger: #b93431;
+    in-out property <color> danger-hover: #cc3f3b;
+    in-out property <color> on-danger: #ffffff;
+    // Sector map cells.
+    in-out property <color> map-good: #2a8a50;
+    in-out property <color> map-recovered: #36aec4;
+    in-out property <color> map-untried: #2c333c;
+    in-out property <color> map-pending: #ff9a52;
+    in-out property <color> map-bad: #ff4d4a;
+    in-out property <color> map-gap: #6f62a8;
+    // Focus ring and overlays.
+    in-out property <color> focus: #eda81a;
+    in-out property <color> scrim: #000000b0;
+
+    // Spacing scale.
+    in-out property <length> s1: 4px;
+    in-out property <length> s2: 8px;
+    in-out property <length> s3: 12px;
+    in-out property <length> s4: 16px;
+    in-out property <length> s5: 24px;
+    in-out property <length> s6: 32px;
+    // Radii.
+    in-out property <length> r-sm: 3px;
+    in-out property <length> r-md: 6px;
+    in-out property <length> r-lg: 10px;
+    // Type scale.
+    in-out property <length> t-caption: 11px;
+    in-out property <length> t-small: 12px;
+    in-out property <length> t-body: 14px;
+    in-out property <length> t-title: 18px;
+    in-out property <length> t-display: 28px;
+    // Font families: set at start from what is installed (src/theme.rs).
+    in-out property <string> font-sans: "Inter";
+    in-out property <string> font-mono: "JetBrains Mono";
+    // Control sizes.
+    in-out property <length> control-height: 34px;
+    in-out property <length> focus-width: 2px;
+
+    // Behaviour.
+    in-out property <bool> reduced-motion: false;
+    // The narrow layout (phones, tiled half screens) below this width.
+    in-out property <length> narrow-below: 760px;
+
+    public pure function map-color(s: CellState) -> color {
+        if s == CellState.good { return map-good; }
+        if s == CellState.recovered { return map-recovered; }
+        if s == CellState.pending { return map-pending; }
+        if s == CellState.bad { return map-bad; }
+        if s == CellState.gap { return map-gap; }
+        return map-untried;
+    }
+
+    public pure function tone-color(t: Tone) -> color {
+        if t == Tone.accent { return accent; }
+        if t == Tone.good { return good; }
+        if t == Tone.warn { return warn; }
+        if t == Tone.bad { return bad; }
+        if t == Tone.unknown { return unknown; }
+        return text;
+    }
+
+    public pure function tone-tint(t: Tone) -> color {
+        if t == Tone.accent { return accent-tint; }
+        if t == Tone.good { return good-tint; }
+        if t == Tone.warn { return warn-tint; }
+        if t == Tone.bad { return bad-tint; }
+        return raised;
+    }
+}
+
+/// The accessible label of the control that last got keyboard focus: lets
+/// the tests check the focus order (src/app.rs tests).
+export global FocusTrace {
+    in-out property <string> current;
+}

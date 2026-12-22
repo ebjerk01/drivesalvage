@@ -39,6 +39,9 @@ allow = [
     "Unlicense",
     "Zlib",
     "GPL-3.0-or-later",
+    # Slint (crates/gui: slint, i-slint-*) is "GPL-3.0-only OR
+    # LicenseRef-Slint-*"; drivesalvage-gui takes the GPL-3.0-only option
+    # (docs/GUI.md). No LicenseRef-Slint-* licence is allowed here.
     "GPL-3.0-only",
 ]
 confidence-threshold = 0.9

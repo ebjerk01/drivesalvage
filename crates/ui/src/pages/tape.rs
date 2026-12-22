@@ -5,7 +5,7 @@
 //! and captures into a new project folder with a scene list that fills in
 //! as the tape plays; then recovers damaged frames and makes MP4 copies.
 //! Every camera command is a `dv` command of the CLI library
-//! (`drivesalvage_ui::tape`), run on a worker thread; nothing records.
+//! (`drivesalvage_appcore::tape`), run on a worker thread; nothing records.
 //!
 //! Provenance: original code over [`crate::tape`] and GTK4/libadwaita.
 
@@ -16,11 +16,11 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use adw::prelude::*;
-use drivesalvage_ui::tape::{
+use drivesalvage_appcore::tape::{
     self, Camera, CaptureSettings, Live, LiveScenes, Outcome, Project, SceneRow, Source, Split,
     Tone, Transport,
 };
-use drivesalvage_ui::{human, Update};
+use drivesalvage_appcore::{human, Update};
 use gtk::glib;
 
 use super::Page;
@@ -50,7 +50,7 @@ type Work = dyn FnOnce(
         &AtomicBool,
         &mut dyn FnMut(Update),
         &mut dyn FnMut(Live),
-    ) -> drivesalvage_ui::Result<Outcome>
+    ) -> drivesalvage_appcore::Result<Outcome>
     + Send;
 
 #[derive(Default)]
@@ -158,14 +158,6 @@ fn row_button(text: &str, class: Option<&str>) -> gtk::Button {
     let b = widgets::button(text, class);
     b.set_valign(gtk::Align::Center);
     b
-}
-
-fn capitalised(s: &str) -> String {
-    let mut s = s.to_owned();
-    if let Some(f) = s.get_mut(0..1) {
-        f.make_ascii_uppercase();
-    }
-    s
 }
 
 impl Ui {
@@ -346,7 +338,7 @@ impl Ui {
         );
     }
 
-    fn show_status(&self, s: drivesalvage_ui::Result<tape::TapeStatus>) {
+    fn show_status(&self, s: drivesalvage_appcore::Result<tape::TapeStatus>) {
         self.tape_row.set_subtitle(&match s {
             Ok(t) => tape::status_line(&t),
             Err(e) => format!("The camera does not answer: {}", human::error(&e)),
@@ -496,7 +488,7 @@ impl Ui {
     fn on_live(&self, l: Live) {
         let kind = self.st.borrow().kind;
         match l {
-            Live::Status(m) | Live::Warning(m) => self.panel.step(&capitalised(&m)),
+            Live::Status(m) | Live::Warning(m) => self.panel.step(&human::capitalised(&m)),
             Live::Scene { n, file, date } => {
                 let dir = self.st.borrow().capture_dir.clone();
                 let rows = {
@@ -669,7 +661,7 @@ impl Ui {
                     p1.step(&s);
                 }
             },
-            move |r: &drivesalvage_ui::Result<Outcome>| {
+            move |r: &drivesalvage_appcore::Result<Outcome>| {
                 ui.tick();
                 let summary = match r {
                     Ok(o) => {

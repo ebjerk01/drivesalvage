@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The screenshot harness: renders named states of the app to PNG with
+//! Slint's software renderer, in this process, with demo data only. No
+//! window is opened and no display is needed.
+//!
+//! Provenance: original code over Slint's public platform API
+//! (`slint::platform::software_renderer::MinimalSoftwareWindow`,
+//! `Window::take_snapshot`); PNG through the `png` crate.
+#![forbid(unsafe_code)]
+
+use std::cell::RefCell;
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
+
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, PhysicalSize, PlatformError};
+
+use crate::app::{App, Options};
+use crate::backend::demo::{
+    demo_disc, demo_drives, demo_outcome, simulate, DemoBackend, DEMO_BLOCKS,
+};
+use crate::backend::Event;
+use crate::backup::JobKind;
+use crate::runner::Msg;
+use crate::ui::{AppState, AppWindow, BackupState};
+
+/// The window sizes (logical pixels) and scales of every state.
+pub const SIZES: &[(u32, u32)] = &[(1280, 800), (420, 800)];
+pub const SCALES: &[f32] = &[1.0, 2.0];
+
+/// The states: name and how to reach it.
+/// How to reach a state: called with the installed app and its window.
+pub type Setup = fn(&App, &AppWindow);
+
+pub const STATES: &[(&str, Setup)] = &[
+    ("backup-idle", idle),
+    ("backup-reading", reading),
+    ("backup-cancel-confirm", cancel_confirm),
+    ("backup-finished-damage", finished),
+    ("backup-error-dialog", error_dialog),
+    ("gallery", gallery),
+    ("placeholder-settings", placeholder),
+];
+
+/// A demo folder name (no real path of anyone's machine).
+const DEMO_FOLDER: &str = "/home/user/Backups";
+
+fn idle(app: &App, _ui: &AppWindow) {
+    app.handle(Msg::Drives(
+        demo_drives(),
+        Some(("/dev/sr1".into(), Ok(demo_disc()))),
+    ));
+    app.set_folder(PathBuf::from(DEMO_FOLDER));
+}
+
+fn begin(app: &App) {
+    let r = app
+        .backup
+        .borrow_mut()
+        .begin(JobKind::New, &mut |base, label| {
+            Ok(base.join(format!(
+                "{}-20261222-101500",
+                crate::backend::safe_label(label)
+            )))
+        });
+    if let Err(e) = r {
+        app.error_dialog("Demo", &e);
+    }
+}
+
+fn play(app: &App, until: f64) -> Option<crate::map::SectorMap> {
+    let stop = AtomicBool::new(false);
+    simulate(
+        3,
+        until,
+        DEMO_BLOCKS / 600,
+        Duration::ZERO,
+        &stop,
+        &mut |e| {
+            app.handle(Msg::Job(e));
+        },
+    )
+}
+
+fn reading(app: &App, ui: &AppWindow) {
+    idle(app, ui);
+    begin(app);
+    play(app, 0.46);
+}
+
+fn cancel_confirm(app: &App, ui: &AppWindow) {
+    reading(app, ui);
+    app.render();
+    app.ask_cancel();
+}
+
+fn finished(app: &App, ui: &AppWindow) {
+    idle(app, ui);
+    begin(app);
+    if let Some(map) = play(app, 1.0) {
+        let folder = PathBuf::from(DEMO_FOLDER).join("HOLIDAY_2024-20261222-101500");
+        app.handle(Msg::Job(Event::Finished(Ok(demo_outcome(map, &folder)))));
+    }
+    app.handle(Msg::Drives(
+        demo_drives(),
+        Some(("/dev/sr1".into(), Ok(demo_disc()))),
+    ));
+    ui.global::<BackupState>().set_bottom_tab(1);
+}
+
+fn error_dialog(app: &App, ui: &AppWindow) {
+    idle(app, ui);
+    app.error_dialog(
+        "Cannot start the backup",
+        "Cannot create /home/user/Backups/HOLIDAY_2024-20261222-101500: Permission denied (os error 13). Choose a folder you can write to under Backup folder.",
+    );
+}
+
+fn gallery(app: &App, ui: &AppWindow) {
+    idle(app, ui);
+    ui.global::<AppState>().set_page("gallery".into());
+}
+
+fn placeholder(app: &App, ui: &AppWindow) {
+    idle(app, ui);
+    ui.global::<AppState>().set_page("settings".into());
+}
+
+/// A platform whose windows are software-rendered buffers.
+struct ShotPlatform {
+    window: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>,
+}
+
+impl Platform for ShotPlatform {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        self.window
+            .borrow()
+            .clone()
+            .map(|w| w as Rc<dyn WindowAdapter>)
+            .ok_or_else(|| PlatformError::Other("no screenshot window prepared".into()))
+    }
+}
+
+// The current window of the harness on this thread.
+thread_local! {
+    static WINDOW: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>> = Rc::new(RefCell::new(None));
+}
+
+/// Install the software platform on this thread (once).
+pub fn init() -> Result<(), String> {
+    let window = WINDOW.with(Rc::clone);
+    match slint::platform::set_platform(Box::new(ShotPlatform { window })) {
+        Ok(()) | Err(slint::platform::SetPlatformError::AlreadySet) => Ok(()),
+        Err(e) => Err(format!("cannot set up the software renderer: {e}")),
+    }
+}
+
+/// Render one state to RGBA pixels: (width, height, bytes).
+pub fn render(state: Setup, size: (u32, u32), scale: f32) -> Result<(u32, u32, Vec<u8>), String> {
+    init()?;
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    WINDOW.with(|w| *w.borrow_mut() = Some(window.clone()));
+    let ui = AppWindow::new().map_err(|e| e.to_string())?;
+    window.dispatch_event(WindowEvent::ScaleFactorChanged {
+        scale_factor: scale,
+    });
+    let phys = PhysicalSize::new(
+        (size.0 as f32 * scale) as u32,
+        (size.1 as f32 * scale) as u32,
+    );
+    window.set_size(phys);
+    ui.show().map_err(|e| e.to_string())?;
+    let app = App::install(
+        &ui,
+        Arc::new(DemoBackend::default()),
+        Options {
+            probe: false,
+            desktop: false,
+            gallery: true,
+            settings: None,
+        },
+    );
+    state(&app, &ui);
+    app.render();
+    // Layout, `changed` handlers (the map's grid size) and the models they
+    // fill settle over a few rounds.
+    let mut shot = None;
+    for _ in 0..4 {
+        slint::platform::update_timers_and_animations();
+        app.render();
+        shot = Some(window.take_snapshot().map_err(|e| e.to_string())?);
+    }
+    let shot = shot.ok_or("nothing rendered")?;
+    let _ = ui.hide();
+    WINDOW.with(|w| *w.borrow_mut() = None);
+    Ok((shot.width(), shot.height(), shot.as_bytes().to_vec()))
+}
+
+fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
+    let f = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut enc = png::Encoder::new(BufWriter::new(f), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::High);
+    let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+    wr.write_image_data(rgba).map_err(|e| e.to_string())
+}
+
+/// Render every state (or those whose name contains `only`) at every size
+/// and scale into `out`. Returns the files written.
+pub fn run(out: &Path, only: Option<&str>) -> Result<Vec<PathBuf>, String> {
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut files = Vec::new();
+    for (name, state) in STATES {
+        if only.is_some_and(|o| !name.contains(o)) {
+            continue;
+        }
+        for &size in SIZES {
+            for &scale in SCALES {
+                let (w, h, px) = render(*state, size, scale)?;
+                let path = out.join(format!(
+                    "{name}-{}x{}@{}x.png",
+                    size.0, size.1, scale as u32
+                ));
+                write_png(&path, w, h, &px)?;
+                files.push(path);
+            }
+        }
+    }
+    if files.is_empty() {
+        return Err("no state matches --only".into());
+    }
+    Ok(files)
+}

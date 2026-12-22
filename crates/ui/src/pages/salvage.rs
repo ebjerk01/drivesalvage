@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::salvage::{self, Options, Salvaged};
-use drivesalvage_ui::{human, images, Update};
+use drivesalvage_appcore::salvage::{self, Options, Salvaged};
+use drivesalvage_appcore::{human, images, Update};
 
 use super::Page;
 use crate::app::Ctx;
@@ -341,7 +341,7 @@ pub fn page(ctx: &Ctx) -> Page {
                     }
                     _ => {}
                 },
-                move |r: &drivesalvage_ui::Result<Salvaged>| {
+                move |r: &drivesalvage_appcore::Result<Salvaged>| {
                     let summary = match r {
                         Ok(s) => {
                             let end = if s.cancelled || !s.errors.is_empty() {

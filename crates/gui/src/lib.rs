@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! drivesalvage-gui: the Slint edition of the desktop app (preview). The
+//! design system ("console") is in `ui/`, the page logic in [`backup`] and
+//! friends, the engine adapter in [`backend`]. See docs/GUI.md.
+//!
+//! Provenance: original code over the Slint Rust API.
+#![deny(unsafe_code)]
+
+/// The compiled Slint UI. Slint's generated code needs `unsafe` (allowed
+/// here only); every other module forbids it.
+#[allow(unsafe_code, clippy::all, unused_qualifications)]
+pub mod ui {
+    slint::include_modules!();
+}
+
+pub mod app;
+pub mod backend;
+pub mod backup;
+pub mod human;
+pub mod map;
+pub mod mapview;
+pub mod runner;
+pub mod settings;
+pub mod shots;
+pub mod theme;
+pub mod tree;

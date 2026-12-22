@@ -12,10 +12,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use drivesalvage_appcore::diagnose::{self, View};
+use drivesalvage_appcore::disks;
 use drivesalvage_diag::db::Severity;
 use drivesalvage_diag::engine::State;
-use drivesalvage_ui::diagnose::{self, View};
-use drivesalvage_ui::disks;
 
 use super::Page;
 use crate::app::Ctx;
@@ -200,7 +200,7 @@ pub fn page(ctx: &Ctx) -> Page {
             show.clone(),
             ctx.clone(),
         );
-        move |r: drivesalvage_ui::Result<View>| {
+        move |r: drivesalvage_appcore::Result<View>| {
             state.borrow_mut().busy = false;
             run_btn.set_sensitive(true);
             files_btn.set_sensitive(true);

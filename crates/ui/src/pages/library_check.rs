@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The "Check Library…" dialog of the Disc library page: re-hash what is
 //! archived and say what changed, went missing or cannot be read. Thin GTK
-//! over `drivesalvage_ui::library_check`.
+//! over `drivesalvage_appcore::library_check`.
 //!
 //! Provenance: original code over GTK4/libadwaita.
 
@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::library_check::{self, Choice, DUE_DAYS};
-use drivesalvage_ui::Update;
+use drivesalvage_appcore::library_check::{self, Choice, DUE_DAYS};
+use drivesalvage_appcore::Update;
 use gtk::glib;
 
 use crate::app::Ctx;

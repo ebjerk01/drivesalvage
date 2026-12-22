@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// LogConsole: the job's steps and events as monospace lines; follows the
+// newest line unless the user scrolled up.
+// Provenance: original design and code.
+
+import { FocusTrace, Theme } from "../theme.slint";
+import { LogLine } from "../data.slint";
+import { FocusRing } from "controls.slint";
+
+export component LogConsole {
+    in property <[LogLine]> lines;
+    in property <string> label: "Work log";
+    property <length> line-h: 18px;
+    property <bool> follow: true;
+    property <bool> kb-focus;
+    forward-focus: fs;
+    accessible-role: list;
+    accessible-label: root.label;
+    accessible-item-count: root.lines.length;
+
+    function bottom() -> length {
+        return Math.min(0px, flick.height - flick.content-height);
+    }
+    changed lines => { if root.follow { flick.content-y = root.bottom(); } }
+
+    Rectangle {
+        background: Theme.sunken;
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+    flick := Flickable {
+        x: Theme.s3;
+        y: Theme.s2;
+        width: parent.width - 2 * Theme.s3;
+        height: parent.height - 2 * Theme.s2;
+        content-height: Math.max(self.height, root.lines.length * root.line-h);
+        content-width: self.width;
+        flicked => { root.follow = self.content-y <= root.bottom() + 1px; }
+        for l[i] in root.lines: HorizontalLayout {
+            y: i * root.line-h;
+            height: root.line-h;
+            spacing: Theme.s3;
+            Text { text: l.time; font-family: Theme.font-mono; font-size: Theme.t-small; color: Theme.text-faint; vertical-alignment: center; }
+            Text { text: l.text; horizontal-stretch: 1; overflow: elide; font-family: Theme.font-mono; font-size: Theme.t-small; color: Theme.tone-color(l.tone); vertical-alignment: center; }
+        }
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
+        focus-lost => { root.kb-focus = false; }
+        key-pressed(e) => {
+            if e.text == Key.UpArrow || e.text == Key.PageUp {
+                flick.content-y = Math.min(0px, flick.content-y + (e.text == Key.PageUp ? flick.height : root.line-h));
+                root.follow = false;
+                return accept;
+            }
+            if e.text == Key.DownArrow || e.text == Key.PageDown {
+                flick.content-y = Math.max(root.bottom(), flick.content-y - (e.text == Key.PageDown ? flick.height : root.line-h));
+                root.follow = flick.content-y <= root.bottom() + 1px;
+                return accept;
+            }
+            if e.text == Key.End { flick.content-y = root.bottom(); root.follow = true; return accept; }
+            return reject;
+        }
+    }
+    FocusRing { width: parent.width + 6px; height: parent.height + 6px; shown: fs.has-focus && root.kb-focus; }
+}

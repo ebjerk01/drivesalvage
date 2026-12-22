@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Basic controls of the console design system: buttons, toggle, stepper,
+// text field, file picker, badge, status light, spinner, progress bar.
+// Keyboard first: every control takes focus by Tab, shows a focus ring for
+// keyboard focus and acts on Return or Space; every control has an
+// accessible role and label.
+// Provenance: original design and code over the Slint language.
+
+import { FocusTrace, Theme, Tone } from "../theme.slint";
+
+export enum ButtonKind { primary, secondary, danger, ghost }
+
+/// Draws the keyboard focus ring around its parent.
+export component FocusRing inherits Rectangle {
+    in property <bool> shown;
+    in property <length> radius: Theme.r-md;
+    x: -3px;
+    y: -3px;
+    border-radius: self.radius + 3px;
+    border-width: self.shown ? Theme.focus-width : 0px;
+    border-color: Theme.focus;
+    background: transparent;
+}
+
+export component Button {
+    in property <string> text;
+    in property <ButtonKind> kind: ButtonKind.secondary;
+    in property <bool> enabled: true;
+    /// Why it is disabled, or what it does (accessible description).
+    in property <string> hint;
+    /// A short key hint shown dimmed after the label ("Ctrl+Return").
+    in property <string> shortcut;
+    in property <bool> compact: false;
+    callback clicked();
+    property <bool> kb-focus;
+
+    min-height: root.compact ? 28px : Theme.control-height;
+    max-height: self.min-height;
+    min-width: row.min-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    forward-focus: fs;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: root.hint;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    bg := Rectangle {
+        border-radius: Theme.r-md;
+        border-width: root.kind == ButtonKind.secondary ? 1px : 0px;
+        border-color: touch.has-hover && root.enabled ? Theme.line-strong : Theme.line;
+        background: !root.enabled ? Theme.raised
+            : root.kind == ButtonKind.primary ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
+            : root.kind == ButtonKind.danger ? (touch.has-hover ? Theme.danger-hover : Theme.danger)
+            : root.kind == ButtonKind.ghost ? (touch.has-hover ? Theme.raised : transparent)
+            : (touch.pressed ? Theme.sunken : touch.has-hover ? Theme.line : Theme.raised);
+        opacity: root.enabled ? 1 : 0.55;
+    }
+    row := HorizontalLayout {
+        padding-left: root.compact ? Theme.s3 : Theme.s4;
+        padding-right: self.padding-left;
+        spacing: Theme.s2;
+        alignment: center;
+        label := Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            font-weight: 600;
+            color: !root.enabled ? Theme.text-dim
+                : root.kind == ButtonKind.primary ? Theme.on-accent
+                : root.kind == ButtonKind.danger ? Theme.on-danger
+                : Theme.text;
+        }
+        if root.shortcut != "" && !root.compact: Text {
+            text: root.shortcut;
+            vertical-alignment: center;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-caption;
+            color: root.kind == ButtonKind.primary && root.enabled ? Theme.on-accent : Theme.text-dim;
+            opacity: 0.8;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
+        focus-lost => { root.kb-focus = false; }
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    FocusRing { width: parent.width + 6px; height: parent.height + 6px; shown: fs.has-focus && root.kb-focus; }
+}
+
+/// An on/off switch with a label and an optional description.
+export component Toggle {
+    in property <string> label;
+    in property <string> description;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    property <bool> kb-focus;
+
+    min-height: Theme.control-height;
+    forward-focus: fs;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-description: root.description;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.flip(); }
+
+    function flip() {
+        if !root.enabled { return; }
+        root.checked = !root.checked;
+        root.toggled(root.checked);
+    }
+
+    HorizontalLayout {
+        spacing: Theme.s3;
+        padding-top: Theme.s1;
+        padding-bottom: Theme.s1;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.label;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-body;
+                color: root.enabled ? Theme.text : Theme.text-dim;
+                wrap: word-wrap;
+            }
+            if root.description != "": Text {
+                text: root.description;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            track := Rectangle {
+                width: 38px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.checked ? Theme.accent : Theme.sunken;
+                border-width: 1px;
+                border-color: root.checked ? Theme.accent : Theme.line-strong;
+                opacity: root.enabled ? 1 : 0.5;
+                animate background { duration: Theme.reduced-motion ? 0ms : 120ms; }
+                knob := Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    y: 3px;
+                    x: root.checked ? parent.width - self.width - 3px : 3px;
+                    border-radius: 8px;
+                    background: root.checked ? Theme.on-accent : Theme.text-dim;
+                    animate x { duration: Theme.reduced-motion ? 0ms : 120ms; easing: ease-out; }
+                }
+                FocusRing { width: parent.width + 6px; height: parent.height + 6px; shown: fs.has-focus && root.kb-focus; radius: 11px; }
+            }
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.flip(); }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
+        focus-lost => { root.kb-focus = false; }
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat {
+                root.flip();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+/// A whole number with − and + (and Up/Down keys).
+export component Stepper {
+    in property <string> label;
+    in property <string> description;
+    in-out property <int> value: 1;
+    in property <int> minimum: 1;
+    in property <int> maximum: 99;
+    in property <bool> enabled: true;
+    callback edited(int);
+    property <bool> kb-focus;
+
+    min-height: Theme.control-height;
+    forward-focus: fs;
+    accessible-role: spinbox;
+    accessible-label: root.label;
+    accessible-description: root.description;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: 1;
+    accessible-enabled: root.enabled;
+    accessible-action-increment => { root.step(1); }
+    accessible-action-decrement => { root.step(-1); }
+
+    function step(d: int) {
+        if !root.enabled { return; }
+        let v = Math.clamp(root.value + d, root.minimum, root.maximum);
+        if v != root.value {
+            root.value = v;
+            root.edited(v);
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.s3;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.label;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-body;
+                color: root.enabled ? Theme.text : Theme.text-dim;
+            }
+            if root.description != "": Text {
+                text: root.description;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+        }
+        box := Rectangle {
+            width: 104px;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.r-md;
+            background: Theme.sunken;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            opacity: root.enabled ? 1 : 0.5;
+            HorizontalLayout {
+                minus := Rectangle {
+                    width: 30px;
+                    Text { text: "−"; color: Theme.text; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.step(-1); } }
+                }
+                Text {
+                    text: root.value;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.t-body;
+                    color: Theme.text;
+                }
+                plus := Rectangle {
+                    width: 30px;
+                    Text { text: "+"; color: Theme.text; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.step(1); } }
+                }
+            }
+            FocusRing { width: parent.width + 6px; height: parent.height + 6px; shown: fs.has-focus && root.kb-focus; }
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
+        focus-lost => { root.kb-focus = false; }
+        key-pressed(e) => {
+            if e.text == Key.UpArrow || e.text == "+" || e.text == Key.RightArrow { root.step(1); return accept; }
+            if e.text == Key.DownArrow || e.text == "-" || e.text == Key.LeftArrow { root.step(-1); return accept; }
+            return reject;
+        }
+    }
+}
+
+/// A labelled single-line text field.
+export component Field {
+    in property <string> label;
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <bool> mono: false;
+    in property <bool> enabled: true;
+    callback edited(string);
+    callback accepted(string);
+
+    forward-focus: input;
+    VerticalLayout {
+        spacing: Theme.s1;
+        if root.label != "": Text {
+            text: root.label;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            color: Theme.text-dim;
+        }
+        frame := Rectangle {
+            min-height: Theme.control-height;
+            border-radius: Theme.r-md;
+            background: Theme.sunken;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.focus : Theme.line-strong;
+            HorizontalLayout {
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                input := TextInput {
+                    text <=> root.text;
+                    enabled: root.enabled;
+                    vertical-alignment: center;
+                    single-line: true;
+                    font-family: root.mono ? Theme.font-mono : Theme.font-sans;
+                    font-size: Theme.t-body;
+                    color: Theme.text;
+                    selection-background-color: Theme.accent;
+                    selection-foreground-color: Theme.on-accent;
+                    accessible-label: root.label;
+                    accessible-placeholder-text: root.placeholder;
+                    edited => { root.edited(self.text); }
+                    accepted => { root.accepted(self.text); }
+                }
+            }
+            if root.text == "" && !input.has-focus: Text {
+                x: Theme.s3;
+                height: parent.height;
+                vertical-alignment: center;
+                text: root.placeholder;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-body;
+                color: Theme.text-faint;
+            }
+        }
+    }
+}
+
+/// A path with a Choose… button that opens the desktop's file chooser
+/// (the app answers `choose` through the XDG portal).
+export component FilePicker {
+    in property <string> label;
+    in property <string> path;
+    in property <string> placeholder: "Not chosen yet";
+    in property <string> button-text: "Choose…";
+    in property <bool> enabled: true;
+    callback choose();
+
+    forward-focus: btn;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    VerticalLayout {
+        spacing: Theme.s1;
+        Text {
+            text: root.label;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            color: Theme.text-dim;
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Rectangle {
+                min-height: Theme.control-height;
+                border-radius: Theme.r-md;
+                background: Theme.sunken;
+                border-width: 1px;
+                border-color: Theme.line;
+                horizontal-stretch: 1;
+                Text {
+                    x: Theme.s3;
+                    width: parent.width - 2 * Theme.s3;
+                    vertical-alignment: center;
+                    text: root.path == "" ? root.placeholder : root.path;
+                    overflow: elide;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.t-small;
+                    color: root.path == "" ? Theme.text-faint : Theme.text;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: root.label + ": " + (root.path == "" ? root.placeholder : root.path);
+                }
+            }
+            btn := Button {
+                text: root.button-text;
+                enabled: root.enabled;
+                hint: "Choose " + root.label;
+                clicked => { root.choose(); }
+            }
+        }
+    }
+}
+
+/// A small pill with a tone.
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <Tone> tone: Tone.neutral;
+    height: 20px;
+    width: label.preferred-width + 2 * Theme.s2;
+    border-radius: 10px;
+    background: Theme.tone-tint(root.tone);
+    border-width: 1px;
+    border-color: Theme.tone-color(root.tone).with-alpha(0.45);
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    label := Text {
+        text: root.text;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-caption;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        color: Theme.tone-color(root.tone);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// A round light: green ready, amber working (pulsing), red attention,
+/// grey empty or unknown.
+export component StatusLight {
+    in property <Tone> tone: Tone.unknown;
+    in property <bool> active: false;
+    in property <length> size: 10px;
+    in property <string> label;
+    width: root.size + 6px;
+    height: root.size + 6px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.label;
+    property <float> pulse: root.active && !Theme.reduced-motion
+        ? 0.6 + 0.4 * Math.sin(animation-tick() / 1100ms * 360deg)
+        : 1.0;
+    Rectangle {
+        width: root.size;
+        height: root.size;
+        border-radius: root.size / 2;
+        background: Theme.tone-color(root.tone);
+        opacity: root.pulse;
+        drop-shadow-blur: root.tone == Tone.unknown ? 0px : 6px;
+        drop-shadow-color: Theme.tone-color(root.tone).with-alpha(0.55 * root.pulse);
+    }
+}
+
+/// An indeterminate activity indicator (a turning arc; a still arc with
+/// reduced motion).
+export component Spinner {
+    in property <length> size: 16px;
+    in property <bool> running: true;
+    width: root.size;
+    height: root.size;
+    accessible-role: progress-indicator;
+    accessible-label: "Working";
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 12 2.5 A 9.5 9.5 0 1 1 2.5 12";
+        stroke: Theme.accent;
+        stroke-width: 2.5px;
+        stroke-line-cap: round;
+        transform-rotation: root.running && !Theme.reduced-motion ? (animation-tick() / 900ms) * 360deg : 0deg;
+    }
+}
+
+/// A thin progress bar; `progress` < 0 shows an indeterminate sweep.
+export component ProgressBar {
+    in property <float> progress;
+    in property <Tone> tone: Tone.accent;
+    in property <string> label: "Progress";
+    height: 6px;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    accessible-value: root.progress < 0 ? "" : Math.round(root.progress * 100) + "%";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    Rectangle {
+        border-radius: 3px;
+        background: Theme.sunken;
+        border-width: 1px;
+        border-color: Theme.line;
+        clip: true;
+        if root.progress >= 0: Rectangle {
+            x: 0;
+            width: parent.width * Math.clamp(root.progress, 0, 1);
+            border-radius: 3px;
+            background: Theme.tone-color(root.tone);
+        }
+        if root.progress < 0: Rectangle {
+            width: parent.width * 0.25;
+            x: Theme.reduced-motion ? parent.width * 0.375
+                : (Math.mod(animation-tick() / 1400ms, 1.0) * 1.25 - 0.25) * parent.width;
+            border-radius: 3px;
+            background: Theme.tone-color(root.tone);
+        }
+    }
+}
+
+/// A section heading in small caps style.
+export component Overline inherits Text {
+    font-family: Theme.font-sans;
+    font-size: Theme.t-caption;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    color: Theme.text-dim;
+}
+
+/// A panel surface with an overline title, an optional note on the right
+/// of the title, and its children below.
+export component Panel inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    in property <length> inner-padding: Theme.s4;
+    background: Theme.panel;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: Theme.line;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    VerticalLayout {
+        padding: root.inner-padding;
+        spacing: Theme.s3;
+        if root.title != "" || root.note != "": HorizontalLayout {
+            spacing: Theme.s3;
+            // The heading keeps its height; extra room goes to the content.
+            vertical-stretch: 0;
+            Overline { text: root.title; horizontal-stretch: 1; vertical-alignment: center; }
+            if root.note != "": Text {
+                text: root.note;
+                font-family: Theme.font-mono;
+                font-size: Theme.t-caption;
+                color: Theme.text-dim;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        @children
+    }
+}

@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// DriveCard: one drive with its status light, model, medium, state, progress
+// and an attention badge. Selectable by click, Return or Space.
+// Provenance: original design and code.
+
+import { FocusTrace, Theme, Tone } from "../theme.slint";
+import { DriveView } from "../data.slint";
+import { FocusRing, StatusLight, Badge, ProgressBar } from "controls.slint";
+
+export component DriveCard {
+    in property <DriveView> drive;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback select();
+    property <bool> kb-focus;
+
+    min-width: 220px;
+    min-height: body.min-height;
+    forward-focus: fs;
+    accessible-role: list-item;
+    accessible-label: root.drive.model + ", " + root.drive.device + ", " + root.drive.state;
+    accessible-description: root.drive.medium + (root.drive.attention != "" ? ", " + root.drive.attention : "");
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { if root.enabled { root.select(); } }
+
+    Rectangle {
+        border-radius: Theme.r-lg;
+        background: root.selected ? Theme.raised : Theme.panel;
+        border-width: root.selected ? 1.5px : 1px;
+        border-color: root.selected ? Theme.accent : touch.has-hover ? Theme.line-strong : Theme.line;
+    }
+    if root.selected: Rectangle {
+        x: 0; y: Theme.s3;
+        width: 3px;
+        height: parent.height - 2 * Theme.s3;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    body := VerticalLayout {
+        padding: Theme.s3;
+        padding-left: Theme.s4;
+        spacing: Theme.s1 + 2px;
+        HorizontalLayout {
+            spacing: Theme.s2;
+            StatusLight { tone: root.drive.tone; active: root.drive.active; label: root.drive.state; y: (parent.height - self.height) / 2; }
+            Text {
+                text: root.drive.model;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-body;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            if root.drive.attention != "": Badge { text: root.drive.attention; tone: Tone.bad; y: (parent.height - self.height) / 2; }
+        }
+        Text {
+            text: root.drive.device + "  ·  " + root.drive.medium;
+            overflow: elide;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-small;
+            color: Theme.text-dim;
+        }
+        HorizontalLayout {
+            Text {
+                text: root.drive.state;
+                horizontal-stretch: 1;
+                overflow: elide;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                color: Theme.tone-color(root.drive.tone);
+            }
+            if root.drive.progress >= 0: Text {
+                text: Math.round(root.drive.progress * 100) + "%";
+                font-family: Theme.font-mono;
+                font-size: Theme.t-small;
+                color: Theme.text;
+            }
+        }
+        ProgressBar {
+            progress: root.drive.progress;
+            opacity: root.drive.progress >= 0 ? 1 : 0;
+            height: 4px;
+            tone: root.drive.tone == Tone.bad ? Tone.bad : Tone.accent;
+            label: root.drive.model + " progress";
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.select(); }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
+        focus-lost => { root.kb-focus = false; }
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat { root.select(); return accept; }
+            return reject;
+        }
+    }
+    FocusRing { width: parent.width + 6px; height: parent.height + 6px; shown: fs.has-focus && root.kb-focus; radius: Theme.r-lg; }
+}

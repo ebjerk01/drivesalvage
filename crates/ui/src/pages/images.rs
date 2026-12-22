@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::images::{self, Kind, Opened};
-use drivesalvage_ui::{human, Update};
+use drivesalvage_appcore::images::{self, Kind, Opened};
+use drivesalvage_appcore::{human, Update};
 
 use super::Page;
 use crate::app::Ctx;

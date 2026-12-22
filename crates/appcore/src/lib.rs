@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Original job orchestration over the CLI library. No device commands here.
+//! The toolkit-free core of the drivesalvage desktop apps: job orchestration
+//! over the CLI library, the work log and job index, settings, and the models
+//! and texts of every page. No GUI toolkit (no GTK, glib, gio, libadwaita or
+//! Slint) and no device commands of its own; the front ends (`crates/ui`
+//! today) drive it from worker threads ([`task`]). See README.md.
 //!
 //! Provenance: original code; disc states per MMC-6 (READ DISC INFORMATION)
 //! where cited.
 
 pub mod alerts;
 pub mod audio;
+pub mod backup;
 pub mod burn;
 pub mod clock;
 pub mod damage;
@@ -24,6 +29,8 @@ pub mod sectormap;
 pub mod service_client;
 pub mod settings;
 pub mod tape;
+pub mod task;
+pub mod udisks;
 pub mod vdrives;
 pub mod worklog;
 pub mod xa;
@@ -1125,6 +1132,18 @@ impl Job {
     }
 }
 
+/// Run a CLI command in-process (`drivesalvage::api::run`) and return its
+/// output, or the human wording of its error when it printed nothing.
+pub fn run_text(argv: &[&str]) -> String {
+    let a: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+    let d = drivesalvage::api::run(&a);
+    if d.code == 0 || !d.out.is_empty() {
+        d.out
+    } else {
+        human::error(&d.err)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1537,5 +1556,10 @@ mod tests {
             fs::read(&image).unwrap()
         );
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn run_text_gives_output_or_a_human_error() {
+        assert!(!run_text(&["no-such-command"]).is_empty());
     }
 }

@@ -1,0 +1,137 @@
+# drivesalvage-gui: the Slint desktop app (preview)
+
+`crates/gui` builds `drivesalvage-gui`, a second desktop front end next to
+the GTK 4 app (`drivesalvage-ui`). It is a preview: Disc backup is complete,
+every other page is listed in the sidebar with a "coming in the new UI"
+note. It is not part of the .deb package yet.
+
+The app logic is shared with the GTK app through `crates/appcore`: the
+Disc backup page drives appcore's drive worker (`appcore::backup`), so a
+backup made here is the same job, with the same job folder, work log, job
+index entry, image, map, checksum and file report. `crates/gui` holds only
+the Slint UI, the page state machine and a thin adapter.
+
+## Build and run
+
+    cargo build -p drivesalvage-gui
+    target/debug/drivesalvage-gui            # the app
+    target/debug/drivesalvage-gui --demo     # made-up drives and disc, no device I/O
+    target/debug/drivesalvage-gui --help
+
+Build dependencies on Debian/Ubuntu: the Slint winit backend links
+against xkbcommon, fontconfig and Wayland or X11 client libraries (X11 works
+too). Fonts come from the system by family name, nothing is bundled:
+`fonts-inter` and `fonts-jetbrains-mono`, falling back to Cantarell / Noto
+Sans / DejaVu Sans and Noto Sans Mono / DejaVu Sans Mono / Liberation Mono
+(`src/theme.rs`). The folder chooser uses the XDG desktop portal (`rfd`
+with its `xdg-portal` backend; no GTK).
+
+Which drives the app sees (sysfs, no device I/O):
+
+| Variable | Effect |
+| --- | --- |
+| `DRIVESALVAGE_GUI_VENDOR` | only drives whose INQUIRY vendor is this (e.g. `DSTEST`) |
+| `DRIVESALVAGE_GUI_DRIVES` | only these device nodes, colon-separated |
+
+The backend refuses a probe, read or eject of any device outside that list.
+
+## Layout of the crate
+
+| Path | What |
+| --- | --- |
+| `ui/theme.slint` | the design tokens (global `Theme`) |
+| `ui/components/` | the components (below) |
+| `ui/pages/` | Disc backup, the component gallery, placeholders |
+| `ui/state.slint` | the globals the Rust side fills (`AppState`, `BackupState`, `GalleryState`) |
+| `src/app.rs` | wires the window to the state machine and the worker |
+| `src/backup.rs` | the Disc backup state machine (no toolkit) |
+| `src/backend/` | `appcore.rs` (real), `demo.rs` (made up), `sysfs.rs` (drive list) |
+| `src/runner.rs` | the worker thread; messages come back with `slint::invoke_from_event_loop` |
+| `src/map.rs`, `src/mapview.rs` | sector map model and its zoomable view |
+| `src/tree.rs` | the file report as a lazily expanded tree |
+| `src/shots.rs` | the screenshot harness |
+
+## Design system "console"
+
+A dark recovery console: quiet surfaces, one amber accent for what is
+happening now, colour reserved for meaning. Components take every colour,
+size and font from `Theme`; none is written into a component.
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `bg` / `panel` / `raised` / `sunken` | #0d0f12 / #15191e / #1c2128 / #0a0c0e | window, panels, cards and inputs, map and log wells |
+| `line` / `line-strong` | #2a313a / #3b444f | borders |
+| `text` / `text-dim` / `text-faint` | #e7e9ec / #9aa4af / #8a94a0 | text levels |
+| `accent` (+ hover, pressed, `on-accent`, tint) | #eda81a | the brand amber (the GTK map's "pending" amber): selection, focus, primary action, the drive at work |
+| `good` / `warn` / `bad` / `unknown` | #45c27a / #ff9a52 / #ff6b66 / #8e99a6 | semantic states, with tints for badges |
+| `danger` / `on-danger` | #b93431 / #fff | destructive buttons |
+| `map-*` | read #2a8a50, retried #36aec4, not tried #2c333c, pending #ff9a52, unreadable #ff4d4a, gap #6f62a8 | sector map cells |
+| `s1` … `s6` | 4, 8, 12, 16, 24, 32 px | spacing |
+| `r-sm` / `r-md` / `r-lg` | radii | |
+| `t-caption` … `t-display` | 11 … 28 px | type scale |
+| `font-sans` / `font-mono` | Inter / JetBrains Mono | set at start from what is installed |
+| `reduced-motion` | bool | stops the spinner, pulsing lights and live map pulse (Settings page toggle, saved as `gui_reduced_motion`) |
+
+`tests/ui.rs` (`tokens_meet_wcag_aa`) reads the token values from the
+compiled UI and checks WCAG 2.2 AA: every text colour and tone on every
+surface at 4.5:1, text on filled buttons and badges at 4.5:1, the focus ring
+and map states at 3:1 against their background. "Not tried" cells are meant
+to recede and are only required to be distinguishable (1.3:1); read and
+unreadable cells must also differ in luminance, not only in hue.
+
+### Components
+
+`Button` (primary, secondary, danger, ghost; shortcut hint), `Toggle`,
+`Stepper`, `Field`, `FilePicker`, `Badge`, `StatusLight`, `Spinner`,
+`ProgressBar` (also indeterminate), `Panel`, `Overline`
+(`components/controls.slint`); `DriveCard`; `SectorMap` (custom-drawn grid,
+zoom with click/Return/+, out with Backspace/-, reset with 0/Home, arrow
+keys move a cursor, hover/cursor describes the cell); `StatGrid`;
+`TreeTable` (virtualised: the Rust side fills only the visible window);
+`LogConsole` (follows the end until scrolled); `Toast`; `Dialog` (modal,
+keeps Tab inside, Escape cancels, the safe button has the focus in a
+destructive question); `Sidebar`. The gallery page (`--demo`, or
+`--gallery`) shows them all.
+
+Behaviour: every control is reachable with Tab in reading order and shows
+a focus ring only for keyboard focus; Return/Space activate; Ctrl+1…9 open
+pages, Ctrl+Return starts and Ctrl+. cancels the page's job, F5 checks the
+drives again, F9 opens the page drawer in the narrow layout. Below 760 px
+the sidebar becomes a drawer and the page stacks in one scrolling column
+(down to 420 px). All sizes are logical pixels, so HiDPI scales cleanly.
+Every control has an accessible role and label (AccessKit); progress and
+results are live regions.
+
+## Screenshot harness
+
+    drivesalvage-gui --screenshot DIR [--only NAME]
+
+renders, with Slint's software renderer and no window or display, the
+states `backup-idle`, `backup-reading`, `backup-cancel-confirm`,
+`backup-finished-damage`, `backup-error-dialog`, `gallery` and
+`placeholder-settings` at 1280x800 and 420x800, scale 1 and 2, to
+`DIR/NAME-WxH@Sx.png`. Demo data only: no device is opened and no file is
+written except the PNGs. `scripts/check.sh` renders one state as a smoke
+test.
+
+## Tests
+
+- `cargo test -p drivesalvage-gui`: the state machine, map, view, tree
+  (hostile reports), settings, worker and the appcore adapter (a damaged
+  virtual disc backed up, then re-exported through appcore's worker), plus
+  `tests/ui.rs` with Slint's testing backend: token contrast, focus order,
+  keyboard activation, the dialog focus trap and a demo backup run from
+  the keyboard to its result.
+- `scripts/vtest/guitest.sh` (needs vhba and xorriso): a DSTEST virtual
+  drive with replayed damage; backup, retry and re-export driven from the
+  keyboard with the real backend, limited to that drive.
+
+## Licence
+
+drivesalvage is GPL-3.0-or-later. Slint is offered under GPL-3.0-only, a
+royalty-free licence or a commercial licence; drivesalvage-gui uses it under
+**GPL-3.0-only**, so the `drivesalvage-gui` binary as a whole is distributed
+under GPL-3.0 (version 3 only, which GPL-3.0-or-later code permits). The
+other new dependencies (`rfd`, `png`, `fontique`, AccessKit, winit, femtovg
+and their dependencies) are MIT, Apache-2.0, BSD, ISC, Zlib or Unicode
+licensed; `cargo deny check licenses` (deny.toml) checks every one.

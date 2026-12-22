@@ -516,16 +516,21 @@ drivesalvage image /dev/sdX rescue.img rescue.map --allow-device-source --dry-ru
 drivesalvage image /dev/sdX rescue.img rescue.map --allow-device-source
 ```
 
-`examples/backup.rs` runs a disc backup without the window
-(`cargo run --example backup -p drivesalvage-ui -- /dev/sr0 FOLDER LABEL`).
+`crates/appcore/examples/backup.rs` runs a disc backup without the window
+(`cargo run --example backup -p drivesalvage-appcore -- /dev/sr0 FOLDER LABEL`).
 
 ## For developers and testers
 
-* The logic lives in the `drivesalvage-ui` library (`crates/ui/src/*.rs`
-  outside `pages/`), with unit tests that run real jobs headless against the
-  in-process virtual drive and generated images: `cargo test -p drivesalvage-ui`.
+* The logic lives in the toolkit-free `drivesalvage-appcore` crate
+  (`crates/appcore`, see its README.md), with unit tests that run real jobs
+  headless against the in-process virtual drive and generated images:
+  `cargo test -p drivesalvage-appcore`. `crates/ui` holds only the GTK
+  window, its pages and widgets, and the glib glue of the job runner;
+  `scripts/check-appcore.sh` (part of `scripts/check.sh`) fails when the
+  core gains a GUI toolkit dependency.
 * `scripts/ui-screenshots.sh TARGET_DIR OUT_DIR` makes demo data
-  (`examples/demo_data.rs`: a damaged DVD backup from the virtual drive, a
+  (`crates/appcore/examples/demo_data.rs`, built by `cargo build -p
+  drivesalvage-appcore --examples`: a damaged DVD backup from the virtual drive, a
   converted image, rescues, a fake `/sys` with two disks) and screenshots every
   page on a private headless Weston, including a rescue started from the UI,
   an error-correction verify, the about dialog, dark mode and a narrow window.
@@ -586,7 +591,8 @@ drivesalvage image /dev/sdX rescue.img rescue.map --allow-device-source
   from the app's own binary (the app starts it this way, so no separate
   `drivesalvage` binary is needed).
 * Each page is one module in `crates/ui/src/pages/`, listed in `pages/mod.rs`.
-  Long work runs through `runner::job` (worker thread, updates over a channel,
+  Long work runs through `runner::job` (the glib glue over
+  `drivesalvage_appcore::task`: worker thread, updates over a channel,
   cancel), so the window never blocks.
 * Tape capture without hardware: `DRIVESALVAGE_UI_DV_SIM=PRESET` passes
   `--sim PRESET` to every camera command (`demo`, `damaged`, `demo-ntsc`,

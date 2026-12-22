@@ -595,6 +595,48 @@ pub fn default_name(d: &Disc) -> String {
     }
 }
 
+/// One line about an audio CD: tracks, length, hidden track, catalogue
+/// number, AccurateRip ID.
+pub fn disc_text(d: &Disc) -> String {
+    let audio: Vec<_> = d.tracks.iter().filter(|t| t.audio).collect();
+    let length: i64 = audio.iter().map(|t| t.sectors()).sum();
+    let mut parts = vec![format!(
+        "{} audio track{}, {}",
+        audio.len(),
+        if audio.len() == 1 { "" } else { "s" },
+        duration(length)
+    )];
+    if d.tracks.len() > audio.len() {
+        parts.push(format!("{} data track(s)", d.tracks.len() - audio.len()));
+    }
+    if d.htoa > 0 {
+        parts.push(format!("hidden track one audio {}", duration(d.htoa)));
+    }
+    if let Some(m) = &d.mcn {
+        parts.push(format!("catalog {m}"));
+    }
+    parts.push(format!("AccurateRip ID {}", d.accuraterip_id));
+    parts.join(" · ")
+}
+
+/// One line about a track: length, pregap, ISRC, pre-emphasis.
+pub fn track_subtitle(t: &Track) -> String {
+    let mut p = vec![duration(t.sectors())];
+    if t.pregap > 0 {
+        p.push(format!("pregap {}", duration(t.pregap)));
+    }
+    if let Some(i) = &t.isrc {
+        p.push(format!("ISRC {i}"));
+    }
+    if t.pre_emphasis {
+        p.push("pre-emphasis".into());
+    }
+    if !t.audio {
+        p.push("data track (not ripped)".into());
+    }
+    p.join(" · ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -704,5 +746,54 @@ mod tests {
             None
         );
         assert_eq!(l.apply(&json!("x")), None);
+    }
+
+    #[test]
+    fn disc_and_track_lines() {
+        let t = |n: u8, audio: bool, start: i64, end: i64| Track {
+            number: n,
+            audio,
+            start,
+            end,
+            pregap: 0,
+            isrc: None,
+            title: None,
+            performer: None,
+            pre_emphasis: false,
+        };
+        let mut first = t(1, true, 0, 75 * 61);
+        first.pregap = 150;
+        first.isrc = Some("XXABC2400001".into());
+        let d = Disc {
+            drive: "DSTEST".into(),
+            c2: false,
+            tracks: vec![first.clone(), t(2, false, 75 * 61, 75 * 70)],
+            sessions: 2,
+            mcn: Some("0000000000000".into()),
+            title: None,
+            performer: None,
+            htoa: 75,
+            accuraterip_id: "001-0000abcd-0000ef01-12345678".into(),
+            db_offset: None,
+            notes: vec![],
+        };
+        assert_eq!(
+            disc_text(&d),
+            format!(
+                "1 audio track, {} · 1 data track(s) · hidden track one audio {} · catalog 0000000000000 · \
+                 AccurateRip ID 001-0000abcd-0000ef01-12345678",
+                duration(75 * 61),
+                duration(75)
+            )
+        );
+        assert_eq!(
+            track_subtitle(&first),
+            format!(
+                "{} · pregap {} · ISRC XXABC2400001",
+                duration(75 * 61),
+                duration(150)
+            )
+        );
+        assert!(track_subtitle(&d.tracks[1]).ends_with("data track (not ripped)"));
     }
 }

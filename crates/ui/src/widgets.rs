@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use drivesalvage_ui::damage::{self, FileRow, FileState};
-use drivesalvage_ui::sectormap::{Cell, Delta, SectorMap};
+use drivesalvage_appcore::damage::{self, FileRow, FileState};
+use drivesalvage_appcore::sectormap::{Cell, Delta, SectorMap};
 use gtk::{gio, glib, pango};
 
 use crate::app::Ctx;
@@ -466,7 +466,7 @@ impl MapView {
                             "{} {}s ({}): {}",
                             r.end - r.start,
                             m.unit_name,
-                            drivesalvage_ui::human::bytes(bytes),
+                            drivesalvage_appcore::human::bytes(bytes),
                             m.summary()
                         )
                     }
@@ -745,12 +745,12 @@ impl FilesPanel {
         text_column(&cv, "File", true, |r| r.path.clone());
         text_column(&cv, "Size", false, |r| {
             r.size
-                .map(drivesalvage_ui::human::bytes)
+                .map(drivesalvage_appcore::human::bytes)
                 .unwrap_or_default()
         });
         text_column(&cv, "Missing", false, |r| {
             if r.bad_bytes > 0 {
-                drivesalvage_ui::human::bytes(r.bad_bytes)
+                drivesalvage_appcore::human::bytes(r.bad_bytes)
             } else {
                 String::new()
             }
@@ -846,7 +846,7 @@ impl FilesPanel {
             s.push_str(&format!(
                 ", {} damaged ({} missing)",
                 c.damaged,
-                drivesalvage_ui::human::bytes(c.bad_bytes)
+                drivesalvage_appcore::human::bytes(c.bad_bytes)
             ));
         }
         if c.lost > 0 {
@@ -889,7 +889,7 @@ impl FilesPanel {
                     n += 1;
                 }
                 let (image, map) = (image.clone(), src.map.clone());
-                let view = drivesalvage_ui::images::View {
+                let view = drivesalvage_appcore::images::View {
                     session_start: src.session_start,
                     raw_first_lba: src.raw_first_lba,
                 };
@@ -900,7 +900,7 @@ impl FilesPanel {
                     &ctx2,
                     "Save damaged files",
                     move |stop, update| {
-                        drivesalvage_ui::images::extract(
+                        drivesalvage_appcore::images::extract(
                             &image,
                             map.as_deref(),
                             view,

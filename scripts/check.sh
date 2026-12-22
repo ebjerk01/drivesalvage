@@ -35,6 +35,14 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
+# The app core stays free of GUI toolkits (crates/appcore/README.md).
+scripts/check-appcore.sh
+
+# The Slint app renders headless with demo data (docs/GUI.md).
+shots=$(mktemp -d)
+cargo run -q -p drivesalvage-gui -- --screenshot "$shots" --only backup-idle >/dev/null
+rm -rf "$shots"
+
 # Licences of all dependencies (deny.toml; offline, well under a second) and
 # REUSE compliance (REUSE.toml). Skipped with a note when the tool is missing;
 # CI installs both.
