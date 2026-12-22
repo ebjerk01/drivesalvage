@@ -141,9 +141,13 @@ pub fn render(r: &RipResult) -> String {
             if let Some(x) = &i.title {
                 let _ = writeln!(s, "  Title:          {x}");
             }
-            if let Some(x) = &i.isrc {
-                let _ = writeln!(s, "  ISRC:           {x}");
-            }
+            // An absent or all-zero ISRC shows as "-".
+            let x = i
+                .isrc
+                .as_deref()
+                .filter(|x| crate::disc::assigned(x))
+                .unwrap_or("-");
+            let _ = writeln!(s, "  ISRC:           {x}");
             if i.pre_emphasis {
                 let _ = writeln!(
                     s,

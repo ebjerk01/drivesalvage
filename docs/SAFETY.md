@@ -487,6 +487,37 @@ Tested against the virtual drive (FUA, OmniDrive emulation in
 `crates/vdrive/src/omnidrive.rs`) and scsi_debug (READ (16)); **not yet run on
 a real optical drive** (FUA, C0h).
 
+## Desktop services holding a drive (`--release-desktop`, opt-in)
+
+A desktop session mounts data discs (udisks automount) and opens audio CDs
+(GNOME's `gvfsd-cdda` keeps `/dev/srN` open). Burners then fail with "busy"
+and long reads get interrupted.
+
+- **Detection** sends nothing to the drive. Before `optical read`, `archive
+  run`/`retry` and `burn --write`, drivesalvage looks for mounts of the
+  device in `/proc/self/mountinfo` (by device number) and for processes with
+  the device open in `/proc/PID/fd`. What it finds is printed as a warning
+  naming the mount points, programs and process ids.
+- **`--release-desktop`** (`optical read`, `archive run`/`retry`) asks the
+  services to let go: one udisks2 D-Bus `Filesystem.Unmount` call per
+  mounted file system (through `gdbus`, or `udisksctl unmount` when gdbus is
+  missing), and `gio mount -u cdda://srN/` when gvfsd-cdda holds the drive.
+  These are the same requests the file manager's eject and unmount buttons
+  make. drivesalvage **never kills a process**; other programs that hold
+  the drive are named so you can close them.
+- `burn --simulate --reload` opens and closes the tray with the kernel's
+  cdrom driver (`CDROMEJECT`, `CDROMCLOSETRAY` ioctls, no MMC command) after
+  a simulation, so the drive reads the disc afresh. It only runs when asked.
+
+## Quality scans (`quality`)
+
+`quality` reads the disc with READ CD (raw, with or without C2 error
+pointers) or READ (10), all already on the read-only allow-list, plus the
+identify commands of `optical identify`. It sends no MODE SELECT or SET
+speed command, so the drive keeps its own settings, and no vendor command:
+C1 counts, DVD PI/PO and BD LDC/BIS are therefore not available
+([QUALITY.md](QUALITY.md)).
+
 ## Out of scope, permanently
 
 - Defeating encryption or passwords (SED/Opal, ATA security).

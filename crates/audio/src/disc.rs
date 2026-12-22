@@ -289,21 +289,31 @@ fn text(cd: &Option<CdTextData>, ty: u8, track: u8) -> Option<String> {
 
 /// Reads CD-TEXT (READ TOC format 0101b). `None` when the disc has none.
 pub fn read_cdtext<T: Transport + ?Sized>(dev: &mut T) -> Option<CdTextData> {
-    let head = fetch(dev, MmcCommand::read_toc(5, false, 0, 4), 4).ok()?;
-    if head.len() < 4 {
-        return None;
-    }
-    let len = usize::from(u16::from_be_bytes([head[0], head[1]])) + 2;
-    if len <= 4 {
-        return None;
-    }
-    let len = len.min(4 + cdtext::MAX_PACKS * cdtext::PACK_LEN);
-    let b = fetch(dev, MmcCommand::read_toc(5, false, 0, len as u16), len).ok()?;
-    let packs = cdtext::packs_from_toc(&b);
+    let packs = read_cdtext_packs(dev);
     if packs.is_empty() {
         return None;
     }
     Some(cdtext::decode(&packs))
+}
+
+/// The raw CD-TEXT packs (READ TOC format 0101b); empty when the disc has
+/// none or the drive does not report them.
+pub fn read_cdtext_packs<T: Transport + ?Sized>(dev: &mut T) -> Vec<[u8; cdtext::PACK_LEN]> {
+    let Ok(head) = fetch(dev, MmcCommand::read_toc(5, false, 0, 4), 4) else {
+        return Vec::new();
+    };
+    if head.len() < 4 {
+        return Vec::new();
+    }
+    let len = usize::from(u16::from_be_bytes([head[0], head[1]])) + 2;
+    if len <= 4 {
+        return Vec::new();
+    }
+    let len = len.min(4 + cdtext::MAX_PACKS * cdtext::PACK_LEN);
+    match fetch(dev, MmcCommand::read_toc(5, false, 0, len as u16), len) {
+        Ok(b) => cdtext::packs_from_toc(&b),
+        Err(_) => Vec::new(),
+    }
 }
 
 fn ascii(b: &[u8]) -> Option<String> {
@@ -321,7 +331,15 @@ pub fn read_mcn<T: Transport + ?Sized>(dev: &mut T) -> Option<String> {
     if b.len() < 22 || b[4] != 0x02 || b[8] & 0x80 == 0 {
         return None;
     }
-    ascii(&b[9..22]).filter(|s| s.len() == 13 && s.bytes().all(|c| c.is_ascii_digit()))
+    ascii(&b[9..22])
+        .filter(|s| s.len() == 13 && s.bytes().all(|c| c.is_ascii_digit()))
+        .filter(|s| assigned(s))
+}
+
+/// A catalog number or ISRC that is set: discs without one often carry all
+/// zeros (`000000000000`), which means "none".
+pub fn assigned(code: &str) -> bool {
+    !code.bytes().all(|b| b == b'0')
 }
 
 /// The ISRC of track `n` by READ SUB-CHANNEL format 03h.
@@ -330,7 +348,9 @@ pub fn read_isrc<T: Transport + ?Sized>(dev: &mut T, n: u8) -> Option<String> {
     if b.len() < 21 || b[4] != 0x03 || b[8] & 0x80 == 0 {
         return None;
     }
-    ascii(&b[9..21]).filter(|s| drivesalvage_formats::cue::valid_isrc(s))
+    ascii(&b[9..21])
+        .filter(|s| drivesalvage_formats::cue::valid_isrc(s))
+        .filter(|s| assigned(s))
 }
 
 /// What [`read_disc`] does besides the TOC.
@@ -522,12 +542,16 @@ pub fn apply_q(info: &mut DiscInfo, frames: &[(i64, QFrame)]) {
                 continue;
             }
             QFrame::Catalog { mcn: m, .. } => {
-                mcn.get_or_insert(String::from_utf8_lossy(&m).into_owned());
+                let m = String::from_utf8_lossy(&m).into_owned();
+                if assigned(&m) {
+                    mcn.get_or_insert(m);
+                }
             }
             QFrame::Isrc { isrc, .. } if last_track > 0 => {
-                isrcs
-                    .entry(last_track)
-                    .or_insert_with(|| String::from_utf8_lossy(&isrc).into_owned());
+                let i = String::from_utf8_lossy(&isrc).into_owned();
+                if assigned(&i) {
+                    isrcs.entry(last_track).or_insert(i);
+                }
             }
             _ => {}
         }
@@ -561,4 +585,38 @@ pub fn field_name(ty: u8) -> &'static str {
         .iter()
         .find(|(t, _)| *t == ty)
         .map_or("unknown", |(_, n)| n)
+}
+
+#[cfg(test)]
+mod code_tests {
+    use super::*;
+    use drivesalvage_transport::mock::{MmcDevice, MmcReply, MockTransport};
+
+    /// Answers READ SUB-CHANNEL with an ISRC or catalog of all zeros, as a
+    /// drive does for a burned disc without codes.
+    struct Zeros;
+    impl MmcDevice for Zeros {
+        fn execute(&mut self, cdb: &[u8], buf: &mut [u8]) -> MmcReply {
+            if cdb[0] != 0x42 {
+                return MmcReply::sense(5, 0x20, 0);
+            }
+            let mut r = [0u8; 24];
+            r[3] = 20;
+            r[4] = cdb[3];
+            r[8] = 0x80;
+            r[9..22].fill(b'0');
+            let n = r.len().min(buf.len());
+            buf[..n].copy_from_slice(&r[..n]);
+            MmcReply::Good { transferred: n }
+        }
+    }
+
+    #[test]
+    fn all_zero_codes_are_no_codes() {
+        assert!(!assigned("000000000000"));
+        assert!(assigned("NOXYZ2600001"));
+        let mut t = MockTransport::new().with_mmc(Zeros);
+        assert_eq!(read_isrc(&mut t, 1), None);
+        assert_eq!(read_mcn(&mut t), None);
+    }
 }

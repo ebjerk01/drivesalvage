@@ -33,8 +33,76 @@ use serde::Serialize;
 use crate::checksum::Summer;
 use crate::error::{io_err, Error, Result};
 use crate::fsutil::{create_new, write_new};
-use crate::manifest::{Resolved, TrackedFile};
+use crate::manifest::{Layout, Resolved, TrackedFile};
 use crate::project::Project;
+
+/// Carries the disc codes an `optical read` kept in the layout (see the
+/// `codes_read` layout fields): the media catalog number, each track's ISRC,
+/// the raw CD-TEXT packs (CloneCD) and, decoded from them, TITLE, PERFORMER
+/// and SONGWRITER of the disc and of each track (cue sheets). Invalid codes
+/// are skipped. Returns whether CD-TEXT packs were present.
+pub(crate) fn apply_codes(l: Option<&Layout>, layout: &mut DiscLayout) -> bool {
+    use drivesalvage_formats::cdtext::{self, PACK_LEN, PERFORMER, SONGWRITER, TITLE};
+    let Some(l) = l else { return false };
+    layout.catalog = l
+        .extra
+        .get("catalog")
+        .and_then(|v| v.as_str())
+        .filter(|s| cue::valid_catalog(s))
+        .map(str::to_string);
+    for t in &mut layout.tracks {
+        t.isrc = l
+            .tracks
+            .iter()
+            .find(|m| m.number == t.number)
+            .and_then(|m| m.extra.get("isrc"))
+            .and_then(|v| v.as_str())
+            .filter(|s| cue::valid_isrc(s))
+            .map(str::to_string);
+    }
+    let packs: Vec<[u8; PACK_LEN]> = l
+        .extra
+        .get("cdtext_packs")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| unhex(p.as_str()?)?.try_into().ok())
+                .take(cdtext::MAX_PACKS)
+                .collect()
+        })
+        .unwrap_or_default();
+    if packs.is_empty() {
+        return false;
+    }
+    let text = cdtext::decode(&packs);
+    if let Some(b) = text.main() {
+        let get = |ty, n| b.get(ty, n).filter(|s| !s.is_empty()).map(str::to_string);
+        layout.cdtext = CdText {
+            title: get(TITLE, 0),
+            performer: get(PERFORMER, 0),
+            songwriter: get(SONGWRITER, 0),
+        };
+        for t in &mut layout.tracks {
+            t.cdtext = CdText {
+                title: get(TITLE, t.number),
+                performer: get(PERFORMER, t.number),
+                songwriter: get(SONGWRITER, t.number),
+            };
+        }
+    }
+    layout.cdtext_packs = packs.iter().map(|p| p.to_vec()).collect();
+    true
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
 
 /// What [`Project::export`] writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -573,6 +641,7 @@ impl Project {
             extents,
             ..DiscLayout::default()
         };
+        let cdtext = apply_codes(self.manifest().layout.as_ref(), &mut layout);
         layout.rebuild_sessions(&[]);
         layout
             .validate()
@@ -628,6 +697,12 @@ impl Project {
             "which sectors are unrecovered is only in the mapfile; the cue sheet cannot say it"
                 .into(),
         );
+        if cdtext {
+            rep.dropped.push(
+                "CD-TEXT other than TITLE, PERFORMER and SONGWRITER (a cue sheet holds only                  those; the CloneCD export keeps every pack)"
+                    .into(),
+            );
+        }
         if multi {
             rep.dropped.push(
                 "the gaps between sessions (not stored; the mapfile counts BIN sectors, so its \

@@ -18,6 +18,13 @@ drivesalvage alert test --sink ntfy     # try one way, also while it is off
 In the desktop app: **Settings → Alerts**, with a switch per way, its
 fields and **Send a Test Alert**.
 
+Who sends them: `archive run --alert` (and `archive retry --alert`), every
+batch of the desktop app's Disc library page (its own desktop notifications
+stay; the alert settings add ntfy, webhook and e-mail), and every batch of
+the background service ([SERVICE.md](SERVICE.md), `service config set alerts
+on`, the default). The settings decide which events go where; with no way
+switched on nothing is sent.
+
 ## Events
 
 | Event | When | On by default |
@@ -31,6 +38,15 @@ fields and **Send a Test Alert**.
 | `storage-low` | The library's disk has less free space than `storage-min-gb` (20 GB) | yes |
 | `loader-problem` | A robot loader jammed, its input is empty or a bin is full | yes |
 | `test` | `alert test` and the app's test button | always |
+
+In a batch, `disc-archived`, `disc-archived-with-errors`,
+`protected-refused` and `disc-attention` come per disc as it ends;
+`drives-idle` once every drive has waited for a disc for two minutes (or
+half of `--wait`, if that is shorter), and again only after a disc came in;
+`storage-low` is checked between discs and sent once until the space comes
+back; `loader-problem` when the robot needs a person; `batch-completed` last,
+with the counts. A way that fails is written to the batch log
+(`alert-failed`) and never stops the batch.
 
 `drivesalvage alert events` lists them; `alert config set events.NAME on|off`
 switches one. `alert send EVENT TITLE [MESSAGE]` raises one from a script,

@@ -264,6 +264,11 @@ pub struct OpticalDrive {
     /// Read offset correction in samples (AccurateRip convention).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_offset: Option<i32>,
+    /// Audio write offset in samples (DAE Features / EAC convention: a disc
+    /// burned without correction is ripped this many samples away from the
+    /// source by an offset-corrected reader; negative is early).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_offset: Option<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quirks: Vec<String>,
     /// Special firmware (ids) publicly documented for this drive.
@@ -872,6 +877,11 @@ impl Validator<'_> {
             if let Some(o) = d.read_offset {
                 if o.unsigned_abs() > 3000 {
                     self.err(&d.id, format!("read_offset {o} is outside +-3000 samples"));
+                }
+            }
+            if let Some(o) = d.write_offset {
+                if o.unsigned_abs() > 3000 {
+                    self.err(&d.id, format!("write_offset {o} is outside +-3000 samples"));
                 }
             }
             for q in &d.quirks {

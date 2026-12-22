@@ -60,6 +60,11 @@ pub struct Faults {
     pub eject_after_writes: Option<u64>,
     /// SEND OPC INFORMATION fails (POWER CALIBRATION AREA ERROR).
     pub opc_fails: bool,
+    /// After a simulation, READ DISC INFORMATION keeps reporting the
+    /// simulated layout (appendable, one closed session and an open one)
+    /// until the tray is reloaded, as a real BW-16D1HT did (2026-12-22).
+    /// MMC-3 6.3.5 says the information is cleared; some drives do not.
+    pub sticky_simulation: bool,
 }
 
 /// How the recorder is set up.
@@ -152,6 +157,9 @@ pub struct VirtualRecorder {
     page05: Vec<u8>,
     write_kbps: Option<u32>,
     stats: Stats,
+    /// The disc's simulated block count when the tray last closed
+    /// ([`Faults::sticky_simulation`]).
+    sim_seen: u64,
 }
 
 fn u16_at(c: &[u8], i: usize) -> usize {
@@ -192,6 +200,7 @@ impl VirtualRecorder {
             page05: default_page_05(),
             write_kbps: None,
             stats: Stats::default(),
+            sim_seen: 0,
         }
     }
 
@@ -235,6 +244,7 @@ impl VirtualRecorder {
     pub fn insert(&mut self, disc: Disc) -> Option<Disc> {
         let old = self.disc.replace(disc);
         self.tray_open = false;
+        self.sim_seen = self.disc.as_ref().map_or(0, |d| d.simulated_blocks);
         self.unit_attention = Some(Sense::MEDIUM_CHANGED);
         old
     }
@@ -261,6 +271,7 @@ impl VirtualRecorder {
             if self.disc.is_some() {
                 self.unit_attention = Some(Sense::MEDIUM_CHANGED);
             }
+            self.sim_seen = self.disc.as_ref().map_or(0, |d| d.simulated_blocks);
         }
     }
 
@@ -506,6 +517,7 @@ impl VirtualRecorder {
             if self.disc.is_some() {
                 self.unit_attention = Some(Sense::MEDIUM_CHANGED);
             }
+            self.sim_seen = self.disc.as_ref().map_or(0, |d| d.simulated_blocks);
         }
         Completion::good(0)
     }
@@ -1011,6 +1023,16 @@ impl VirtualRecorder {
                 r[20..24].copy_from_slice(&lba_to_msf_bytes(d.capacity as i64));
             }
         }
+        if self.cfg.faults.sticky_simulation
+            && d.simulated_blocks > self.sim_seen
+            && d.status() == 0
+        {
+            // Appendable, last session empty, two sessions (one closed by
+            // the simulation, the open next one).
+            r[2] = (r[2] & 0xf0) | 0x01;
+            r[4] = 2;
+            r[9] = 0;
+        }
         Ok(r)
     }
 
@@ -1237,6 +1259,19 @@ impl VirtualRecorder {
                     .ok_or(Sense::INVALID_FIELD)?;
                 let mut r = vec![0, 10, 1, last.number as u8, 0, 0x14, t.number as u8, 0];
                 r.extend_from_slice(&addr(t.start));
+                Ok(r)
+            }
+            // ATIP (MMC-3 Table 239): CD-R/RW only; lead-in start and the
+            // last possible lead-out start in MSF.
+            4 if d.media.is_cd() => {
+                let mut r = vec![0, 26, 0, 0];
+                let mut desc = [0u8; 24];
+                desc[0] = 0x80 | (4 << 4);
+                desc[1] = 0x40;
+                desc[2] = if d.media.erasable() { 0x40 } else { 0 };
+                desc[4..7].copy_from_slice(&lba_to_msf_bytes(disc::CD_LEADIN_START)[1..]);
+                desc[8..11].copy_from_slice(&lba_to_msf_bytes(d.capacity as i64)[1..]);
+                r.extend_from_slice(&desc);
                 Ok(r)
             }
             5 => {

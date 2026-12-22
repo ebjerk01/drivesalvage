@@ -73,6 +73,9 @@ pub struct Settings {
     pub archive_minutes: u32,
     /// Disc library: a sound when a disc is done and the tray opens.
     pub archive_sound: bool,
+    /// Disc library: name audio CDs from MusicBrainz after archiving them
+    /// (online; off).
+    pub archive_names: bool,
 }
 
 impl Default for Settings {
@@ -101,6 +104,7 @@ impl Default for Settings {
             archive_library: None,
             archive_minutes: 20,
             archive_sound: true,
+            archive_names: false,
         }
     }
 }

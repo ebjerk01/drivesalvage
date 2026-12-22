@@ -88,9 +88,11 @@ optical_drives:
     product: ["BW-16D1HT*"]
     chipset: mediatek-mt1959
     read_offset: 6
+    write_offset: -6
     special_firmware: [omnidrive, libredrive]
     quirks:
       - The "BW-16D1HT PRO" is the same drive (Redump wiki).
+      - Write offset -6 samples is listed for firmware 1.01 (DAE Features). Measured on firmware 3.10 (2026-12-22) - a CD-R burned session-at-once without write offset correction, ripped with read offset +6, was 6 samples early against its source. A raw read on the same drive matched the source, because the read and write offsets cancel.
       - Redump lists official firmware up to 3.02 as compatible with its dumping method.
       - C2 error pointers are reported but their accuracy is questioned on firmware 3.02 (EAC C2 test failed; DiscImageCreator issue 154); do not trust C2 alone, verify with rereads.
       - Retries on unreadable sectors have been reported to return wrong data as if successful (firmware 3.02 and 3.10, Aaru issue 732); confirm recovered sectors with EDC/ECC or matching rereads.
@@ -113,6 +115,10 @@ optical_drives:
       - url: https://github.com/RibShark/OmniDrive
         title: "OmniDrive README: BW-16D1HT firmware for desktop drives"
         kind: readme
+        accessed: 2026-12-22
+      - url: https://www.daefeatures.co.uk/search/3
+        title: "DAE Features drive list: ASUS BW-16D1HT, write offset -6 (firmware 1.01)"
+        kind: registry
         accessed: 2026-12-22
       - url: https://github.com/saramibreak/DiscImageCreator/issues/154
         title: "DiscImageCreator issue 154: C2 positions vs sector data on BW-16D1HT 3.02"

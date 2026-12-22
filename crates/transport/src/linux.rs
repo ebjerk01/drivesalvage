@@ -116,6 +116,21 @@ pub fn eject_tray(path: &Path) -> io::Result<()> {
     sys::cdrom_eject(file.as_fd())
 }
 
+/// Open and close the tray of an optical drive (`/dev/srN`) through the
+/// kernel's cdrom driver (CDROMEJECT, then CDROMCLOSETRAY), so that the drive
+/// reads the disc afresh. For an explicit user request only (`burn --reload`
+/// after a simulation, whose state many drives keep until the disc is
+/// reloaded). Like [`eject_tray`], not an MMC passthrough command; the kernel
+/// refuses while the disc is mounted or the drive is open elsewhere.
+pub fn reload_tray(path: &Path) -> io::Result<()> {
+    eject_tray(path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    sys::cdrom_close_tray(file.as_fd())
+}
+
 /// Default command timeout. Failing drives can take a long time to answer; a
 /// longer timeout avoids resets in the middle of internal error recovery.
 pub const DEFAULT_TIMEOUT_MS: u32 = 30_000;

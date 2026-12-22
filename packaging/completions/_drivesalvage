@@ -21,6 +21,7 @@ _drivesalvage() {
         'convert:convert between disc image formats'
         'master:build an ISO/UDF image from a folder'
         'optical:identify, read, recover and merge optical discs'
+        'quality:scan a disc for read errors (C2, read speed, retries)'
         'audio:secure audio CD ripping'
         'dsr:recovery projects (.dsr)'
         'ecc:error-correction data'
@@ -34,6 +35,7 @@ _drivesalvage() {
         'archive:archive a box of discs into a searchable library'
         'alert:alerts by desktop notification, ntfy, webhook or e-mail'
         'loader:robot disc loaders (simulated or a driver program)'
+        'service:opt-in background archiving and its control API'
     )
     if (( CURRENT == 2 )); then
         _describe -t commands 'drivesalvage command' cmds
@@ -50,11 +52,12 @@ _drivesalvage() {
             disk) sub=(parts files extract info) ;;
             redumper) sub=(import) ;;
             optical) sub=(identify read recover merge) ;;
-            audio) sub=(info rip verify names) ;;
+            audio) sub=(info rip verify names compare) ;;
             dv) sub=(list status control capture recover convert info avi) ;;
             archive) sub=(run retry list show search duplicates rebuild export note check batches batch preset) ;;
             alert) sub=(test send storage events config) ;;
             loader) sub=(list info status load unload reject home pause resume recover abort test) ;;
+            service) sub=(enable disable status config call watch run library-check) ;;
             dsr) sub=(init info import merge export verify repair) ;;
             ecc) sub=(create augment verify repair info) ;;
             vdrive) sub=(probe mount unmount list eject load daemon data-mount data-unmount) ;;

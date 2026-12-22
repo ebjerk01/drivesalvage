@@ -67,6 +67,25 @@ impl Disc {
         }
     }
 
+    /// A CD of `n` audio-like sectors: random 2352-byte frames without a sync
+    /// pattern, which no checker can verify.
+    pub fn audio(n: usize, seed: u64) -> Disc {
+        let mut rng = Rng::new(seed);
+        let sectors = (0..n)
+            .map(|_| {
+                let mut s = vec![0u8; SECTOR_SIZE];
+                rng.fill(&mut s);
+                s[0] = 0x5a;
+                s
+            })
+            .collect();
+        Disc {
+            media: Media::Cd,
+            sectors,
+            damage: HashMap::new(),
+        }
+    }
+
     /// A DVD of `n` sectors.
     pub fn dvd(n: usize, seed: u64) -> Disc {
         let mut rng = Rng::new(seed);

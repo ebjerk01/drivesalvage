@@ -354,6 +354,7 @@ mod tests {
             user_data: false,
             range: None,
             no_address_check: false,
+            agree: None,
             json: true,
         };
         let d = merge(&mg);

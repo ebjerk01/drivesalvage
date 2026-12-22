@@ -53,15 +53,19 @@ pub struct RecoverArgs {
 }
 
 /// Options passed on to `optical read` (with a value, or a switch).
-const WITH_VALUE: [&str; 6] = [
+const WITH_VALUE: [&str; 9] = [
     "--mode",
+    "--skip-max",
+    "--gap-time",
+    "--agree",
     "--chunk",
     "--retry-budget",
     "--c2-order",
     "--c2-shift",
     "--range",
 ];
-const SWITCHES: [&str; 8] = [
+const SWITCHES: [&str; 9] = [
+    "--no-skip",
     "--fua-retries",
     "--vary-retries",
     "--no-raw-fallback",
@@ -230,11 +234,23 @@ struct Merged {
     statuses: Vec<BlockStatus>,
 }
 
+/// The `--agree N` among the read options (checked when parsed).
+fn agree_of(a: &RecoverArgs) -> Option<u32> {
+    a.read_opts
+        .windows(2)
+        .rev()
+        .find(|w| w[0] == "--agree")
+        .and_then(|w| w[1].parse().ok())
+}
+
 /// Merges the project and reads back its bad ranges.
-fn merge(dir: &Path) -> Result<Merged, String> {
+fn merge(dir: &Path, agree: Option<u32>) -> Result<Merged, String> {
     let mut p = Project::open(dir).map_err(|e| format!("project {}: {e}", dir.display()))?;
     let m = p
-        .merge(&MergeOptions::default())
+        .merge(&MergeOptions {
+            agree_reads: agree,
+            ..MergeOptions::default()
+        })
         .map_err(|e| format!("merge: {e}"))?;
     let tf = m
         .resolved
@@ -312,7 +328,7 @@ pub fn recover_with<T: Transport + ?Sized>(
     let mut failed = false;
     // A project with observations already: start from its merge.
     if a.project.join(drivesalvage_dsr::project::MANIFEST).exists() {
-        if let Ok(m) = merge(&a.project) {
+        if let Ok(m) = merge(&a.project, agree_of(a)) {
             bad = Some(m.bad.clone());
             last = Some(m);
         }
@@ -353,7 +369,7 @@ pub fn recover_with<T: Transport + ?Sized>(
             .ok()
             .map(|v| v["result"].clone());
         let mut error = (d.code != 0 && d.code != 130).then(|| d.err.trim().to_string());
-        let merged = match merge(&a.project) {
+        let merged = match merge(&a.project, agree_of(a)) {
             Ok(m) => {
                 send_map(map, &m);
                 Some(m)

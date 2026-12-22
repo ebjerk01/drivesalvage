@@ -28,7 +28,7 @@ use drivesalvage_burn::exec::{self, Event, Outcome};
 use drivesalvage_burn::plan::{self, CloseMode, Options, Plan, Prepare, WriteMode};
 use drivesalvage_burn::probe::{self, Probe};
 use drivesalvage_burn::program::{self, Program, ProgramData, StreamData};
-use drivesalvage_burn::verify::{self, VerifyReport};
+use drivesalvage_burn::verify::{self, AudioOffsets, VerifyReport};
 use drivesalvage_burn::Medium;
 use drivesalvage_core::Policy;
 use drivesalvage_transport::Transport;
@@ -45,6 +45,75 @@ pub enum Action {
     Blank { full: bool },
     Format,
     Burn,
+}
+
+/// A sample offset given on the command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OffsetArg {
+    /// From the drive database.
+    Auto,
+    Samples(i32),
+}
+
+impl OffsetArg {
+    fn parse(flag: &str, v: &str) -> Result<OffsetArg, String> {
+        if v == "auto" {
+            return Ok(OffsetArg::Auto);
+        }
+        v.parse::<i32>()
+            .ok()
+            .filter(|n| n.unsigned_abs() <= 3000)
+            .map(OffsetArg::Samples)
+            .ok_or_else(|| format!("{flag} must be auto or samples within +-3000, not '{v}'"))
+    }
+}
+
+/// The drive database's (read offset, write offset, drive name) for a drive.
+pub fn db_offsets(vendor: &str, product: &str) -> Option<(Option<i32>, Option<i32>, String)> {
+    use drivesalvage_diag::glob;
+    drivesalvage_diag::Db::builtin()
+        .optical_drives
+        .iter()
+        .find(|d| glob::any(&d.vendor, vendor) && glob::any(&d.product, product))
+        .map(|d| (d.read_offset, d.write_offset, d.name.clone()))
+}
+
+/// The write offset to correct: `--write-offset N`, or `auto` from the
+/// drive database (refused when it has none); 0 without the flag.
+pub fn write_offset_for(a: &BurnArgs, p: &Probe) -> Result<i32, String> {
+    match a.write_offset {
+        None => Ok(0),
+        Some(OffsetArg::Samples(n)) => Ok(n),
+        Some(OffsetArg::Auto) => db_offsets(&p.vendor, &p.product)
+            .and_then(|(_, w, _)| w)
+            .ok_or_else(|| {
+                format!(
+                    "--write-offset auto: the drive database has no write offset for {} {}; \
+                     give it in samples (docs/BURN.md says how to measure it)",
+                    p.vendor.trim(),
+                    p.product.trim()
+                )
+            }),
+    }
+}
+
+/// The audio offsets verification uses.
+pub fn audio_offsets(a: &BurnArgs, p: &Probe, plan: &Plan) -> AudioOffsets {
+    let applied = plan.write_offset;
+    let db = db_offsets(&p.vendor, &p.product);
+    AudioOffsets {
+        read_offset: match a.read_offset {
+            OffsetArg::Samples(n) => Some(n),
+            OffsetArg::Auto => db.as_ref().and_then(|d| d.0),
+        },
+        write_offset_applied: applied,
+        drive_write_offset: match a.write_offset {
+            Some(OffsetArg::Samples(n)) => Some(n),
+            _ => db.as_ref().and_then(|d| d.1),
+        },
+        tracks_apart: plan.strategy == plan::Strategy::CdTao,
+    }
 }
 
 /// Parsed `burn` arguments.
@@ -74,6 +143,12 @@ pub struct BurnArgs {
     pub timeout_s: u32,
     /// Options passed to the mastering of a folder.
     pub master: Vec<String>,
+    /// Audio write offset correction (`None`: none).
+    pub write_offset: Option<OffsetArg>,
+    /// The read offset verification applies to audio.
+    pub read_offset: OffsetArg,
+    /// After a simulation, open and close the tray and probe again.
+    pub reload: bool,
 }
 
 fn usage(msg: impl Into<String>) -> Done {
@@ -94,6 +169,8 @@ const VALUED: &[&str] = &[
     "--progress",
     "--timeout",
     "--ecc",
+    "--write-offset",
+    "--read-offset",
 ];
 /// Flags `burn` takes without a value.
 const SWITCHES: &[&str] = &[
@@ -110,6 +187,7 @@ const SWITCHES: &[&str] = &[
     "--no-opc",
     "--force",
     "--json",
+    "--reload",
 ];
 
 /// Parses the words after `burn`. `Ok(None)` means help. Flags `burn` does
@@ -137,6 +215,9 @@ pub fn parse(args: &[String]) -> Result<Option<BurnArgs>, String> {
         json: false,
         timeout_s: 120,
         master: Vec::new(),
+        write_offset: None,
+        read_offset: OffsetArg::Auto,
+        reload: false,
     };
     let mut pos = Vec::new();
     let mut actions = 0;
@@ -207,6 +288,8 @@ pub fn parse(args: &[String]) -> Result<Option<BurnArgs>, String> {
                         .filter(|&s| (10..=7200).contains(&s))
                         .ok_or_else(|| format!("--timeout must be 10 to 7200 seconds, not '{v}'"))?
                 }
+                "--write-offset" => a.write_offset = Some(OffsetArg::parse(flag, &v)?),
+                "--read-offset" => a.read_offset = OffsetArg::parse(flag, &v)?,
                 _ => a.ecc = Some(PathBuf::from(v)),
             }
             continue;
@@ -234,6 +317,7 @@ pub fn parse(args: &[String]) -> Result<Option<BurnArgs>, String> {
                 "--no-bufe" => a.no_bufe = true,
                 "--no-opc" => a.no_opc = true,
                 "--force" => a.force = true,
+                "--reload" => a.reload = true,
                 _ => a.json = true,
             }
             continue;
@@ -276,6 +360,11 @@ pub fn parse(args: &[String]) -> Result<Option<BurnArgs>, String> {
     }
     if a.yes && a.confirm.is_none() {
         return Err("burn: --yes needs --confirm IDENTITY (the identity a dry run shows)".into());
+    }
+    if a.reload && !a.simulate {
+        return Err(
+            "burn: --reload re-reads the disc after a simulation; it needs --simulate".into(),
+        );
     }
     if a.simulate && a.erase {
         return Err("burn: --simulate cannot erase; blank the disc first".into());
@@ -353,6 +442,9 @@ pub struct Report {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal: Option<i32>,
+    /// After `--reload`: the disc as the drive reports it once reloaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_reload: Option<String>,
 }
 
 impl Report {
@@ -374,6 +466,7 @@ impl Report {
             result: None,
             error: None,
             signal: None,
+            after_reload: None,
         }
     }
 }
@@ -391,6 +484,7 @@ fn options(a: &BurnArgs, p: &Probe) -> Result<Options, String> {
         append_at: a.append_at,
         bufe: !a.no_bufe,
         opc: !a.no_opc,
+        write_offset: write_offset_for(a, p)?,
         ..Options::default()
     })
 }
@@ -599,10 +693,14 @@ pub fn write_on<T: Transport + ?Sized>(
                 exec::burn(t, pol, program, &mut *data, &o, stop, sink).map_err(|e| e.message)?;
             let mut result = out.state.clone();
             if a.verify && out.completed && !out.simulated {
-                let v = verify::verify(t, &mut *data, &out.tracks, 32, stop, sink)
+                let offsets = audio_offsets(a, &p, &out.plan);
+                let v = verify::verify_with(t, &mut *data, &out.tracks, 32, stop, sink, &offsets)
                     .map_err(|e| e.message)?;
                 result.push_str(&if v.ok {
-                    "; verified: every block matches the source".to_string()
+                    format!(
+                        "; verified: every block matches the source{}",
+                        v.audio_shift.map(|s| shift_words(&s)).unwrap_or_default()
+                    )
                 } else if v.cancelled {
                     "; verification stopped".to_string()
                 } else {
@@ -625,6 +723,25 @@ pub fn write_on<T: Transport + ?Sized>(
             r.outcome = Some(out);
             Ok(())
         }
+    }
+}
+
+/// How the audio was found against the source, for the result line.
+pub fn shift_words(s: &verify::AudioShift) -> String {
+    match s.corrected_samples {
+        Some(0) => format!(
+            " (audio sample-exact after read offset {:+})",
+            s.read_offset.unwrap_or(0)
+        ),
+        Some(c) => format!(
+            " (audio at a shift of {c:+} samples after read offset {:+}: a write offset is not \
+             corrected)",
+            s.read_offset.unwrap_or(0)
+        ),
+        None => format!(
+            " (audio at a raw shift of {:+} samples; the read offset is not known)",
+            s.raw_samples
+        ),
     }
 }
 
@@ -753,6 +870,11 @@ fn run_linux(a: &BurnArgs) -> Done {
                 ),
             );
         }
+    }
+    if a.write && a.action != Action::Info {
+        // A desktop automount or audio CD view holding the drive makes the
+        // burn fail with 'busy': say so before anything starts.
+        crate::desktop::check_devices(std::slice::from_ref(&a.device), false);
     }
     let source = match &a.source {
         Some(s) if a.action == Action::Burn => match open_source(a, s) {
@@ -932,8 +1054,12 @@ fn run_linux(a: &BurnArgs) -> Done {
         },
         (None, None) => write_on(a, &mut dev, &identity, None, None, stop, &mut sink, &mut r),
     };
+    drop(dev);
     if let Err(e) = res {
         return fail(a, r, text, e);
+    }
+    if a.reload && r.outcome.as_ref().is_some_and(|o| o.simulated) {
+        r.after_reload = Some(reload_and_probe(a));
     }
     if stop.load(Ordering::SeqCst) {
         r.signal = drivesalvage_image::signal::received();
@@ -950,14 +1076,32 @@ fn run_linux(a: &BurnArgs) -> Done {
                 "Verify:   track {} sha256 {} ({}), {} differ, {} unreadable",
                 t.number,
                 t.disc_sha256,
-                if t.disc_sha256 == t.source_sha256 {
+                if t.mismatched + t.unreadable > 0 {
+                    "DIFFERS"
+                } else if t.disc_sha256 == t.source_sha256 {
                     "matches"
                 } else {
-                    "DIFFERS"
+                    "matches at the shift; edges shifted out"
                 },
                 t.mismatched,
                 t.unreadable
             );
+        }
+        if let Some(s) = &v.audio_shift {
+            let _ = writeln!(
+                text,
+                "Audio:    raw shift {:+} samples (expected {:+}{}){}; write offset corrected: {:+}",
+                s.raw_samples,
+                s.expected_raw_samples,
+                if s.detected { "" } else { ", not found in the audio" },
+                s.corrected_samples
+                    .map(|c| format!(", {c:+} after read offset {:+}", s.read_offset.unwrap_or(0)))
+                    .unwrap_or_default(),
+                s.write_offset_applied
+            );
+        }
+        for n in &v.notes {
+            let _ = writeln!(text, "Note:     {n}");
         }
         for f in &v.bad_files {
             let _ = writeln!(text, "Bad file: {f}");
@@ -966,9 +1110,37 @@ fn run_linux(a: &BurnArgs) -> Done {
     if let Some(e) = &r.error {
         let _ = writeln!(text, "Error:    {e}");
     }
+    if let Some(d) = &r.after_reload {
+        let _ = writeln!(text, "Reloaded: {d}");
+    }
     let _ = write!(text, "Result:   {}", r.result.clone().unwrap_or_default());
     let code = exit_code(a, &r);
     report(a, &r, text, code)
+}
+
+/// `--reload`: opens and closes the tray, waits for the drive and probes
+/// the disc again (read-only), so the real state replaces the simulated one.
+#[cfg(target_os = "linux")]
+fn reload_and_probe(a: &BurnArgs) -> String {
+    if let Err(e) = drivesalvage_transport::linux::reload_tray(&a.device) {
+        return format!(
+            "the tray could not be reloaded ({e}); eject and close it by hand, then run `burn {} \
+             --info`",
+            a.device.display()
+        );
+    }
+    let mut ro = match crate::optical::open_device(&a.device, a.timeout_s) {
+        Ok(d) => d,
+        Err(e) => return format!("reloaded, but the drive could not be opened again: {e}"),
+    };
+    // A slot or tray needs a few seconds to spin the disc up again.
+    if let Err(e) = probe::wait_ready(&mut ro, Duration::from_millis(500), 120, |_| {}) {
+        return format!("reloaded, but the drive is not ready: {e}");
+    }
+    match probe::probe(&mut ro) {
+        Ok(p) => p.describe(),
+        Err(e) => format!("reloaded, but the probe failed: {e}"),
+    }
 }
 
 /// Augments an ISO image with ECC to fill the disc (`--ecc OUT`), then opens

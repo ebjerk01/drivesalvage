@@ -153,6 +153,14 @@ drivesalvage audio names --library ~/DiscLibrary --review
 * `rip --names` writes `NAME.names.json` next to the rip; it does not change
   the tags or file names of the rip. `--save` for a library disc writes
   `musicbrainz.json` (and `cover.jpg`) into its folder.
+* In an archive batch: `archive run --names` (the Disc library page's
+  *Name audio CDs from MusicBrainz* switch, the background service's `names`
+  setting; all off by default) looks up each audio CD right after it is
+  archived. One match names the disc (its title in the catalogue) and
+  writes `musicbrainz.json`; several make it **needs a name**; none, or no
+  network, leave it as it was. Each lookup is a `names` line in
+  `--progress jsonl` (`id`, `status`: `named`, `needs-a-name`, `not-found`;
+  `title`, `matches`, `error`). A failed lookup never fails the disc.
 
 ## Verify
 
@@ -160,6 +168,30 @@ drivesalvage audio names --library ~/DiscLibrary --review
 image) of a rip, recomputes CRC-32 and AccurateRip checksums and compares them
 with the report; it exits non-zero on any difference. FLAC files are fully
 decoded and their MD5 checked.
+
+## Compare a rip with its source
+
+```
+drivesalvage audio compare SOURCE RIP [--max-shift N] [--shift N] [--json]
+```
+
+checks whether a rip is sample-exact with the audio it came from, for
+example a disc you burned from WAV files and ripped back. Each side is a WAV
+or FLAC file, raw 16-bit stereo PCM, a folder of WAV/FLAC tracks (read in
+name order, as one stream), or a disc image (`.cue`, `.ccd` and the other
+image formats: its audio tracks in disc order).
+
+The shift between the two is found first (within ±6000 samples by default):
+`+6` means the rip's audio comes 6 samples later than the source. Then every
+sample is compared at that shift, in constant memory. The report gives the
+number of differing samples, how many of them are silence in the rip
+(dropouts), the first 100 ranges in source sample positions, and the samples
+only one side has (the shift at the edges), which are not differences. Exit
+status 0 when every compared sample matches.
+
+The shift found is what a write offset or a read offset moves the audio by:
+a rip made with the correct read offset of a disc burned without write
+offset correction shows the burner's write offset (docs/DB.md, `write_offset`).
 
 ## Progress and scripting
 

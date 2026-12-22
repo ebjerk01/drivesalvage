@@ -12,7 +12,7 @@ sticks, and even DV camcorder tapes over FireWire. You can use it from a
 friendly desktop app, `drivesalvage-ui` (GTK 4), or from the command line,
 `drivesalvage`, on Linux.
 
-> **Status: 1.0.0-rc1, the first release candidate.** New to it? Start with the
+> **Status: 1.0.0-rc2, the second release candidate.** New to it? Start with the
 > [handbook](docs/HANDBOOK.md). What changed: [CHANGELOG.md](CHANGELOG.md).
 > Plans: [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -70,7 +70,7 @@ disk rescue, images, burning, tape capture and the work log.
 On Ubuntu 26.04 or Debian 13, install the Debian package:
 
 ```sh
-sudo apt install ./drivesalvage_1.0.0~rc1-1_amd64.deb
+sudo apt install ./drivesalvage_1.0.0~rc2-1_amd64.deb
 ```
 
 It installs both programs, the desktop entry, man pages (`man drivesalvage`), shell

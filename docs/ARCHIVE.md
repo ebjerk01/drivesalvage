@@ -306,6 +306,8 @@ interleaved.
 | `skipped` | `label`, `matched`, `reason`, `outcome` (`duplicate`, `skipped`) |
 | `ejected` / `eject_failed` | `how` / `error` |
 | `disc_failed` | `label`, `error` (the batch goes on) |
+| `names` | `id`, `status` (`named`, `needs-a-name`, `not-found`), `title`, `matches`, `error` (`--names`) |
+| `loader` | `op` (`load`, `unload`), `kind`, `error`, `needs_person` (`--loader`) |
 | `attention` | `reason`: the drive stopped and needs a person |
 | `drive_done` | `reason`, `attention`: the drive's part of the batch ended |
 | `batch_ended` | see below |
@@ -339,6 +341,14 @@ arrived", "every drive needs attention"). `discs` is the sum of `counts`.
 this batch's). In Rust the same object is
 `drivesalvage::archive::engine::batch_ended_json`, and the event is
 `BatchEvent::BatchEnded`.
+
+## The desktop and the drive
+
+A desktop that automounts discs or opens audio CDs holds the drive, and
+reads can fail with "busy". `archive run` warns when it sees that (mounts of
+the drive and programs with it open). `--release-desktop` asks udisks and
+gvfs to let go first, the way the file manager's unmount button does; it
+never kills programs. See [SAFETY.md](SAFETY.md#desktop-services-holding-a-drive---release-desktop-opt-in).
 
 ## Ejecting
 
@@ -400,6 +410,25 @@ systemctl --user enable --now "drivesalvage-library-check@$(systemd-escape --pat
 ```
 
 `systemctl --user disable --now` with the same name switches it off again.
+The same from drivesalvage: `drivesalvage service library-check ~/DiscLibrary
+on|off|status`, or the Disc library page's *Check the library every week*
+switch.
+
+## Alerts, names and the background service
+
+* `--alert` sends alerts with your alert settings ([ALERTS.md](ALERTS.md)):
+  a disc archived (with errors), a protected disc refused, a drive that
+  needs attention, all drives idle, little free space (checked between
+  discs), a loader problem, and the batch completed. The desktop app's
+  batches always pass it.
+* `--names` names audio CDs from MusicBrainz after they are archived
+  (online, opt-in; [AUDIO.md](AUDIO.md)). An unattended batch never asks:
+  a disc with several matching releases is marked "needs a name" (`audio
+  names --library LIB --review`).
+* `--loader SPEC` lets a robot feed the drives ([LOADER.md](LOADER.md)).
+* The opt-in background service runs batches when you insert discs, also
+  while the app is closed, and the app controls it ([SERVICE.md](SERVICE.md),
+  [API.md](API.md)).
 
 ## Robot loaders
 

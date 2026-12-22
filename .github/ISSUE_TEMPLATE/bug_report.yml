@@ -32,7 +32,7 @@ body:
     attributes:
       label: drivesalvage version
       description: Output of `drivesalvage --version` (the app shows it under About).
-      placeholder: drivesalvage 1.0.0-rc1 (commit ...)
+      placeholder: drivesalvage 1.0.0-rc2 (commit ...)
     validations:
       required: true
   - type: input

@@ -30,6 +30,10 @@
 //! the outcome describes the disc as READ DISC INFORMATION reports it
 //! afterwards.
 //!
+//! Audio write offset ([`Plan::write_offset`]): audio blocks are sent
+//! shifted by whole samples, zeros past the ends of the stream, the way
+//! public burning guides describe write offset correction.
+//!
 //! Original code.
 //!
 //! Provenance: MMC-3 (T10/1363-D revision 10g) write model and commands (Write
@@ -41,6 +45,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use drivesalvage_core::pcm::Shifter;
 use drivesalvage_core::Policy;
 use drivesalvage_transport::allow_burn::{self as b, WriteParams, WriteParamsReference};
 use drivesalvage_transport::{MmcCommand, Transport, TransportError};
@@ -93,7 +98,12 @@ pub struct WrittenTrack {
 pub struct DiscState {
     pub disc_status: u8,
     pub last_session_state: u8,
+    /// READ DISC INFORMATION's count, which includes an open session.
     pub sessions: u16,
+    /// Closed sessions.
+    pub sessions_closed: u16,
+    /// The next (or an incomplete) session is open.
+    pub open_session: bool,
     pub appendable: bool,
     pub description: String,
 }
@@ -114,6 +124,11 @@ pub struct Outcome {
     pub disc: Option<DiscState>,
     /// One honest sentence about the disc.
     pub state: String,
+    /// After a simulation the drive reports a different disc than before
+    /// it: many drives show the simulated layout until the disc is
+    /// reloaded. `disc` is then not the real state; reload the tray and
+    /// probe again.
+    pub reload_advised: bool,
     pub notes: Vec<String>,
 }
 
@@ -358,12 +373,27 @@ impl<T: Transport + ?Sized, D: ProgramData + ?Sized> Burner<'_, T, D> {
             written: 0,
         });
         let data = &mut *self.data;
+        // Track at once: the write offset shifts each audio track on its
+        // own (the drive puts a gap between tracks).
+        let shift = i64::from(self.plan.write_offset);
+        let mut shifter = (kind == TrackKind::Audio && shift != 0)
+            .then(|| Shifter::new(shift, TrackKind::Audio.block_size()));
         let mut fill = |k: u64, out: &mut [u8]| -> Result<(), Error> {
-            if k < blocks {
-                data.block(i, k as i64, out)
-            } else {
-                out.fill(0);
-                Ok(())
+            let mut get = |j: i64, buf: &mut [u8]| -> Result<bool, Error> {
+                if (0..blocks as i64).contains(&j) {
+                    data.block(i, j, buf).map(|_| true)
+                } else {
+                    Ok(false)
+                }
+            };
+            match shifter.as_mut() {
+                Some(sh) => sh.fill(k as i64, out, &mut get),
+                None => {
+                    if !get(k as i64, out)? {
+                        out.fill(0);
+                    }
+                    Ok(())
+                }
             }
         };
         let r = write_run(
@@ -557,16 +587,23 @@ impl<T: Transport + ?Sized, D: ProgramData + ?Sized> Burner<'_, T, D> {
             });
             let data = &mut *self.data;
             let span = *s;
+            let spans = &l.spans;
+            // The write offset shifts the audio of the session as one
+            // stream: the run of adjacent audio tracks this one is in.
+            let shift = i64::from(self.plan.write_offset);
+            let mut shifter = (span.kind == TrackKind::Audio && shift != 0)
+                .then(|| Shifter::new(shift, TrackKind::Audio.block_size()));
+            let (lo, hi) = audio_run(spans, span.track);
             let mut fill = |k: u64, out: &mut [u8]| -> Result<(), Error> {
                 let lba = span.pregap_lba + k as i64;
-                let rel = lba - span.start;
-                if (rel < 0 && rel >= -i64::from(span.source_pregap))
-                    || (rel >= 0 && lba < span.data_end)
-                {
-                    data.block(span.track, rel, out)
-                } else {
-                    out.fill(0);
-                    Ok(())
+                match shifter.as_mut() {
+                    None => sao_block(spans, &mut *data, lba, out).map(|_| ()),
+                    Some(sh) => sh.fill(lba, out, &mut |i, buf| {
+                        if i < lo || i >= hi {
+                            return Ok(false);
+                        }
+                        sao_block(spans, &mut *data, i, buf)
+                    }),
                 }
             };
             let count = (s.end - s.pregap_lba) as u64;
@@ -726,6 +763,46 @@ impl<T: Transport + ?Sized, D: ProgramData + ?Sized> Burner<'_, T, D> {
     }
 }
 
+/// Block `lba` of a session-at-once program as written without an offset:
+/// the source's pregap and user data, zeros elsewhere. False when no track
+/// covers `lba`.
+fn sao_block<D: ProgramData + ?Sized>(
+    spans: &[cue::Span],
+    data: &mut D,
+    lba: i64,
+    out: &mut [u8],
+) -> Result<bool, Error> {
+    let Some(span) = spans.iter().find(|s| s.pregap_lba <= lba && lba < s.end) else {
+        out.fill(0);
+        return Ok(false);
+    };
+    let rel = lba - span.start;
+    if (rel < 0 && rel >= -i64::from(span.source_pregap)) || (rel >= 0 && lba < span.data_end) {
+        data.block(span.track, rel, out)?;
+    } else {
+        out.fill(0);
+    }
+    Ok(true)
+}
+
+/// `[first, end)` LBAs of the run of adjacent audio tracks holding program
+/// track `track` (pregaps included).
+fn audio_run(spans: &[cue::Span], track: usize) -> (i64, i64) {
+    let Some(i) = spans.iter().position(|s| s.track == track) else {
+        return (0, 0);
+    };
+    let audio = |k: usize| spans[k].kind == TrackKind::Audio;
+    let mut a = i;
+    while a > 0 && audio(a - 1) && spans[a - 1].end == spans[a].pregap_lba {
+        a -= 1;
+    }
+    let mut b = i;
+    while b + 1 < spans.len() && audio(b + 1) && spans[b].end == spans[b + 1].pregap_lba {
+        b += 1;
+    }
+    (spans[a].pregap_lba, spans[b].end)
+}
+
 fn disc_state<T: Transport + ?Sized>(t: &mut T) -> Option<DiscState> {
     let p = probe::probe(t).ok()?;
     if p.medium == Medium::None {
@@ -733,6 +810,8 @@ fn disc_state<T: Transport + ?Sized>(t: &mut T) -> Option<DiscState> {
             disc_status: 0,
             last_session_state: 0,
             sessions: 0,
+            sessions_closed: 0,
+            open_session: false,
             appendable: false,
             description: "no disc in the drive (was the tray opened?): its state is unknown".into(),
         });
@@ -741,6 +820,8 @@ fn disc_state<T: Transport + ?Sized>(t: &mut T) -> Option<DiscState> {
         disc_status: p.disc_status,
         last_session_state: p.last_session_state,
         sessions: p.sessions,
+        sessions_closed: p.sessions_closed,
+        open_session: p.open_session,
         appendable: p.is_appendable(),
         description: p.describe(),
     })
@@ -754,9 +835,18 @@ fn summary(plan: &Plan, end: &End, tracks: &[WrittenTrack], disc: Option<&DiscSt
         |d| d.description.clone(),
     );
     if plan.simulate {
-        return match end {
-            End::Done => format!("simulation completed: nothing was recorded ({state})"),
-            _ => format!("simulation stopped: nothing was recorded ({state})"),
+        let how = if matches!(end, End::Done) {
+            "completed"
+        } else {
+            "stopped"
+        };
+        return match disc {
+            Some(d) if d.description.starts_with(SIMULATED) => format!(
+                "simulation {how}: nothing was recorded; the drive shows the simulated layout \
+                 until the disc is reloaded (reload the tray: --reload, or eject and close it, \
+                 then `burn DEVICE --info`)"
+            ),
+            _ => format!("simulation {how}: nothing was recorded ({state})"),
         };
     }
     match end {
@@ -787,6 +877,10 @@ fn summary(plan: &Plan, end: &End, tracks: &[WrittenTrack], disc: Option<&DiscSt
         }
     }
 }
+
+/// How the disc description begins when the drive reports something else
+/// after a simulation than before it.
+pub const SIMULATED: &str = "as reported after the simulation, not the real state";
 
 fn prepare<T: Transport + ?Sized>(
     t: &mut T,
@@ -886,6 +980,7 @@ pub fn burn<T: Transport + ?Sized, D: ProgramData + ?Sized>(
         }
     }
     let total = pl.write_blocks;
+    let before = (p.disc_status, p.sessions, p.free_blocks, p.next_writable);
     let mut bu = Burner {
         t,
         pol,
@@ -903,7 +998,29 @@ pub fn burn<T: Transport + ?Sized, D: ProgramData + ?Sized>(
     let end = bu.run(ev);
     notes.append(&mut bu.notes);
     let tracks = std::mem::take(&mut bu.tracks);
-    let disc = disc_state(bu.t);
+    let mut disc = disc_state(bu.t);
+    let mut reload_advised = false;
+    if pl.simulate {
+        // Nothing was recorded, so a disc that now reads differently shows
+        // the drive's simulated state, not the medium.
+        if let (Some(d), Ok(after)) = (disc.as_mut(), probe::probe(bu.t)) {
+            if (
+                after.disc_status,
+                after.sessions,
+                after.free_blocks,
+                after.next_writable,
+            ) != before
+            {
+                reload_advised = true;
+                d.description = format!("{SIMULATED}: {}", d.description);
+                notes.push(
+                    "the drive reports the simulated layout until the disc is reloaded; nothing \
+                     was recorded"
+                        .into(),
+                );
+            }
+        }
+    }
     let state = summary(&pl, &end, &tracks, disc.as_ref());
     Ok(Outcome {
         completed: matches!(end, End::Done),
@@ -917,6 +1034,7 @@ pub fn burn<T: Transport + ?Sized, D: ProgramData + ?Sized>(
         },
         disc,
         state,
+        reload_advised,
         notes,
         plan: pl,
     })

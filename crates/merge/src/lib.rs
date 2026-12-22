@@ -49,7 +49,9 @@ pub use cd::CdCheck;
 pub use check::{CheckResult, NoCheck, RepairResult, SectorCheck};
 pub use cooked::{CookedCheck, COOKED_SECTOR};
 pub use dvd::{DvdRawCheck, DVD_RAW_SECTOR};
-pub use merge::{Class, MergeConfig, Merger, RepairMethod, SectorResult, SectorStatus};
+pub use merge::{
+    Class, MergeConfig, Merger, RepairMethod, SectorResult, SectorStatus, DEFAULT_AGREE_READS,
+};
 pub use plan::{plan_retries, retry_lbas, RetryOptions, RetryRange};
 pub use run::{
     mapfile_status, merge_range, merge_to_files, Contributor, DriveStats, ImageSink, MemSamples,

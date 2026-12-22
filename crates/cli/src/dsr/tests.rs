@@ -320,6 +320,7 @@ fn imported_store_merges_like_optical_merge() {
         user_data: false,
         range: None,
         no_address_check: false,
+        agree: None,
         json: true,
     };
     let d = merge(&m);

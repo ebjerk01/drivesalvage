@@ -18,11 +18,13 @@ use drivesalvage_vdrive::{
     in_process_shared, DriveConfig, MediaKind, Medium, Replay, SharedDrive, VirtualDrive,
 };
 
+mod hooks;
+
 use super::engine::{folder_log, BatchEvent, BatchHooks, Drive, RunArgs};
 use super::runner::{self, run_drives};
 use super::*;
 
-fn tmp(name: &str) -> PathBuf {
+pub(crate) fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("ds-archive-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
@@ -30,7 +32,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 /// A disc image with photos and a text file; returns (image, source files).
-fn make_iso(
+pub(crate) fn make_iso(
     dir: &Path,
     name: &str,
     photos: usize,
@@ -142,6 +144,8 @@ fn batch(
         events: &mut ev,
         log: &mut log,
         namer: None,
+        control: None,
+        loader: None,
     };
     run_batch(a, d, &mut hooks).unwrap()
 }
@@ -592,6 +596,8 @@ fn several_drives_at_once() {
         events: &mut ev,
         log: &mut log,
         namer: None,
+        control: None,
+        loader: None,
     };
     let s = run_drives(&a, makers, &mut hooks).unwrap();
     // Read once: the wedding DVD, the photo CD and the damaged DVD.
@@ -728,6 +734,8 @@ fn disc_limit_and_copy_as_is() {
         events: &mut ev,
         log: &mut log,
         namer: None,
+        control: None,
+        loader: None,
     };
     let s = run_drives(&a, makers, &mut hooks).unwrap();
     assert_eq!(s.archived.len(), 3, "{s:?}");

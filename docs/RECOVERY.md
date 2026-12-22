@@ -24,6 +24,58 @@ counted as damage:
 - `--no-raw-fallback` turns the re-read off; refused sectors are recorded as
   wrong mode (report: `wrong_mode_ranges`).
 
+## Bad areas: skip first, fill later (default)
+
+A sector the drive cannot correct costs it seconds of its own retries before
+it reports the error: about 20 s per L-EC-uncorrectable sector on an ASUS
+BW-16D1HT. A sanded or scratched band (a short bad run on every revolution,
+over thousands of revolutions) read sector by sector would keep the first
+pass there for many hours before the rest of the disc was read once. So
+`optical read` and `optical recover` work like GNU ddrescue:
+
+1. **Sweep** (the first pass of a run): chunks are read in order; a chunk that
+   fails is not split but left untried, and the read jumps ahead. The jump
+   starts at the chunk size, doubles after each consecutive failed chunk (up
+   to `--skip-max`, by default 1/128 of the range, at most 65536 sectors) and
+   halves after each chunk that reads. The report and the map show the
+   jumped-over sectors as untried (`skipped_sectors` per pass).
+2. **Fill** (the next passes; in the same pass when the run has only one):
+   every untried gap is read inwards from both edges, from the left forwards
+   and from the right backwards. Reads double after a success (up to the
+   chunk size) and drop to single sectors after a failure; a bad sector is
+   recorded and the fill goes on from the other edge. Good sectors next to
+   good data come first, and each bad sector is met once.
+3. **Retries**: only then are failed sectors read again (the retry part of
+   each pass, as before).
+
+`--gap-time S` caps the time per gap per pass: the rest of a gap stays
+untried for the next pass, so one bad area cannot use up a pass that other
+gaps need (`deferred_sectors`). `--no-skip` restores the old behaviour: a
+failed chunk is read one sector at a time at once.
+
+Failed reads that take over 5 s are counted (`slow_failures`,
+`slowest_failure_ms`). They are the drive's internal retries; with
+`--allow-drive-state --drive-retries 1` (or 0) a bad sector fails fast, and
+the text summary suggests it. Fewer drive retries can also mean fewer
+recovered sectors: use them for the first passes over a damaged area, and
+let the last pass run at the drive's default.
+
+## Audio sectors: agreeing reads (`--agree N`)
+
+Audio sectors have no EDC, so no read of one can be verified. Without a rule
+every audio sector would stay a best guess and be re-read on every pass. An
+audio (uncheckable) sector is **agreed**, and counts as recovered, when at
+least N reads without C2 errors returned identical bytes and no other read
+without C2 errors differs: the "test and copy" rule of secure audio rippers.
+Reads flagged by C2 count neither for nor against. The default is N = 2
+(`optical read`, `optical recover`, `optical merge`, `dsr merge`); `--agree 0`
+turns it off, a larger N asks for more agreeing reads. Agreed sectors are not
+re-read by later passes; the merge summary counts them as `agreed`.
+
+A drive that caches audio, or that lies about C2, can return the same wrong
+bytes twice; for archival rips use `audio rip` (secure mode, AccurateRip) as
+well, or raise N and read with another drive.
+
 ## Retry strategy (opt-in)
 
 | option | effect |
@@ -68,6 +120,14 @@ sectors its data contributed to, and the sectors only it recovered
   Needs the merge to cover LBA 0..end.
 - `user-data`: 2048-byte user data; a DVD raw project (2064-byte sectors) is
   cut to bytes 12..2060.
+- Audio CDs: `optical read --project` keeps the media catalog number, each
+  audio track's ISRC (READ SUB-CHANNEL) and the raw CD-TEXT packs (READ TOC
+  format 0101b) in the layout, once per project (unassigned, all-zero codes
+  are left out). `cue` writes CATALOG, ISRC and the CD-TEXT TITLE, PERFORMER
+  and SONGWRITER of the disc and of each track; `ccd` writes CATALOG, ISRC
+  and every CD-TEXT pack. Projects read before this get the codes on their
+  next `optical read`.
+- A folder in `-o` that does not exist yet is created.
 
 `vdrive mount P.dsr` serves a raw CD project through its BIN/CUE export, so
 multi-session projects mount with all sessions.

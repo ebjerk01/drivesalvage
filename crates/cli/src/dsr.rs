@@ -69,6 +69,7 @@ pub enum DsrCmd {
         dir: PathBuf,
         range: Option<Range<i64>>,
         no_address_check: bool,
+        agree: Option<u32>,
     },
     Export {
         dir: PathBuf,
@@ -110,6 +111,7 @@ pub fn parse(args: &[String]) -> Result<Option<(DsrCmd, bool)>, String> {
     let mut json = false;
     let (mut sector_size, mut medium, mut lba_range) = (None, "unknown".to_string(), None);
     let (mut subch, mut timing, mut no_addr) = (false, false, false);
+    let mut agree = None;
     let (mut store, mut image, mut map, mut out) = (None, None, None, None);
     let (mut first_lba, mut drive, mut range) = (0i64, None, None);
     let mut kind = ExportKind::Image;
@@ -169,6 +171,7 @@ pub fn parse(args: &[String]) -> Result<Option<(DsrCmd, bool)>, String> {
             ("import", "--drive") => drive = Some(value("--drive")?),
             ("merge", "--range") => range = Some(parse_range(&value("--range")?)?),
             ("merge", "--no-address-check") => no_addr = switch("--no-address-check")?,
+            ("merge", "--agree") => agree = Some(crate::optical::parse_agree(&value("--agree")?)?),
             ("export", "-o" | "--output") => out = Some(PathBuf::from(value("-o")?)),
             ("export", "--format") => {
                 kind = match value("--format")?.as_str() {
@@ -221,6 +224,7 @@ pub fn parse(args: &[String]) -> Result<Option<(DsrCmd, bool)>, String> {
                 dir,
                 range,
                 no_address_check: no_addr,
+                agree,
             },
             "export" => DsrCmd::Export {
                 dir,
@@ -375,6 +379,7 @@ pub fn execute(c: &DsrCmd, json: bool) -> Result<Done, String> {
             dir,
             range,
             no_address_check,
+            agree,
         } => {
             let mut p = Project::open(dir).map_err(e2s)?;
             let notes = opened(&p);
@@ -382,6 +387,7 @@ pub fn execute(c: &DsrCmd, json: bool) -> Result<Done, String> {
                 .merge(&MergeOptions {
                     range: range.clone(),
                     no_address_check: *no_address_check,
+                    agree_reads: *agree,
                 })
                 .map_err(e2s)?;
             let out = if json {
@@ -423,11 +429,13 @@ pub fn execute(c: &DsrCmd, json: bool) -> Result<Done, String> {
                     &mut o,
                     "Recovered",
                     format!(
-                        "{} (verified {}, repaired {}, searched {})",
+                        "{} (verified {}, repaired {}, searched {}, audio confirmed by \
+                         agreeing reads {})",
                         s.recovered(),
                         s.verified,
                         s.repaired,
-                        s.searched
+                        s.searched,
+                        s.agreed
                     ),
                 );
                 line(
@@ -494,6 +502,20 @@ pub fn execute(c: &DsrCmd, json: bool) -> Result<Done, String> {
             }
             if *kind == ExportKind::Ccd {
                 outs.push(("IMG", out.with_extension("img")));
+            }
+            // A new folder for the outputs is created (never anything else).
+            for (what, path) in &outs {
+                if let Some(parent) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    if !parent.exists() {
+                        std::fs::create_dir_all(parent).map_err(|e| {
+                            format!(
+                                "cannot create the folder {} for the {what}: {e} (create it, or \
+                                 give -o in a folder that exists)",
+                                parent.display()
+                            )
+                        })?;
+                    }
+                }
             }
             for (k, (what, path)) in outs.iter().enumerate() {
                 check_new_output(what, path, &[])?;
@@ -943,7 +965,7 @@ pub(crate) fn optical_read_project<T: Transport + ?Sized>(
         ));
     }
     let notes = opened_notes(&p);
-    match setup_project(&mut p, r, blocks, &cfg) {
+    match setup_project(dev, &mut p, r, blocks, &cfg) {
         Ok(drive) => {
             cfg.first_pass = p.next_pass_id();
             let note = format!("{} observations", p.total_records());
@@ -1028,8 +1050,38 @@ fn opened_notes(p: &Project) -> String {
     opened(p)
 }
 
+/// Audio CDs: the media catalog number, each audio track's ISRC (READ
+/// SUB-CHANNEL formats 02h/03h) and the raw CD-TEXT packs (READ TOC format
+/// 0101b), kept in the layout so the BIN/CUE and CloneCD exports carry them.
+/// Read once per project (`codes_read`); unassigned (all-zero) codes are
+/// left out.
+fn read_disc_codes<T: Transport + ?Sized>(dev: &mut T, l: &mut Layout) {
+    use drivesalvage_audio::disc as ad;
+    if l.extra.contains_key("codes_read") || !l.tracks.iter().any(|t| t.mode == "audio") {
+        return;
+    }
+    if let Some(m) = ad::read_mcn(dev) {
+        l.extra.insert("catalog".into(), json!(m));
+    }
+    let packs = ad::read_cdtext_packs(dev);
+    if !packs.is_empty() {
+        let hex: Vec<String> = packs
+            .iter()
+            .map(|p| p.iter().map(|b| format!("{b:02x}")).collect())
+            .collect();
+        l.extra.insert("cdtext_packs".into(), json!(hex));
+    }
+    for t in l.tracks.iter_mut().filter(|t| t.mode == "audio") {
+        if let Some(i) = ad::read_isrc(dev, t.number) {
+            t.extra.insert("isrc".into(), json!(i));
+        }
+    }
+    l.extra.insert("codes_read".into(), json!(true));
+}
+
 /// Records the drive, the medium range and the TOC; returns the drive id.
-fn setup_project(
+fn setup_project<T: Transport + ?Sized>(
+    dev: &mut T,
     p: &mut Project,
     r: &DriveReport,
     blocks: Option<[i64; 2]>,
@@ -1038,10 +1090,21 @@ fn setup_project(
     if p.manifest().medium.lba_range.is_none() && blocks.is_some() {
         p.set_lba_range(blocks);
     }
-    if p.manifest().layout.is_none() {
-        if let Some(l) = layout_from_report(r) {
-            p.set_layout(Some(l));
+    match p.manifest().layout.clone() {
+        None => {
+            if let Some(mut l) = layout_from_report(r) {
+                read_disc_codes(dev, &mut l);
+                p.set_layout(Some(l));
+            }
         }
+        // Projects read before the codes were kept get them on the next read.
+        Some(mut l) if l.source == "toc" && !l.extra.contains_key("codes_read") => {
+            read_disc_codes(dev, &mut l);
+            if l.extra.contains_key("codes_read") {
+                p.set_layout(Some(l));
+            }
+        }
+        Some(_) => {}
     }
     let i = &r.inquiry;
     let nonempty = |s: &str| {

@@ -59,7 +59,7 @@ impl RetryRange {
 
 fn wanted(s: &SectorSummary, opts: &RetryOptions) -> bool {
     let by_class = match s.status.class() {
-        Class::Verified => false,
+        Class::Verified | Class::Agreed => false,
         Class::Repaired | Class::Searched => !opts.skip_recovered,
         Class::BestGuess | Class::NoData => true,
     };
@@ -113,7 +113,7 @@ pub fn plan_retries(sectors: &[SectorSummary], opts: &RetryOptions) -> Vec<Retry
             Class::NoData => r.no_data += 1,
             Class::BestGuess => r.best_guess += 1,
             Class::Repaired | Class::Searched => r.recovered_unverified += 1,
-            Class::Verified => {}
+            Class::Verified | Class::Agreed => {}
         }
     }
     out

@@ -105,6 +105,7 @@ impl Project {
             extents,
             ..DiscLayout::default()
         };
+        crate::export::apply_codes(layout_m.as_ref(), &mut layout);
         layout.rebuild_sessions(&[]);
         if let Some(l) = &layout_m {
             for s in &mut layout.sessions {

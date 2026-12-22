@@ -114,6 +114,7 @@ impl Project {
         let outcome = self.merge(&MergeOptions {
             range,
             no_address_check: false,
+            agree_reads: None,
         })?;
         let lbas: BTreeSet<i64> = d.sectors.iter().map(|s| s.0).collect();
         let recovered = self.mark_resolved(&lbas, &d.mark)?;

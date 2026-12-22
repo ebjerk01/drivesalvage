@@ -111,6 +111,13 @@ pub struct DriveReport {
     pub raw_toc: Option<drivesalvage_core::mmc::RawToc>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<TrackInfo>,
+    /// A recordable CD's ATIP (blank or appendable CD-R/RW).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub atip: Option<drivesalvage_core::atip::Atip>,
+    /// Steps not sent, or whose failure is normal for this disc (READ TOC on
+    /// blank media answers INVALID FIELD IN CDB, 24h/00h).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<StepError>,
     pub summary: Capabilities,
     /// Steps that failed; the rest of the report is still valid.
     pub errors: Vec<StepError>,
@@ -275,6 +282,8 @@ pub fn probe<T: Transport + ?Sized>(dev: &mut T) -> Result<DriveReport, String> 
         raw_toc_sessions: Vec::new(),
         raw_toc: None,
         tracks: Vec::new(),
+        atip: None,
+        skipped: Vec::new(),
         summary: Capabilities {
             media: MediaFamily::None,
             c2_pointers: None,
@@ -304,14 +313,52 @@ fn probe_disc<T: Transport + ?Sized>(
     r: &mut DriveReport,
     errors: &mut Vec<StepError>,
 ) {
-    r.capacity = step(errors, "READ CAPACITY", || {
-        let b = fetch(dev, MmcCommand::read_capacity(), 8).map_err(|e| describe(&e))?;
-        parse_capacity(&b).map_err(|e| e.to_string())
-    });
     r.disc = step(errors, "READ DISC INFORMATION", || {
         let b = fetch(dev, MmcCommand::read_disc_information(34), 34).map_err(|e| describe(&e))?;
         parse_disc_info(&b).map_err(|e| e.to_string())
     });
+    let media = r
+        .configuration
+        .as_ref()
+        .map_or(MediaFamily::Other, |c| c.media);
+    // A blank disc has no TOC and no recorded capacity: READ TOC answers
+    // INVALID FIELD IN CDB (24h/00h) and READ CAPACITY nothing useful. Its
+    // capacity comes from the disc information and, on CD, the ATIP.
+    let blank = r.disc.is_some_and(|d| d.disc_status == 0);
+    let mut cap_errors = Vec::new();
+    r.capacity = step(&mut cap_errors, "READ CAPACITY", || {
+        let b = fetch(dev, MmcCommand::read_capacity(), 8).map_err(|e| describe(&e))?;
+        parse_capacity(&b).map_err(|e| e.to_string())
+    });
+    if blank {
+        r.skipped.append(&mut cap_errors);
+    } else {
+        errors.append(&mut cap_errors);
+    }
+    // ATIP: recordable CDs that are blank or still appendable (a pressed or
+    // finalized disc may have none; its failure is not an error).
+    if media == MediaFamily::Cd && r.disc.is_some_and(|d| d.disc_status != 2) {
+        let mut atip_errors = Vec::new();
+        r.atip = step(&mut atip_errors, "READ TOC (format 4, ATIP)", || {
+            let b =
+                fetch(dev, MmcCommand::read_toc(4, true, 0, 32), 32).map_err(|e| describe(&e))?;
+            drivesalvage_core::atip::parse_atip(&b).map_err(|e| e.to_string())
+        });
+        r.skipped.append(&mut atip_errors);
+    }
+    if blank {
+        for step in [
+            "READ TOC (format 0)",
+            "READ TOC (format 1)",
+            "READ TOC (format 2)",
+        ] {
+            r.skipped.push(StepError {
+                step,
+                error: "not sent: a blank disc has no table of contents".into(),
+            });
+        }
+        return;
+    }
     r.toc = step(errors, "READ TOC (format 0)", || {
         let b =
             fetch(dev, MmcCommand::read_toc(0, false, 0, 804), 804).map_err(|e| describe(&e))?;
@@ -321,10 +368,6 @@ fn probe_disc<T: Transport + ?Sized>(
         let b = fetch(dev, MmcCommand::read_toc(1, false, 0, 12), 12).map_err(|e| describe(&e))?;
         parse_session_info(&b).map_err(|e| e.to_string())
     });
-    let media = r
-        .configuration
-        .as_ref()
-        .map_or(MediaFamily::Other, |c| c.media);
     // The raw TOC (format 2) exists only on CD (MMC-6 Table 474).
     if media == MediaFamily::Cd {
         if let Some(raw) = step(errors, "READ TOC (format 2)", || {

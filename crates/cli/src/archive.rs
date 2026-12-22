@@ -9,11 +9,12 @@
 //! Provenance: original code over this crate's backup commands and the
 //! `drivesalvage-archive` library.
 
+pub mod alerts;
 pub mod engine;
 pub mod protect;
 pub mod runner;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -32,7 +33,8 @@ use crate::args::ProgressMode;
 use crate::{to_json, Done, TOOL, VERSION};
 
 pub use engine::{
-    BatchEvent, BatchHooks, Drive, Hooks, OnDuplicate, ProtectionPolicy, RunArgs, Summary,
+    BatchControl, BatchEvent, BatchHooks, Drive, Hooks, OnDuplicate, ProtectionPolicy, RunArgs,
+    Summary,
 };
 pub use runner::{run_batch, run_drives, DriveMaker};
 
@@ -73,6 +75,9 @@ Run and retry options:
     --drive DEV           a drive (repeat for several)
     --drives all          every optical drive; --drive-vendor V keeps those
                           whose vendor is V
+    --release-desktop     ask udisks and gvfs to let go of the drives first
+                          (a desktop automount or audio CD view); never
+                          kills programs
     --preset NAME         start from a preset of the library (options given
                           here override it)
     --name TEXT, --notes TEXT
@@ -97,6 +102,19 @@ Run and retry options:
     --max-failures N      stop a drive after N failed loads or reads in a row; it
                           needs attention, the others go on (default 3, 0: never)
     --wait SECONDS        stop when no new disc arrives for this long
+    --alert               send alerts (docs/ALERTS.md): each disc archived, archived
+                          with errors or failed, a protected disc refused, a drive
+                          that needs attention, every drive idle, little disk space
+                          left, the batch completed; the alert settings decide
+                          which and where (`drivesalvage alert config`)
+    --names               name audio CDs from MusicBrainz after archiving (online,
+                          off by default; only the disc ID and track offsets are
+                          sent). Several matching releases mark the disc \"needs a
+                          name\": `audio names --library LIB --review`
+    --loader SPEC         a robot loader feeds the drives (sim, program:PATH;
+                          docs/LOADER.md): drive N of the batch is the robot's
+                          drive N (or the drive its driver names); failed,
+                          protected and damaged discs go to the reject bin
     --timeout S           SCSI command timeout (default 30)
     --progress text|jsonl|none, --json
     optical read options: --reverse-retries --fua-retries --vary-retries
@@ -338,6 +356,13 @@ pub fn parse(args: &[String]) -> Result<Option<ArchiveCmd>, String> {
             "--max-discs" if settings => o.max_discs = Some(num(w, &value(w)?)?),
             "--max-failures" if settings => o.max_failures = Some(num(w, &value(w)?)?),
             "--wait" if settings => o.wait_seconds = Some(num(w, &value(w)?)?),
+            "--alert" if batch => ra.alerts = Some(drivesalvage_notify::config::dir()),
+            "--names" if batch => ra.names = true,
+            "--names-server" if batch => {
+                ra.names = true;
+                ra.names_server = Some(value(w)?);
+            }
+            "--loader" if batch => ra.loader = Some(value(w)?),
             "--timeout" if batch => ra.timeout_s = num(w, &value(w)?)?,
             "--poll-ms" if batch => ra.poll_ms = num::<u64>(w, &value(w)?)?.clamp(10, 60_000),
             "--progress" if batch => {
@@ -563,10 +588,18 @@ fn envelope<T: Serialize>(command: &str, lib: &Path, result: T) -> String {
 
 /// `archive ...` from the command line: Ctrl-C stops a batch cleanly.
 pub fn run(args: &[String]) -> Done {
+    // `--release-desktop` (run, retry): ask udisks and gvfs to let go of
+    // the drives first; without it, desktop use is reported as a warning.
+    let (args, release) = crate::desktop::take_flag(args);
+    let args = &args[..];
+    if release && !matches!(args.first().map(String::as_str), Some("run" | "retry")) {
+        return usage("--release-desktop applies to archive run and retry");
+    }
     match parse(args) {
         Ok(None) => Done::ok(HELP.into()),
         #[cfg(target_os = "linux")]
         Ok(Some(ArchiveCmd::Run(a, o))) => {
+            crate::desktop::check_devices(&a.drives, release);
             use drivesalvage_transport::linux::{catch_sigint, sigint_received};
             if let Err(e) = catch_sigint() {
                 return Done::fail(format!("cannot install the Ctrl-C handler: {e}"));
@@ -629,12 +662,7 @@ pub fn run_cli(
         }
     };
     let mut log = |f: &Path, ev: &str, d: Value| engine::folder_log(f, ev, d);
-    let mut hooks = BatchHooks {
-        stop,
-        events: &mut on_event,
-        log: &mut log,
-        namer: None,
-    };
+    let mut hooks = BatchHooks::new(stop, &mut on_event, &mut log);
     let command = if a.retry_only { "retry" } else { "run" };
     match body(a, &mut hooks) {
         Ok(s) => {

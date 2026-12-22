@@ -88,7 +88,12 @@ impl Medium {
             Medium::DvdRam => "DVD-RAM".into(),
             Medium::BdR => "BD-R".into(),
             Medium::BdRe => "BD-RE".into(),
-            Medium::NotWritable(p) => format!("profile-{p:04x}"),
+            // Read-only and other profiles by their MMC name ("CD-ROM"),
+            // reserved numbers as the number.
+            Medium::NotWritable(p) => match drivesalvage_core::mmc::profile_name(p) {
+                "reserved" => format!("profile-{p:04x}"),
+                n => n.to_string(),
+            },
             Medium::None => "none".into(),
         }
     }
@@ -166,5 +171,22 @@ impl Medium {
     /// Rewritable.
     pub fn rewritable(self) -> bool {
         self.blankable() || self.format_type().is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_only_profiles_have_their_mmc_name() {
+        // A pressed or finalized CD reports profile 0008h.
+        assert_eq!(Medium::from_profile(0x0008).name(), "CD-ROM");
+        assert_eq!(Medium::from_profile(0x0010).name(), "DVD-ROM");
+        assert_eq!(Medium::from_profile(0x0040).name(), "BD-ROM");
+        assert_eq!(Medium::from_profile(0x0042).name(), "BD-R RRM");
+        assert_eq!(Medium::from_profile(0x0016).name(), "DVD-R DL layer jump");
+        assert_eq!(Medium::from_profile(0x1234).name(), "profile-1234");
+        assert_eq!(Medium::from_profile(0).name(), "none");
     }
 }

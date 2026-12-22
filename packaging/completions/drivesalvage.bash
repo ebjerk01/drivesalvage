@@ -10,9 +10,9 @@ _drivesalvage() {
         words=("${COMP_WORDS[@]}")
         cword=$COMP_CWORD
     }
-    local cmds="identify logs map image nand cd disc disk inspect hash verify redumper convert master optical audio dsr ecc vdrive diagnose firmware db burn write-image dv"
+    local cmds="identify logs map image nand cd disc disk inspect hash verify redumper convert master optical quality audio dsr ecc vdrive diagnose firmware db burn write-image dv"
     cmds="$cmds archive"
-    cmds="$cmds alert loader"
+    cmds="$cmds alert loader service"
     local common="--json --help --force --progress"
 
     if (( cword == 1 )); then
@@ -43,11 +43,12 @@ _drivesalvage() {
             disk) sub="parts files extract info" ;;
             redumper) sub="import" ;;
             optical) sub="identify read recover merge" ;;
-            audio) sub="info rip verify names" ;;
+            audio) sub="info rip verify names compare" ;;
             dv) sub="list status control capture recover convert info avi" ;;
             archive) sub="run retry list show search duplicates rebuild export note check batches batch preset" ;;
             alert) sub="test send storage events config" ;;
             loader) sub="list info status load unload reject home pause resume recover abort test" ;;
+            service) sub="enable disable status config call watch run library-check" ;;
             dsr) sub="init info import merge export verify repair" ;;
             ecc) sub="create augment verify repair info" ;;
             vdrive) sub="probe mount unmount list eject load daemon data-mount data-unmount" ;;

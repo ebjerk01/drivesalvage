@@ -66,8 +66,32 @@ Error kinds: `jam`, `input-empty`, `output-full`, `reject-full`,
 `no-disc`, `busy`, `not-found`, `unsupported`, `aborted`, `driver`. `jam`,
 `input-empty`, `output-full` and `reject-full` need a person (to clear the
 jam, add discs or empty a bin): a run ends there and reports it, and an
-archive batch is meant to raise a `loader-problem` alert
-([ALERTS.md](ALERTS.md)).
+archive batch raises a `loader-problem` alert ([ALERTS.md](ALERTS.md)).
+
+## In an archive batch
+
+```sh
+drivesalvage archive run --drive /dev/sr1 --library ~/DiscLibrary --loader program:$HOME/.config/drivesalvage/loaders/my-robot --alert
+```
+
+With `--loader SPEC` (or the background service's `loader` setting) each
+drive's worker cycles the robot: load a disc, archive it, then move it to
+the output bin or the reject bin. A drive is matched to the robot's drive
+by its `device` in `info` (else by its place in the batch). The tray is not
+opened by the batch: the driver does that as part of its moves.
+
+| The disc | Goes to |
+|---|---|
+| archived complete, already in the library, skipped | output |
+| archived with damage, on the "needs another pass" list, failed, refused (copy-protected), or not in the drive in time (90 s) | reject |
+
+A stop (or a drive stopped alone) rejects the disc in hand unless it was
+finished. `input-empty` ends that drive's part of the batch ("the loader
+has no more discs"); a jam, a full bin or a driver error puts the drive on
+"needs attention" and the other drives go on. Each move's failure is a
+`loader` line in `--progress jsonl` (`op`, `kind`, `error`,
+`needs_person`).
+
 
 Operations:
 

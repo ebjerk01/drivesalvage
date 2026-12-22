@@ -414,6 +414,8 @@ pub struct Summary {
     pub repaired: u64,
     /// Searched sectors.
     pub searched: u64,
+    /// Uncheckable sectors confirmed by identical clean reads.
+    pub agreed: u64,
     /// BestGuess sectors.
     pub best_guess: u64,
     /// NoData sectors that were read but returned no data.
@@ -441,7 +443,7 @@ pub struct Summary {
 impl Summary {
     /// Verified + Repaired + Searched.
     pub fn recovered(&self) -> u64 {
-        self.verified + self.repaired + self.searched
+        self.verified + self.repaired + self.searched + self.agreed
     }
 }
 
@@ -696,6 +698,7 @@ pub fn merge_range<C: SectorCheck>(
             Class::Verified => sum.verified += 1,
             Class::Repaired => sum.repaired += 1,
             Class::Searched => sum.searched += 1,
+            Class::Agreed => sum.agreed += 1,
             Class::BestGuess => sum.best_guess += 1,
             Class::NoData if samples.is_empty() => sum.untried += 1,
             Class::NoData => sum.no_data += 1,

@@ -6,7 +6,10 @@
 //! per drive; then this batch's queue, its report when it ends, presets, and
 //! the catalogue with search, disc details, duplicates and the HTML index.
 //! The states and texts come from `drivesalvage_ui::library` (no GTK there);
-//! this file only lays them out.
+//! this file only lays them out. While the opt-in background service runs
+//! (docs/SERVICE.md) the page is its client: it shows the service's batch
+//! from its event stream and its buttons send API requests
+//! (`drivesalvage_ui::service_client`); otherwise batches run in-process.
 //!
 //! Provenance: original code over the app library and GTK4/libadwaita.
 
@@ -20,7 +23,8 @@ use drivesalvage_archive::batch::{BatchReport, Outcome};
 use drivesalvage_archive::model::{Entry, Kind};
 use drivesalvage_archive::preset::Preset;
 use drivesalvage_archive::search;
-use drivesalvage_ui::library::{self, BatchOptions, BatchView, DriveCard, DriveState};
+use drivesalvage_ui::library::{self, BatchOptions, BatchView, DriveCard, DriveState, Live};
+use drivesalvage_ui::service_client::{self as svc, Item};
 use drivesalvage_ui::{self as engine, Update};
 use gtk::{gio, glib};
 
@@ -30,6 +34,11 @@ use crate::widgets::{self, End, JobPanel, MapView};
 
 /// A callback set after the widgets that call it are built.
 type Slot<F> = Rc<RefCell<Option<Rc<F>>>>;
+/// Sets the page up for a batch: its drives, the panel's title, and whether
+/// the background service runs it.
+type Begin = dyn Fn(&[PathBuf], &str, bool);
+/// Shows a background service batch: its job, drives and the drives' state.
+type Attach = dyn Fn(String, Vec<PathBuf>, Vec<DriveCard>);
 
 #[derive(Default)]
 struct PageState {
@@ -39,6 +48,23 @@ struct PageState {
     presets: Vec<Preset>,
     /// The chosen preset's read options (they have no row on the page).
     preset: Option<(String, Option<Vec<String>>)>,
+    /// The background service's status while it runs: the page is its
+    /// client.
+    service: Option<svc::Status>,
+    /// The service's batch the page shows, and its drives.
+    service_job: Option<String>,
+    service_drives: Vec<PathBuf>,
+    /// The event stream is being read.
+    following: bool,
+    /// One drive: progress of the service's batch.
+    service_live: Option<Live>,
+}
+
+impl PageState {
+    /// A batch runs (in-process or in the service) and the page shows it.
+    fn busy(&self) -> bool {
+        self.job.is_some() || self.service_job.is_some()
+    }
 }
 
 const KINDS: [(&str, Option<Kind>); 6] = [
@@ -118,6 +144,8 @@ struct CardView {
     status: gtk::Label,
     detail: gtk::Label,
     bar: gtk::ProgressBar,
+    /// Stops only this drive (background service batches).
+    stop: gtk::Button,
 }
 
 impl CardView {
@@ -146,16 +174,26 @@ impl CardView {
         bar.set_margin_start(12);
         bar.set_margin_end(12);
         bar.set_margin_bottom(12);
+        let stop = widgets::button("Stop This _Drive", None);
+        stop.set_tooltip_text(Some(
+            "This drive finishes its current step and takes no new disc; the other drives go on",
+        ));
+        stop.set_halign(gtk::Align::Start);
+        stop.set_margin_start(12);
+        stop.set_margin_bottom(12);
+        stop.set_visible(false);
         root.append(&title);
         root.append(&status);
         root.append(&detail);
         root.append(&bar);
+        root.append(&stop);
         CardView {
             root,
             title,
             status,
             detail,
             bar,
+            stop,
         }
     }
 
@@ -168,6 +206,9 @@ impl CardView {
             None => self.bar.set_fraction(0.0),
         }
         self.bar.set_visible(c.state == DriveState::Working);
+        if matches!(c.state, DriveState::Finished | DriveState::Attention) {
+            self.stop.set_sensitive(false);
+        }
         if c.state == DriveState::Attention {
             self.status.add_css_class("error");
         } else {
@@ -350,6 +391,44 @@ pub fn page(ctx: &Ctx) -> Page {
         .build();
     lib_group.add(&batch_name);
     body.append(&lib_group);
+
+    // Background work: each a choice, all off by default.
+    let bg_group = adw::PreferencesGroup::builder()
+        .title("Background")
+        .description("Optional, and off until you switch it on")
+        .build();
+    let background = adw::SwitchRow::builder()
+        .title("Keep archiving in the background")
+        .subtitle(
+            "A small service archives the discs you insert into this library, also while the app \
+             is closed. Its batches show on this page. Off: batches run only while the app runs them",
+        )
+        .build();
+    bg_group.add(&background);
+    let intake = adw::SwitchRow::builder()
+        .title("Take in new discs")
+        .subtitle("Off: the background service finishes the discs it has and starts no new ones")
+        .active(true)
+        .visible(false)
+        .build();
+    bg_group.add(&intake);
+    let names = adw::SwitchRow::builder()
+        .title("Name audio CDs from MusicBrainz")
+        .subtitle(
+            "After an audio CD is archived, its disc ID is looked up at musicbrainz.org (online). \
+             Several matches: the disc is marked \"needs a name\"",
+        )
+        .active(s.archive_names)
+        .build();
+    bg_group.add(&names);
+    let weekly = adw::SwitchRow::builder()
+        .title("Check the library every week")
+        .subtitle(
+            "A systemd user timer re-hashes the archived files to find bit rot (as Check Library)",
+        )
+        .build();
+    bg_group.add(&weekly);
+    body.append(&bg_group);
 
     let preset_group = adw::PreferencesGroup::builder().title("Preset").build();
     let preset_model = gtk::StringList::new(&["None"]);
@@ -556,7 +635,7 @@ pub fn page(ctx: &Ctx) -> Page {
         );
         move || {
             let s = state.borrow();
-            let running = s.job.is_some();
+            let running = s.busy();
             let has_lib = library_path.borrow().is_some();
             let has_drive = !s.drives.is_empty();
             let has_entries = !s.entries.is_empty();
@@ -565,6 +644,8 @@ pub fn page(ctx: &Ctx) -> Page {
                 "Choose a library folder first"
             } else if !has_drive {
                 "No optical drive found"
+            } else if s.service.is_some() {
+                "The background service archives discs until you stop (Ctrl+Return)"
             } else {
                 "Archive discs until you stop (Ctrl+Return)"
             }));
@@ -685,6 +766,8 @@ pub fn page(ctx: &Ctx) -> Page {
 
     // Filling the preset list (not a choice of the user's).
     let filling = Rc::new(std::cell::Cell::new(false));
+    // Setting the Background switches from their state (likewise).
+    let bg_filling = Rc::new(std::cell::Cell::new(false));
     let reload: Rc<dyn Fn()> = {
         let (state, library_path, show_results, refresh, cat_group) = (
             state.clone(),
@@ -1071,23 +1154,184 @@ pub fn page(ctx: &Ctx) -> Page {
         });
     }
 
+    // The batch view, set up for a batch on `drives` (in-process, or the
+    // background service's with `client`).
+    let begin: Rc<Begin> = {
+        let (ctx, panel, map, queue, queue_group) = (
+            ctx.clone(),
+            panel.clone(),
+            map.clone(),
+            queue.clone(),
+            queue_group.clone(),
+        );
+        let (cards_box, cards, view) = (cards_box.clone(), cards.clone(), view.clone());
+        Rc::new(move |drives: &[PathBuf], title: &str, client: bool| {
+            *view.borrow_mut() = BatchView::new(drives);
+            // Cards for several drives.
+            while let Some(c) = cards_box.first_child() {
+                cards_box.remove(&c);
+            }
+            let multi = drives.len() > 1;
+            {
+                let mut cv = cards.borrow_mut();
+                cv.clear();
+                if multi {
+                    for c in &view.borrow().cards {
+                        let w = CardView::new();
+                        w.show(c);
+                        if client {
+                            w.stop.set_visible(true);
+                            let (ctx2, path) = (ctx.clone(), c.path.clone());
+                            w.stop.connect_clicked(move |b| {
+                                b.set_sensitive(false);
+                                let (ctx3, b2, path) = (ctx2.clone(), b.clone(), path.clone());
+                                crate::runner::background(
+                                    move || svc::stop_drive(&path),
+                                    move |r| {
+                                        if let Err(e) = r {
+                                            b2.set_sensitive(true);
+                                            ctx3.toast(&e);
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                        cards_box.insert(&w.root, -1);
+                        cv.push(w);
+                    }
+                }
+            }
+            cards_box.set_visible(multi);
+            clear(&queue);
+            queue_group.set_visible(true);
+            queue_group.set_description(Some("No discs yet"));
+            panel.start(title);
+            map.set(None);
+            map.root.set_visible(false);
+        })
+    };
+    // Progress and the sector map (one drive).
+    let apply_update: Rc<dyn Fn(Update)> = {
+        let (panel, map) = (panel.clone(), map.clone());
+        Rc::new(move |u| match u {
+            Update::Step(t) => panel.step(&t),
+            Update::Progress {
+                done,
+                total,
+                failed,
+                speed,
+                eta,
+            } => panel.fraction(
+                done as f64 / total.max(1) as f64,
+                &format!(
+                    "{done} of {total} sectors · {failed} failed · {}/s · about {} left",
+                    engine::human::bytes(speed as u64),
+                    engine::human::duration(eta)
+                ),
+            ),
+            Update::Fraction(Some(f), t) => panel.fraction(f, &t),
+            Update::Fraction(None, t) => panel.busy(&t),
+            Update::MapReset(m) => {
+                map.root.set_visible(true);
+                map.set(Some(*m));
+            }
+            Update::Map(d) => map.apply(&d),
+            Update::Audio(_) => {}
+        })
+    };
+    // Batch events: the insert prompt, the cards and the queue.
+    let on_event: Rc<dyn Fn(Option<usize>, BatchEvent)> = {
+        let (ctx2, state, insert2, queue2, queue_group2, reload2, panel4) = (
+            ctx.clone(),
+            state.clone(),
+            insert.clone(),
+            queue.clone(),
+            queue_group.clone(),
+            reload.clone(),
+            panel.clone(),
+        );
+        let (view2, cards2) = (view.clone(), cards.clone());
+        Rc::new(move |d: Option<usize>, e: BatchEvent| {
+            let fx = view2.borrow_mut().event(d, &e);
+            let v = view2.borrow();
+            if let Some(i) = fx.card {
+                if let (Some(w), Some(c)) = (cards2.borrow().get(i), v.cards.get(i)) {
+                    w.show(c);
+                }
+            }
+            if v.multi() {
+                if !matches!(e, BatchEvent::Read { .. }) {
+                    panel4.step(&if v.all_waiting() {
+                        "Insert discs into the drives".to_owned()
+                    } else {
+                        v.totals()
+                    });
+                }
+            } else if let Some(c) = v.cards.first() {
+                insert2.set_visible(c.state == DriveState::Waiting);
+                match &e {
+                    BatchEvent::Waiting { .. } => panel4.step("Waiting for a disc"),
+                    BatchEvent::Found { label, .. } => {
+                        panel4.step(&format!("Identifying {label}…"))
+                    }
+                    BatchEvent::Decision { reason, .. } => panel4.step(reason),
+                    BatchEvent::Attention { reason } => panel4.step(reason),
+                    _ => {}
+                }
+            }
+            if fx.row {
+                if let Some(q) = v.rows.last() {
+                    let r = row(&q.title, &q.subtitle, Some(outcome_icon(q.outcome)));
+                    if let Some(folder) = q.folder.clone() {
+                        let open =
+                            widgets::icon_button("folder-open-symbolic", "Open the disc's folder");
+                        open.set_valign(gtk::Align::Center);
+                        let ctx3 = ctx2.clone();
+                        open.connect_clicked(move |_| widgets::open_path(&ctx3, &folder));
+                        r.add_suffix(&open);
+                    }
+                    queue2.prepend(&r);
+                }
+                queue_group2.set_description(Some(&v.totals()));
+            }
+            if let Some((title, body)) = &fx.notify {
+                if ctx2.settings().archive_sound {
+                    if let Some(d) = gtk::gdk::Display::default() {
+                        d.beep();
+                    }
+                }
+                // The background service sends its own desktop alerts.
+                if ctx2.settings().notify && state.borrow().service_job.is_none() {
+                    let n = gio::Notification::new(title);
+                    n.set_body(Some(body));
+                    ctx2.app.send_notification(Some("disc-library"), &n);
+                }
+            }
+            if let Some(t) = &fx.toast {
+                ctx2.toast(t);
+            }
+            drop(v);
+            if fx.reload {
+                reload2();
+            }
+        })
+    };
+
     // The batch.
     let launch: Rc<dyn Fn(bool, Option<String>)> = {
-        let (ctx, state, library_path, drive, panel, map, insert, queue, queue_group) = (
+        let (ctx, state, library_path, drive, panel, insert) = (
             ctx.clone(),
             state.clone(),
             library_path.clone(),
             drive.clone(),
             panel.clone(),
-            map.clone(),
             insert.clone(),
-            queue.clone(),
-            queue_group.clone(),
         );
         let (refresh, reload, options) = (refresh.clone(), reload.clone(), options.clone());
-        let (cards_box, cards, view) = (cards_box.clone(), cards.clone(), view.clone());
+        let (begin, apply_update, on_event) =
+            (begin.clone(), apply_update.clone(), on_event.clone());
         Rc::new(move |retry: bool, only: Option<String>| {
-            if state.borrow().job.is_some() {
+            if state.borrow().busy() {
                 return;
             }
             let Some(root) = library_path.borrow().clone() else {
@@ -1111,39 +1355,37 @@ pub fn page(ctx: &Ctx) -> Page {
             let mut o = options(root.clone(), drives.clone());
             o.retry = retry;
             o.only_disc = only;
-            *view.borrow_mut() = BatchView::new(&drives);
-            // Cards for several drives.
-            while let Some(c) = cards_box.first_child() {
-                cards_box.remove(&c);
+            if state.borrow().service.is_some() {
+                // The background service runs it; its event stream shows it.
+                let a = library::run_args(&o, &settings);
+                let job = format!("app-{}", glib::real_time());
+                let ctx2 = ctx.clone();
+                crate::runner::background(
+                    move || svc::start(&a, &job),
+                    move |r| match r {
+                        Ok(_) => ctx2.toast("Batch started in the background service"),
+                        Err(e) => crate::app::show_error(
+                            &ctx2.window,
+                            "The background service did not start the batch",
+                            &e,
+                        ),
+                    },
+                );
+                return;
             }
-            let multi = drives.len() > 1;
-            {
-                let mut cv = cards.borrow_mut();
-                cv.clear();
-                if multi {
-                    for c in &view.borrow().cards {
-                        let w = CardView::new();
-                        w.show(c);
-                        cards_box.insert(&w.root, -1);
-                        cv.push(w);
-                    }
-                }
-            }
-            cards_box.set_visible(multi);
-            clear(&queue);
-            queue_group.set_visible(true);
-            queue_group.set_description(Some("No discs yet"));
-            panel.start(if retry {
-                "Retrying discs that need another pass…"
-            } else if multi {
-                "Archiving discs in several drives…"
-            } else {
-                "Archiving discs…"
-            });
-            map.set(None);
-            map.root.set_visible(false);
+            begin(
+                &drives,
+                if retry {
+                    "Retrying discs that need another pass…"
+                } else if drives.len() > 1 {
+                    "Archiving discs in several drives…"
+                } else {
+                    "Archiving discs…"
+                },
+                false,
+            );
             let (etx, erx) = async_channel::unbounded::<(Option<usize>, BatchEvent)>();
-            let (panel2, map2) = (panel.clone(), map.clone());
+            let apply = apply_update.clone();
             let (panel3, state3, refresh3, reload3, insert3, ctx3, root3) = (
                 panel.clone(),
                 state.clone(),
@@ -1165,31 +1407,7 @@ pub fn page(ctx: &Ctx) -> Page {
                         let _ = etx.send_blocking((d, e.clone()));
                     })
                 },
-                move |u| match u {
-                    Update::Step(t) => panel2.step(&t),
-                    Update::Progress {
-                        done,
-                        total,
-                        failed,
-                        speed,
-                        eta,
-                    } => panel2.fraction(
-                        done as f64 / total.max(1) as f64,
-                        &format!(
-                            "{done} of {total} sectors · {failed} failed · {}/s · about {} left",
-                            engine::human::bytes(speed as u64),
-                            engine::human::duration(eta)
-                        ),
-                    ),
-                    Update::Fraction(Some(f), t) => panel2.fraction(f, &t),
-                    Update::Fraction(None, t) => panel2.busy(&t),
-                    Update::MapReset(m) => {
-                        map2.root.set_visible(true);
-                        map2.set(Some(*m));
-                    }
-                    Update::Map(d) => map2.apply(&d),
-                    Update::Audio(_) => {}
-                },
+                move |u| apply(u),
                 move |r: &engine::Result<drivesalvage::archive::Summary>| {
                     state3.borrow_mut().job = None;
                     insert3.set_visible(false);
@@ -1246,86 +1464,476 @@ pub fn page(ctx: &Ctx) -> Page {
                 },
             );
             state.borrow_mut().job = Some(job);
-            // Batch events: the insert prompt, the cards and the queue.
-            let (ctx2, insert2, queue2, queue_group2, reload2, panel4) = (
-                ctx.clone(),
-                insert.clone(),
-                queue.clone(),
-                queue_group.clone(),
-                reload.clone(),
-                panel.clone(),
-            );
-            let (view2, cards2) = (view.clone(), cards.clone());
+            let on_event = on_event.clone();
             glib::spawn_future_local(async move {
                 while let Ok((d, e)) = erx.recv().await {
-                    let fx = view2.borrow_mut().event(d, &e);
-                    let v = view2.borrow();
-                    if let Some(i) = fx.card {
-                        if let (Some(w), Some(c)) = (cards2.borrow().get(i), v.cards.get(i)) {
-                            w.show(c);
-                        }
-                    }
-                    if v.multi() {
-                        if !matches!(e, BatchEvent::Read { .. }) {
-                            panel4.step(&if v.all_waiting() {
-                                "Insert discs into the drives".to_owned()
-                            } else {
-                                v.totals()
-                            });
-                        }
-                    } else if let Some(c) = v.cards.first() {
-                        insert2.set_visible(c.state == DriveState::Waiting);
-                        match &e {
-                            BatchEvent::Waiting { .. } => panel4.step("Waiting for a disc"),
-                            BatchEvent::Found { label, .. } => {
-                                panel4.step(&format!("Identifying {label}…"))
-                            }
-                            BatchEvent::Decision { reason, .. } => panel4.step(reason),
-                            BatchEvent::Attention { reason } => panel4.step(reason),
-                            _ => {}
-                        }
-                    }
-                    if fx.row {
-                        if let Some(q) = v.rows.last() {
-                            let r = row(&q.title, &q.subtitle, Some(outcome_icon(q.outcome)));
-                            if let Some(folder) = q.folder.clone() {
-                                let open = widgets::icon_button(
-                                    "folder-open-symbolic",
-                                    "Open the disc's folder",
-                                );
-                                open.set_valign(gtk::Align::Center);
-                                let ctx3 = ctx2.clone();
-                                open.connect_clicked(move |_| widgets::open_path(&ctx3, &folder));
-                                r.add_suffix(&open);
-                            }
-                            queue2.prepend(&r);
-                        }
-                        queue_group2.set_description(Some(&v.totals()));
-                    }
-                    if let Some((title, body)) = &fx.notify {
-                        if ctx2.settings().archive_sound {
-                            if let Some(d) = gtk::gdk::Display::default() {
-                                d.beep();
-                            }
-                        }
-                        if ctx2.settings().notify {
-                            let n = gio::Notification::new(title);
-                            n.set_body(Some(body));
-                            ctx2.app.send_notification(Some("disc-library"), &n);
-                        }
-                    }
-                    if let Some(t) = &fx.toast {
-                        ctx2.toast(t);
-                    }
-                    drop(v);
-                    if fx.reload {
-                        reload2();
-                    }
+                    on_event(d, e);
                 }
             });
             refresh();
         })
     };
+
+    // Client mode: the background service's batches, from its event stream.
+    let poll_slot: Slot<dyn Fn()> = Rc::new(RefCell::new(None));
+    let poll_later = {
+        let poll_slot = poll_slot.clone();
+        move || {
+            if let Some(p) = poll_slot.borrow().clone() {
+                p();
+            }
+        }
+    };
+    // A service batch the page shows from now on.
+    let attach: Rc<Attach> = {
+        let (state, begin, refresh, view, cards, insert) = (
+            state.clone(),
+            begin.clone(),
+            refresh.clone(),
+            view.clone(),
+            cards.clone(),
+            insert.clone(),
+        );
+        Rc::new(
+            move |job: String, drives: Vec<PathBuf>, now: Vec<DriveCard>| {
+                {
+                    let mut s = state.borrow_mut();
+                    s.service_job = Some(job);
+                    s.service_live = (drives.len() == 1).then(Live::default);
+                    s.service_drives = drives.clone();
+                }
+                begin(&drives, "Archiving discs in the background service…", true);
+                // A batch that already runs: its drives as the service sees them.
+                let mut v = view.borrow_mut();
+                for (i, c) in v.cards.iter_mut().enumerate() {
+                    if let Some(n) = now.iter().find(|n| n.path == c.path) {
+                        *c = n.clone();
+                    }
+                    if let Some(w) = cards.borrow().get(i) {
+                        w.show(c);
+                    }
+                }
+                if !v.multi() {
+                    insert.set_visible(
+                        v.cards
+                            .first()
+                            .is_some_and(|c| c.state == DriveState::Waiting),
+                    );
+                }
+                drop(v);
+                refresh();
+            },
+        )
+    };
+    let follow: Rc<dyn Fn()> = {
+        let (ctx, state, panel, insert, library_path) = (
+            ctx.clone(),
+            state.clone(),
+            panel.clone(),
+            insert.clone(),
+            library_path.clone(),
+        );
+        let (refresh, reload, attach, on_event, apply_update, view) = (
+            refresh.clone(),
+            reload.clone(),
+            attach.clone(),
+            on_event.clone(),
+            apply_update.clone(),
+            view.clone(),
+        );
+        let poll_later = poll_later.clone();
+        Rc::new(move || {
+            if std::mem::replace(&mut state.borrow_mut().following, true) {
+                return;
+            }
+            let (tx, rx) = async_channel::unbounded::<serde_json::Value>();
+            let spawned = std::thread::Builder::new()
+                .name("service-events".into())
+                .spawn(move || {
+                    let Ok(mut s) = svc::subscribe() else {
+                        return;
+                    };
+                    while let Some(v) = s.next_line() {
+                        if tx.send_blocking(v).is_err() {
+                            break;
+                        }
+                    }
+                });
+            if spawned.is_err() {
+                state.borrow_mut().following = false;
+                return;
+            }
+            let (ctx, state, panel, insert, library_path) = (
+                ctx.clone(),
+                state.clone(),
+                panel.clone(),
+                insert.clone(),
+                library_path.clone(),
+            );
+            let (refresh, reload, attach, on_event, apply_update, view) = (
+                refresh.clone(),
+                reload.clone(),
+                attach.clone(),
+                on_event.clone(),
+                apply_update.clone(),
+                view.clone(),
+            );
+            let poll_later = poll_later.clone();
+            glib::spawn_future_local(async move {
+                while let Ok(v) = rx.recv().await {
+                    let drives = state.borrow().service_drives.clone();
+                    let Some(it) = svc::item(&v, &drives) else {
+                        continue;
+                    };
+                    match it {
+                        Item::JobStarted { .. } | Item::Changed => poll_later(),
+                        Item::Event {
+                            job,
+                            drive,
+                            event: BatchEvent::BatchStarted { drives, .. },
+                        } => {
+                            if state.borrow().job.is_some() {
+                                continue;
+                            }
+                            attach(job.unwrap_or_default(), drives.clone(), Vec::new());
+                            on_event(
+                                drive,
+                                BatchEvent::BatchStarted {
+                                    batch: v["batch"].as_str().unwrap_or_default().to_owned(),
+                                    name: v["name"].as_str().map(str::to_owned),
+                                    kind: "run",
+                                    drives,
+                                },
+                            );
+                        }
+                        Item::Event { job, drive, event } => {
+                            let shown = state.borrow().service_job.clone();
+                            if shown.is_none() || job.is_some() && job != shown {
+                                continue;
+                            }
+                            let mut updates = Vec::new();
+                            if let Some(l) = state.borrow_mut().service_live.as_mut() {
+                                l.event(&event, &mut |u| updates.push(u));
+                            }
+                            for u in updates {
+                                apply_update(u);
+                            }
+                            on_event(drive, event);
+                        }
+                        Item::JobEnded {
+                            job,
+                            state: how,
+                            batch,
+                            result,
+                        } => {
+                            if state.borrow().service_job.as_deref() != Some(job.as_str()) {
+                                poll_later();
+                                continue;
+                            }
+                            {
+                                let mut s = state.borrow_mut();
+                                s.service_job = None;
+                                s.service_live = None;
+                            }
+                            insert.set_visible(false);
+                            let v = view.borrow();
+                            let c = &v.counts;
+                            let text = format!(
+                                "Background batch ended ({}): {}",
+                                result.unwrap_or_else(|| how.clone()),
+                                v.totals()
+                            );
+                            let end = if how == "done" {
+                                End::of(c.failed == 0 && c.needs_another_pass == 0)
+                            } else {
+                                End::Stopped
+                            };
+                            drop(v);
+                            panel.finish(end, &text);
+                            if let (Some(id), Some(root)) = (batch, library_path.borrow().clone()) {
+                                let ctx2 = ctx.clone();
+                                crate::runner::background(
+                                    move || library::report(&root, &id).map(|r| (root, r)),
+                                    move |r| {
+                                        if let Ok((root, r)) = r {
+                                            show_report(&ctx2, &root, &r);
+                                        }
+                                    },
+                                );
+                            }
+                            refresh();
+                            reload();
+                            poll_later();
+                        }
+                    }
+                }
+                // The stream ended: the service stopped (or went quiet).
+                state.borrow_mut().following = false;
+                let was = {
+                    let mut s = state.borrow_mut();
+                    s.service_live = None;
+                    s.service_job.take()
+                };
+                if was.is_some() {
+                    insert.set_visible(false);
+                    panel.finish(
+                        End::Stopped,
+                        "The background service stopped; its batch goes on when it starts again",
+                    );
+                }
+                refresh();
+                poll_later();
+            });
+        })
+    };
+    // The service's status: client mode on or off, intake, an attached batch.
+    let poll: Rc<dyn Fn()> = {
+        let (state, intake, bg_group, refresh, follow, attach) = (
+            state.clone(),
+            intake.clone(),
+            bg_group.clone(),
+            refresh.clone(),
+            follow.clone(),
+            attach.clone(),
+        );
+        let bg_filling = bg_filling.clone();
+        Rc::new(move || {
+            let (state, intake, bg_group, refresh, follow, attach) = (
+                state.clone(),
+                intake.clone(),
+                bg_group.clone(),
+                refresh.clone(),
+                follow.clone(),
+                attach.clone(),
+            );
+            let bg_filling = bg_filling.clone();
+            crate::runner::background(
+                || {
+                    if svc::running() {
+                        svc::status().ok()
+                    } else {
+                        None
+                    }
+                },
+                move |st: Option<svc::Status>| {
+                    bg_filling.set(true);
+                    intake.set_visible(st.is_some());
+                    if let Some(s) = &st {
+                        intake.set_active(!s.intake_paused);
+                    }
+                    bg_filling.set(false);
+                    bg_group.set_description(Some(&match &st {
+                        Some(s) => format!(
+                            "The background service runs{}{}",
+                            match &s.library {
+                                Some(l) => format!(" · library {}", l.display()),
+                                None => String::new(),
+                            },
+                            match (s.batch.is_some(), s.queued) {
+                                (true, 0) => " · a batch runs".to_owned(),
+                                (true, n) => format!(" · a batch runs, {n} waiting"),
+                                (false, 0) => " · waiting for a disc".to_owned(),
+                                (false, n) => format!(" · {n} batch(es) waiting"),
+                            }
+                        ),
+                        None => "Optional, and off until you switch it on".to_owned(),
+                    }));
+                    let attach_to = {
+                        let mut s = state.borrow_mut();
+                        s.service = st.clone();
+                        match st.as_ref().and_then(|x| x.batch.clone()) {
+                            Some(b) if s.job.is_none() && s.service_job.is_none() => Some(b),
+                            _ => None,
+                        }
+                    };
+                    let now = st.as_ref().map(|x| x.cards.clone()).unwrap_or_default();
+                    if st.is_some() {
+                        follow();
+                    }
+                    if let Some(b) = attach_to {
+                        attach(b.job, b.drives, now);
+                    }
+                    refresh();
+                },
+            );
+        })
+    };
+    *poll_slot.borrow_mut() = Some(poll.clone());
+    {
+        let (poll, scroll) = (poll.clone(), scroll.clone());
+        glib::timeout_add_seconds_local(5, move || {
+            if scroll.is_mapped() {
+                poll();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    // The Background switches.
+    {
+        let (ctx2, library_path1, poll1, filling) = (
+            ctx.clone(),
+            library_path.clone(),
+            poll.clone(),
+            bg_filling.clone(),
+        );
+        background.connect_active_notify(move |r| {
+            if filling.get() {
+                return;
+            }
+            let on = r.is_active();
+            let lib = library_path1.borrow().clone();
+            let names = ctx2.settings().archive_names;
+            r.set_sensitive(false);
+            let (ctx3, r2, poll, filling) =
+                (ctx2.clone(), r.clone(), poll1.clone(), filling.clone());
+            crate::runner::background(
+                move || svc::set_background(on, lib.as_deref(), names),
+                move |res| {
+                    r2.set_sensitive(true);
+                    match res {
+                        Ok(()) => {
+                            ctx3.toast(if on {
+                                "Archiving in the background is on"
+                            } else {
+                                "Archiving in the background is off"
+                            });
+                            // It needs a moment to answer on its socket.
+                            let poll2 = poll.clone();
+                            glib::timeout_add_seconds_local_once(2, move || poll2());
+                            poll();
+                        }
+                        Err(e) => {
+                            filling.set(true);
+                            r2.set_active(!on);
+                            filling.set(false);
+                            crate::app::show_error(
+                                &ctx3.window,
+                                "Cannot switch the background service",
+                                &e,
+                            );
+                        }
+                    }
+                },
+            );
+        });
+        let (ctx2, poll, filling) = (ctx.clone(), poll.clone(), bg_filling.clone());
+        intake.connect_active_notify(move |r| {
+            if filling.get() {
+                return;
+            }
+            let paused = !r.is_active();
+            let (ctx3, poll) = (ctx2.clone(), poll.clone());
+            crate::runner::background(
+                move || svc::set_intake(paused),
+                move |res| {
+                    if let Err(e) = res {
+                        ctx3.toast(&e);
+                    }
+                    poll();
+                },
+            );
+        });
+        let ctx2 = ctx.clone();
+        names.connect_active_notify(move |r| {
+            let on = r.is_active();
+            if ctx2.settings().archive_names != on {
+                ctx2.update_settings(|s| s.archive_names = on);
+            }
+            let ctx3 = ctx2.clone();
+            crate::runner::background(
+                move || svc::set_names(on),
+                move |res| {
+                    if let Err(e) = res {
+                        ctx3.toast(&e);
+                    }
+                },
+            );
+        });
+        let (ctx2, library_path, filling) = (ctx.clone(), library_path.clone(), bg_filling.clone());
+        weekly.connect_active_notify(move |r| {
+            if filling.get() {
+                return;
+            }
+            let on = r.is_active();
+            let Some(lib) = library_path.borrow().clone() else {
+                filling.set(true);
+                r.set_active(false);
+                filling.set(false);
+                ctx2.toast("Choose the library folder first");
+                return;
+            };
+            r.set_sensitive(false);
+            let (ctx3, r2, filling) = (ctx2.clone(), r.clone(), filling.clone());
+            crate::runner::background(
+                move || svc::set_library_check(&lib, on),
+                move |res| {
+                    r2.set_sensitive(true);
+                    if let Err(e) = res {
+                        filling.set(true);
+                        r2.set_active(!on);
+                        filling.set(false);
+                        crate::app::show_error(&ctx3.window, "Cannot switch the library check", &e);
+                    }
+                },
+            );
+        });
+    }
+    // The switches' states (systemd).
+    let read_switches: Rc<dyn Fn()> = {
+        let (library_path, background, weekly, filling) = (
+            library_path.clone(),
+            background.clone(),
+            weekly.clone(),
+            bg_filling.clone(),
+        );
+        Rc::new(move || {
+            let lib = library_path.borrow().clone();
+            let (background, weekly, filling) =
+                (background.clone(), weekly.clone(), filling.clone());
+            crate::runner::background(
+                move || {
+                    (
+                        svc::background_on(),
+                        lib.as_deref().is_some_and(svc::library_check_on),
+                    )
+                },
+                move |(bg, check)| {
+                    filling.set(true);
+                    background.set_active(bg);
+                    weekly.set_active(check);
+                    filling.set(false);
+                },
+            );
+        })
+    };
+    read_switches();
+    // Another library: its check timer, and the service archives into it.
+    {
+        let (ctx2, library_path, background, read_switches) = (
+            ctx.clone(),
+            library_path.clone(),
+            background.clone(),
+            read_switches.clone(),
+        );
+        lib_row.connect_subtitle_notify(move |_| {
+            read_switches();
+            let Some(lib) = library_path.borrow().clone() else {
+                return;
+            };
+            if background.is_active() {
+                let ctx3 = ctx2.clone();
+                crate::runner::background(
+                    move || svc::set_library(&lib),
+                    move |r| {
+                        if let Err(e) = r {
+                            ctx3.toast(&e);
+                        }
+                    },
+                );
+            }
+        });
+    }
     {
         let launch1 = launch.clone();
         start.connect_clicked(move |_| launch1(false, None));
@@ -1333,11 +1941,22 @@ pub fn page(ctx: &Ctx) -> Page {
         retry.connect_clicked(move |_| launch2(true, None));
     }
     let cancel = {
-        let (state, panel) = (state.clone(), panel.clone());
+        let (ctx, state, panel) = (ctx.clone(), state.clone(), panel.clone());
         Rc::new(move || {
             if let Some(j) = &state.borrow().job {
                 j.cancel();
                 panel.cancelling();
+            } else if let Some(job) = state.borrow().service_job.clone() {
+                panel.cancelling();
+                let ctx2 = ctx.clone();
+                crate::runner::background(
+                    move || svc::stop(Some(&job)),
+                    move |r| {
+                        if let Err(e) = r {
+                            ctx2.toast(&e);
+                        }
+                    },
+                );
             }
         })
     };
@@ -1723,7 +2342,7 @@ pub fn page(ctx: &Ctx) -> Page {
             refresh.clone(),
         );
         Rc::new(move || {
-            if state.borrow().job.is_some() {
+            if state.borrow().busy() {
                 return;
             }
             let (state, drive, drive_model, refresh) = (
@@ -1786,12 +2405,29 @@ pub fn page(ctx: &Ctx) -> Page {
         search_entry.set_text(&q.to_string_lossy());
     }
 
+    poll();
+    // DRIVESALVAGE_UI_LIBRARY_SCROLL=PX scrolls the page down (screenshots
+    // of a running batch).
+    if let Some(px) = std::env::var("DRIVESALVAGE_UI_LIBRARY_SCROLL")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        // Again later: a button that takes the focus scrolls the page too.
+        for ms in [1500, 3000] {
+            let scroll = scroll.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+                scroll.vadjustment().set_value(px);
+            });
+        }
+    }
+
     let mut p = Page::new("library", "Disc library", "view-grid-symbolic", scroll);
     {
-        let (probe, reload) = (probe.clone(), reload.clone());
+        let (probe, reload, poll) = (probe.clone(), reload.clone(), poll.clone());
         p.on_show = Some(Box::new(move || {
             probe();
             reload();
+            poll();
         }));
     }
     {

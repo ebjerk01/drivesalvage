@@ -187,3 +187,35 @@ fn a_source_on_the_target_is_detected() {
     assert!(!on_target(&f, Path::new("/dev/null")));
     let _ = std::fs::remove_file(&f);
 }
+
+#[test]
+fn offsets_and_reload() {
+    let a = args("/dev/sr0 x.cue --write-offset -6 --read-offset 6");
+    assert_eq!(a.write_offset, Some(OffsetArg::Samples(-6)));
+    assert_eq!(a.read_offset, OffsetArg::Samples(6));
+    let a = args("/dev/sr0 x.cue --write-offset=auto --simulate --reload");
+    assert_eq!(a.write_offset, Some(OffsetArg::Auto));
+    assert_eq!(a.read_offset, OffsetArg::Auto);
+    assert!(a.reload);
+    for bad in [
+        "/dev/sr0 x.cue --write-offset 4000",
+        "/dev/sr0 x.cue --write-offset six",
+        "/dev/sr0 x.cue --reload",
+    ] {
+        assert!(parse(&words(bad)).is_err(), "{bad}");
+    }
+    // auto: the drive database. The virtual recorder is not in it.
+    let r = SharedRecorder::new(VirtualRecorder::with_blank(BlankMedia::CdR));
+    let mut t = r.transport();
+    let p = probe::probe(&mut t).unwrap();
+    let a = args("/dev/sr0 x.cue --write-offset auto");
+    assert!(write_offset_for(&a, &p)
+        .unwrap_err()
+        .contains("no write offset"));
+    let mut bw = p.clone();
+    bw.vendor = "ASUS".into();
+    bw.product = "BW-16D1HT".into();
+    assert_eq!(write_offset_for(&a, &bw), Ok(-6));
+    let (ro, wo, _) = db_offsets("ASUS", "BW-16D1HT").unwrap();
+    assert_eq!((ro, wo), (Some(6), Some(-6)));
+}

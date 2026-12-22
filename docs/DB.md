@@ -191,6 +191,7 @@ optical_drives:
     product: ["BW-16D1HT*"]     # INQUIRY product patterns
     chipset: mediatek-mt1959    # optional, must exist
     read_offset: 6              # AccurateRip offset in samples, optional, -3000..3000
+    write_offset: -6            # audio write offset in samples, optional, -3000..3000
     special_firmware: [omnidrive]   # ids, optional
     quirks: [plain-language notes]
     seed: true
@@ -211,6 +212,14 @@ special_firmware:
     confidence: medium
     sources: [...]
 ```
+
+`write_offset` follows the DAE Features and EAC convention: the shift, in
+samples, at which an offset-corrected rip finds the audio of a disc this
+drive burned without correction (negative: early). `burn --write-offset
+auto` uses it (see [BURN.md](BURN.md#audio-offsets-writing-and-verifying)).
+Cite the list you took it from, or measure it: burn an audio CD-R without
+correction, rip it with the AccurateRip read offset, and compare with the
+source (`drivesalvage audio compare SOURCE RIP` prints the shift).
 
 ## Contributing
 

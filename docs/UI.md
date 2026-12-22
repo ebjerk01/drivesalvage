@@ -201,6 +201,26 @@ on the Work log page.
 changed, is missing or cannot be read. Cancel stops after the current file;
 the next check goes on from there.
 
+The page's batches send alerts with the settings of **Settings → Alerts**
+(ntfy, webhook, e-mail; the page shows its own desktop notifications).
+
+**Background** (under the library folder), each off until you switch it on
+([SERVICE.md](SERVICE.md)):
+
+* **Keep archiving in the background** enables the background service's
+  systemd user unit (`systemctl --user enable --now`) with this library;
+  off disables it. While it runs, the page is its client: a batch the
+  service runs (because a disc was inserted, or because you pressed
+  **Start Batch**) shows on the page as an in-app batch does, with **Stop
+  This Drive** on each drive card; **Stop Batch** stops the service's
+  batch. With the service off the page runs batches itself.
+* **Take in new discs** (only while the service runs): off pauses intake.
+* **Name audio CDs from MusicBrainz**: each audio CD is looked up online
+  after it is archived ([AUDIO.md](AUDIO.md)); several matches mark it
+  *needs a name*.
+* **Check the library every week**: the library-check timer of this
+  library.
+
 ## Disk rescue
 
 Copies a failing disk into an image file, reading the good areas first and

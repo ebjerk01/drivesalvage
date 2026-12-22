@@ -86,6 +86,7 @@ assets = [
     ["../../packaging/systemd/user/drivesalvage-vdrive.service", "usr/lib/systemd/user/", "644"],
     ["../../packaging/systemd/user/drivesalvage-library-check@.service", "usr/lib/systemd/user/", "644"],
     ["../../packaging/systemd/user/drivesalvage-library-check@.timer", "usr/lib/systemd/user/", "644"],
+    ["../../packaging/systemd/user/drivesalvage-service.service", "usr/lib/systemd/user/", "644"],
     ["../../packaging/loader/sample-driver.py", "usr/share/doc/drivesalvage/examples/loader-sample-driver.py", "644"],
     ["../../packaging/debian/lintian-overrides", "usr/share/lintian/overrides/drivesalvage", "644"],
     ["../../README.md", "usr/share/doc/drivesalvage/", "644"],

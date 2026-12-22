@@ -12,6 +12,7 @@ drivesalvage burn <DEVICE> <IMAGE|DIR> [--write --confirm SERIAL:MEDIUM]
     [--erase] [--simulate] [--mode auto|tao|sao] [--multisession | --no-close]
     [--append-at LBA] [--speed max|Nx|Nk] [--no-verify] [--no-bufe] [--no-opc]
     [--ecc OUT.iso [--force]] [--timeout S]
+    [--write-offset N|auto] [--read-offset N|auto] [--simulate --reload]
     [--progress text|jsonl|none] [--json] [MASTER OPTIONS for a DIR]
 drivesalvage burn <DEVICE> --info [--json]
 drivesalvage burn <DEVICE> --blank quick|full  --erase [--write --confirm ID]
@@ -133,7 +134,17 @@ INFORMATION). What happens to the disc depends on the write mode:
   can be blanked again.
 - **Random-writable media.** The disc holds a partial image: the first
   blocks are new and the rest is what was there before.
-- **Simulation.** Nothing is recorded.
+- **Simulation.** Nothing is recorded. Some drives (an ASUS BW-16D1HT on
+  firmware 3.10) keep reporting the simulated layout ("appendable", one
+  closed session, a different free block count) until the disc is
+  reloaded; MMC says the drive clears it. When the drive reports a different
+  disc after a simulation than before it, the result says so instead of
+  printing that state (`reload_advised` in JSON, and the disc description
+  starts with "as reported after the simulation"). `--reload` (with
+  `--simulate`) opens and closes the tray through the kernel's cdrom driver
+  after the simulation, waits for the drive and reports the real state
+  (`after_reload`). Without it, eject and close the tray and run `burn
+  DEVICE --info`.
 - **A write error** (or the tray opening) is reported with the disc's state.
   If the drive no longer reports a disc, the state is "unknown".
 
@@ -153,6 +164,13 @@ Exit status:
 - **`--json`** prints one report: the drive and medium, the program, the
   plan, the outcome (tracks, blocks written, disc state) and the
   verification.
+- **Sessions.** READ DISC INFORMATION's session count includes the empty
+  session an appendable disc keeps open for the next write. drivesalvage
+  shows what is closed and whether the next session is open, as xorriso
+  does: "appendable (1 session, next session open)". JSON has `sessions`
+  (the drive's count), `sessions_closed` and `open_session`.
+- **Media names.** Read-only media show their MMC profile name ("CD-ROM"
+  for profile 0008h).
 - **`--progress jsonl`** prints `{"type":"progress","progress":{...}}` lines,
   then the report with `"type":"result"`. The event names are:
   - `phase` (`blank`, `format`, `calibrate`, `cue sheet`, `lead-in`,
@@ -161,12 +179,57 @@ Exit status:
     format and close);
   - `note`.
 
-## Audio verification and read offsets
+## Audio offsets: writing and verifying
 
-Audio tracks are read back with READ CD (CD-DA) and compared byte for byte.
-Many drives read audio with a constant sample offset. When every block of an
-audio track differs but the disc plays correctly, suspect the offset: read
-the disc on another drive, or compare with an offset-corrected rip.
+Drives do not put audio exactly where they are told, and do not read it
+back exactly from where they are asked. Both errors are a constant number of
+samples (1 sample = 4 bytes, 588 per sector):
+
+- The **read offset** is listed per drive by AccurateRip. A rip corrected
+  for it is sample-exact.
+- The **write offset** `W` is the shift an offset-corrected rip finds on a
+  disc the drive burned without correction (negative: the audio is early).
+  DAE Features lists write offsets per drive.
+
+**`--write-offset N|auto`** corrects it. `auto` takes the value from the
+drive database (`write_offset`, see [DB.md](DB.md)); a drive without one is
+refused with a message. Audio is then sent shifted the standard way:
+
+- sample `n + W` of the source is sent in place of sample `n`;
+- past the ends of the audio, zeros are sent. With `W = -6` the audio starts
+  with 6 zero samples and the last 6 samples of the session are left out;
+- session at once shifts the session's audio as one stream, across track
+  boundaries; track at once shifts each track on its own, because the drive
+  writes a gap between tracks;
+- data tracks are never shifted.
+
+**Verification** compares audio sample-exact at the shift where it matches:
+
+1. The expected shift of the raw read is the read offset, plus the drive's
+   write offset, minus the correction applied. `--read-offset N|auto`
+   (default `auto`, from the drive database) gives the read offset.
+2. The shift is searched within 3000 samples of that, on an informative
+   block (not silence) of the first audio track, then every block is
+   compared at the shift found. Samples the shift moves past the ends are
+   not compared and are counted (`edge_samples`).
+3. The report (`verify.audio_shift` in JSON, the `Audio:` line in text) gives
+   the raw shift and the shift after read-offset correction. 0 after
+   correction means an offset-corrected rip is sample-exact. Anything else
+   is named in a note with the `--write-offset` that would fix it.
+
+**A raw verify on the burning drive cannot see a write offset.** A drive
+reads its own uncorrected burn back at its read offset plus its write
+offset, and on many drives these cancel. The raw comparison then passes
+although every offset-corrected rip of the disc, on any drive, is off. Only
+the read-offset-corrected comparison shows it, which is why verify applies
+the read offset.
+
+Measured on an ASUS BW-16D1HT, firmware 3.10 (2026-12-22): an audio CD-R
+burned session-at-once without write offset correction verified
+byte-for-byte raw. Ripped with read offset +6, the audio was identical to
+the source at a shift of **-6 samples**: the drive's write offset is -6 (as
+DAE Features lists for firmware 1.01), and its read and write offsets cancel
+on a raw read. `--write-offset auto` uses -6 for this drive.
 
 ## Library use
 
@@ -314,11 +377,10 @@ Public reports on the ASUS BW-16D1HT, the drive used for development
   default `max`: 16x CD-R, 8x DVD±R, 4x DVD±R DL, 4x BD-R, 2x BD-R DL. The
   verify pass afterwards then tells you about the disc, not the speed.
 - **Audio write offset.** -6 samples were reported for firmware 1.01
-  ([DAE Features](https://www.daefeatures.co.uk/search/3)). The read offset is
-  +6 ([AccurateRip](https://www.accuraterip.com/driveoffsets.htm)). `burn`
-  applies no offset correction. If step 2's verify reports every audio block
-  different while the disc plays correctly, that is the offset. Note the
-  sample shift and do not hard-code it.
+  ([DAE Features](https://www.daefeatures.co.uk/search/3)) and measured on
+  firmware 3.10 (see "Audio offsets" above). The read offset is +6
+  ([AccurateRip](https://www.accuraterip.com/driveoffsets.htm)). Burn audio
+  with `--write-offset auto` (or `-6`).
 - **Desktop automount** can open the burner while it is in use
   ([ArchWiki](https://wiki.archlinux.org/index.php/Optical_disc_drive)).
   During these tests keep udisks off the drive with a rule such as

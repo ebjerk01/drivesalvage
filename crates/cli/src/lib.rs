@@ -16,11 +16,13 @@ pub mod archive;
 pub mod archive_check;
 mod args;
 pub mod audio;
+pub mod audio_compare;
 pub mod audio_names;
 pub mod burn;
 mod cd;
 mod collect;
 mod convert;
+pub mod desktop;
 pub mod diagnose;
 pub mod disc;
 pub mod discsessions;
@@ -39,8 +41,11 @@ pub mod mapfeed;
 mod master;
 mod nand;
 pub mod optical;
+pub mod quality;
 mod render;
 pub mod salvage;
+#[cfg(unix)]
+pub mod service;
 pub mod sg_source;
 mod vdrive;
 #[cfg(target_os = "linux")]
@@ -106,7 +111,7 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// `DRIVESALVAGE_GIT_COMMIT` (set by `scripts/release.sh`), if any.
 pub const GIT_COMMIT: Option<&str> = option_env!("DRIVESALVAGE_GIT_COMMIT");
 
-/// The version for people: `1.0.0-rc1 (commit 0123456789ab)`, or the bare
+/// The version for people: `1.0.0-rc2 (commit 0123456789ab)`, or the bare
 /// version when the build did not record a commit. Shown by `--version` and
 /// the desktop app's About dialog.
 pub fn version_line() -> String {
@@ -186,12 +191,17 @@ pub fn main() -> ExitCode {
         Ok(Command::ArchiveCheck(a)) => archive_check::run(&a).emit(),
         Ok(Command::Alert(a)) => alert::run(&a).emit(),
         Ok(Command::Loader(a)) => loader::run(&a).emit(),
+        #[cfg(unix)]
+        Ok(Command::Service(a)) => service::run(&a).emit(),
+        #[cfg(not(unix))]
+        Ok(Command::Service(_)) => Done::fail("the background service needs Linux").emit(),
         Ok(Command::Ecc(a)) => ecc::run(&a).emit(),
         Ok(Command::Diagnose(a)) => diagnose::run_diagnose(&a).emit(),
         Ok(Command::Firmware(a)) => diagnose::run_firmware(&a).emit(),
         Ok(Command::Db(a)) => diagnose::run_db(&a).emit(),
         Ok(Command::ImageTool(c, a)) => imagetools::run(&c, &a).emit(),
         Ok(Command::Burn(a)) => burn::run(&a).emit(),
+        Ok(Command::Quality(a)) => quality::run(&a).emit(),
         Ok(Command::WriteImage(a)) => write_image::run(&a).emit(),
         Err(msg) => {
             eprintln!("drivesalvage: {msg}\n\n{}", args::HELP);

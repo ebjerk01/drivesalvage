@@ -2,9 +2,11 @@
 //! `optical read`: multi-pass reading of an optical disc into a sample store.
 //!
 //! - **Forward pass** over LBAs never read: chunks of `chunk` sectors, aligned to
-//!   multiples of the chunk size (a multiple of 16 keeps DVD ECC blocks whole). A chunk
-//!   that fails is re-read one sector at a time, so every LBA ends with a sample:
-//!   data (with C2 pointers for raw CD reads) or a failure with its sense data.
+//!   multiples of the chunk size (a multiple of 16 keeps DVD ECC blocks whole).
+//!   With skipping (the default, see below) a chunk that fails is left untried
+//!   and the read jumps ahead; without it, a chunk that fails is re-read one
+//!   sector at a time, so every LBA ends with a sample: data (with C2 pointers
+//!   for raw CD reads) or a failure with its sense data.
 //! - **Retry passes** read only the LBAs that [`plan_retries`] still wants (not
 //!   recovered, optionally under a sample limit), forwards or in reverse. Each
 //!   LBA is read at most once per pass, so a pass is always bounded.
@@ -18,6 +20,33 @@
 //! ([`CdCheck`] for raw CD: EDC/ECC and header address; [`CookedCheck`] for
 //! cooked reads: the drive's own ECC; [`DvdRawCheck`] for raw DVD sectors),
 //! with cross-source voting ([`merge_config`]).
+//!
+//! # Skipping and gap filling (ddrescue-style, on by default)
+//!
+//! A sector the drive cannot correct costs it seconds of internal retries
+//! (about 20 s per L-EC-uncorrectable sector on an ASUS BW-16D1HT), so reading
+//! a scratched or sanded area sector by sector in the first pass can take
+//! hours before the rest of the disc has been read once. With `skip`:
+//!
+//! - **Sweep** (the first pass of a run): a failed chunk is not split. It stays
+//!   untried and the read jumps `skip` sectors further; the jump starts at the
+//!   chunk size, doubles after each consecutive failed chunk up to `skip_max`
+//!   (default: 1/128 of the range, at least the chunk size, at most 65536) and
+//!   halves after each chunk that reads. The jumped-over sectors stay untried.
+//! - **Fill** (later passes, or the same pass when the run has one pass): every
+//!   untried gap is read inwards from both edges: from the left edge forwards and
+//!   from the right edge backwards, in reads that double after a success (up to
+//!   the chunk size) and drop to single sectors after a failure. A failed single
+//!   sector is recorded and the fill switches to the other edge, so good sectors
+//!   on both sides come first and the bad ones are met once each. Untried gaps
+//!   are read before failed sectors are retried (the retry part of the pass
+//!   comes after).
+//! - `gap_time`: at most this long per gap per pass; the rest of the gap stays
+//!   untried for the next pass, so one bad area cannot hold up the others.
+//!
+//! Failed reads that took longer than [`SLOW_FAILURE`] are counted
+//! (`slow_failures`): the drive's own retries are slow, and lowering them
+//! (`--allow-drive-state --drive-retries N`) makes each bad sector fail fast.
 //!
 //! # Wrong read mode (ILLEGAL REQUEST)
 //!
@@ -82,6 +111,7 @@
 //! `drivesalvage-transport::allow_ext` (public wiki).
 
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -105,6 +135,9 @@ const MAX_CONSECUTIVE_HOST_ERRORS: u32 = 8;
 /// The sense recorded for a sector a raw read identified as not readable
 /// cooked: ILLEGAL REQUEST, ILLEGAL MODE FOR THIS TRACK.
 pub const WRONG_MODE_SENSE: (u8, u8, u8) = (KEY_ILLEGAL_REQUEST, 0x64, 0x00);
+/// A failed read that took longer than this counts as slow (drive-internal
+/// retries).
+pub const SLOW_FAILURE: Duration = Duration::from_secs(5);
 /// Window sizes of varied retry reads.
 const RETRY_WINDOWS: [u32; 5] = [1, 2, 4, 8, 16];
 
@@ -169,6 +202,19 @@ pub struct ReaderConfig {
     /// Read only LBAs in these ranges (`optical recover`: the bad ranges left
     /// by the drives before); `None` = the whole range.
     pub only: Option<Vec<Range<i64>>>,
+    /// Identical reads without C2 errors that confirm an audio sector
+    /// (`--agree N`; 0 off).
+    pub agree: u32,
+    /// Skip failed chunks in the first pass and fill the gaps later (see the
+    /// module docs); off: a failed chunk is read sector by sector at once.
+    pub skip: bool,
+    /// Largest jump while skipping; `None`: 1/128 of the range (at least the
+    /// chunk size, at most 65536).
+    pub skip_max: Option<u32>,
+    /// Most time per gap per pass while filling gaps.
+    pub gap_time: Option<Duration>,
+    /// A failed read slower than this counts as slow ([`SLOW_FAILURE`]).
+    pub slow_failure: Duration,
 }
 
 impl ReaderConfig {
@@ -192,7 +238,19 @@ impl ReaderConfig {
             retry: RetryStrategy::default(),
             omni: None,
             only: None,
+            agree: drivesalvage_merge::DEFAULT_AGREE_READS,
+            skip: true,
+            skip_max: None,
+            gap_time: None,
+            slow_failure: SLOW_FAILURE,
         }
+    }
+
+    /// The largest jump while skipping.
+    fn skip_limit(&self) -> i64 {
+        let len = self.range.end - self.range.start;
+        let auto = (len / 128).clamp(i64::from(self.chunk), 65536.max(i64::from(self.chunk)));
+        self.skip_max.map_or(auto, |m| i64::from(m.max(self.chunk)))
     }
 
     /// Whether `lba` may be read in this run.
@@ -371,6 +429,16 @@ pub struct PassReport {
     /// Retry LBAs skipped because their range's retry budget was spent.
     #[serde(skip_serializing_if = "is_zero")]
     pub budget_skipped: u64,
+    /// Sweep: sectors of failed chunks and jumped over, left untried for the
+    /// gap filling.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub skipped_sectors: u64,
+    /// Fill: sectors of gaps left untried when their `gap_time` ran out.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub deferred_sectors: u64,
+    /// Failed reads that took longer than [`SLOW_FAILURE`].
+    #[serde(skip_serializing_if = "is_zero")]
+    pub slow_failures: u64,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -412,6 +480,12 @@ pub struct ReadReport {
     /// What the opt-in drive-state control set and restored.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_state: Option<super::drivestate::DriveStateReport>,
+    /// Failed reads that took longer than [`SLOW_FAILURE`] (all passes).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub slow_failures: u64,
+    /// The longest failed read, in milliseconds.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub slowest_failure_ms: u64,
 }
 
 /// Progress events for the caller to display.
@@ -453,8 +527,15 @@ impl<C: drivesalvage_merge::SectorCheck> Judge for Merger<C> {
 /// The merge configuration of reads: cross-source voting on (several drives,
 /// speeds and methods feed one project).
 pub fn merge_config() -> MergeConfig {
+    merge_config_agree(drivesalvage_merge::DEFAULT_AGREE_READS)
+}
+
+/// [`merge_config`] with `agree` identical clean reads confirming an
+/// uncheckable (audio) sector; 0 turns that off.
+pub fn merge_config_agree(agree: u32) -> MergeConfig {
     MergeConfig {
         balance_sources: true,
+        agree_reads: agree,
         ..MergeConfig::default()
     }
 }
@@ -463,16 +544,23 @@ fn judge(cfg: &ReaderConfig) -> Box<dyn Judge> {
     let ss = cfg.sector_size();
     match (cfg.mode, ss) {
         (Mode::Cooked, _) => Box::new(Merger::new(MMC_BLOCK, CookedCheck, merge_config())),
-        (_, CD_RAW) => Box::new(Merger::new(CD_RAW, CdCheck::new(), merge_config())),
+        (_, CD_RAW) => Box::new(Merger::new(
+            CD_RAW,
+            CdCheck::new(),
+            merge_config_agree(cfg.agree),
+        )),
         (_, drivesalvage_merge::DVD_RAW_SECTOR) => {
             Box::new(Merger::new(ss, DvdRawCheck::default(), merge_config()))
         }
-        _ => Box::new(Merger::new(ss, NoCheck, merge_config())),
+        _ => Box::new(Merger::new(ss, NoCheck, merge_config_agree(cfg.agree))),
     }
 }
 
 fn recovered(c: Option<Class>) -> bool {
-    matches!(c, Some(Class::Verified | Class::Repaired | Class::Searched))
+    matches!(
+        c,
+        Some(Class::Verified | Class::Repaired | Class::Searched | Class::Agreed)
+    )
 }
 
 /// Whether the samples say "not readable this way": no data, and a failure
@@ -599,6 +687,9 @@ struct Run<'a, T: Transport + ?Sized> {
     in_refused_run: bool,
     /// Cooked raw fallback: read forward chunks raw (a Form 2 stretch).
     sticky_raw: bool,
+    /// Failed reads slower than [`SLOW_FAILURE`], and the slowest (ms).
+    slow_failures: u64,
+    slowest_failure_ms: u64,
 }
 
 fn store_err(e: drivesalvage_merge::StoreError) -> String {
@@ -701,6 +792,19 @@ impl<T: Transport + ?Sized> Run<'_, T> {
 
     /// Reads `n` sectors at `lba`.
     fn attempt(&mut self, lba: i64, n: u32, flavor: Flavor) -> Attempt {
+        let t0 = Instant::now();
+        let a = self.attempt_untimed(lba, n, flavor);
+        if let Attempt::Failed(_) = a {
+            let took = t0.elapsed();
+            self.slowest_failure_ms = self.slowest_failure_ms.max(took.as_millis() as u64);
+            if took > self.cfg.slow_failure {
+                self.slow_failures += 1;
+            }
+        }
+        a
+    }
+
+    fn attempt_untimed(&mut self, lba: i64, n: u32, flavor: Flavor) -> Attempt {
         let wire = self.wire(flavor);
         let route = match self.route(lba, n, flavor) {
             Ok(r) => r,
@@ -1173,6 +1277,8 @@ pub fn read_observed<T: Transport + ?Sized>(
         host_errors: 0,
         in_refused_run: false,
         sticky_raw: false,
+        slow_failures: 0,
+        slowest_failure_ms: 0,
     };
     let mut report = ReadReport {
         mode: cfg.mode,
@@ -1194,6 +1300,8 @@ pub fn read_observed<T: Transport + ?Sized>(
         interrupted: false,
         stopped: None,
         drive_state: None,
+        slow_failures: 0,
+        slowest_failure_ms: 0,
     };
     let mut budget = Budget::default();
     let outcome = passes(&mut run, &mut report, &mut budget, stop, events);
@@ -1206,6 +1314,8 @@ pub fn read_observed<T: Transport + ?Sized>(
     let st = &run.state;
     let as_pairs = |v: Vec<Range<i64>>| v.into_iter().map(|r| [r.start, r.end]).collect();
     report.recovered = st.recovered_count();
+    report.slow_failures = run.slow_failures;
+    report.slowest_failure_ms = run.slowest_failure_ms;
     report.untried = st.class.iter().filter(|c| c.is_none()).count() as u64;
     let unrecovered: Vec<usize> = (0..st.class.len())
         .filter(|&i| st.class[i].is_some() && !recovered(st.class[i]))
@@ -1306,18 +1416,14 @@ fn passes<T: Transport + ?Sized>(
 ) -> Result<(), String> {
     let mut pass = run.store.next_pass().max(run.cfg.first_pass);
     let mut retry_pass = 0u32;
-    for _ in 0..run.cfg.passes {
+    for k in 0..run.cfg.passes {
+        let untried = untried_runs(run);
         let st = &run.state;
         let cfg = run.cfg;
-        let untried = runs(
-            (0..st.class.len())
-                .filter(|&i| st.class[i].is_none() && cfg.wanted(st.first + i as i64))
-                .map(|i| st.first + i as i64),
-        );
         let summaries: Vec<SectorSummary> = (0..st.class.len())
             .filter(|&i| {
                 st.class[i].is_some()
-                    && st.class[i] != Some(Class::Verified)
+                    && !matches!(st.class[i], Some(Class::Verified | Class::Agreed))
                     && !st.wrong_mode[i]
                     && cfg.wanted(st.first + i as i64)
             })
@@ -1386,8 +1492,12 @@ fn passes<T: Transport + ?Sized>(
             window,
             from_above,
             total,
+            sweep: run.cfg.skip && k == 0,
+            fill: run.cfg.skip && (k > 0 || run.cfg.passes == 1),
         };
+        let slow_before = run.slow_failures;
         let r = one_pass(run, &plan, budget, &mut rep, &mut done, stop, events);
+        rep.slow_failures = run.slow_failures - slow_before;
         if !retries.is_empty() {
             retry_pass += 1;
         }
@@ -1418,6 +1528,30 @@ struct PassPlan<'a> {
     /// at it.
     from_above: bool,
     total: u64,
+    /// Skipping: read the untried runs with jumps over failed chunks.
+    sweep: bool,
+    /// Skipping: fill the untried gaps inwards from both edges (after the
+    /// sweep when both are set).
+    fill: bool,
+}
+
+/// The runs of untried LBAs this run may read.
+fn untried_runs<T: Transport + ?Sized>(run: &Run<'_, T>) -> Vec<Range<i64>> {
+    let st = &run.state;
+    runs(
+        (0..st.class.len())
+            .filter(|&i| st.class[i].is_none() && run.cfg.wanted(st.first + i as i64))
+            .map(|i| st.first + i as i64),
+    )
+}
+
+/// What a forward chunk read did.
+enum Chunk {
+    /// Read (data or recorded failures).
+    Read,
+    /// Failed and left untried (skipping).
+    Skipped,
+    Stopped,
 }
 
 /// One pass. `Ok(false)` when stopped.
@@ -1436,8 +1570,10 @@ fn one_pass<T: Transport + ?Sized>(
     // each phase, so a stopped run changes nothing.
     let mut forward_entered = false;
     run.in_refused_run = false;
-    for r in plan.untried {
+    let sweep = !run.cfg.skip || plan.sweep;
+    for r in plan.untried.iter().filter(|_| sweep) {
         let mut lba = r.start;
+        let mut jump = chunk;
         while lba < r.end {
             if stop() {
                 return Ok(false);
@@ -1449,37 +1585,61 @@ fn one_pass<T: Transport + ?Sized>(
             // Up to the next multiple of the chunk size, within the run.
             let end = ((lba.div_euclid(chunk) + 1) * chunk).min(r.end);
             let n = (end - lba) as u32;
-            let cont = if run.sticky_raw && run.fallback_applies(Flavor::Normal) {
+            let got = if run.sticky_raw && run.fallback_applies(Flavor::Normal) {
                 // Inside a Form 2 stretch: read raw directly.
                 match run.probe(lba, end, pass, rep)? {
                     ProbeOutcome::Done { wrong } => {
                         run.sticky_raw = wrong > 0;
-                        true
+                        Chunk::Read
                     }
-                    ProbeOutcome::Unclear(lbas) => run
-                        .singles(lbas, pass, Flavor::Normal, rep, events, stop)?
-                        .is_some(),
+                    ProbeOutcome::Unclear(lbas) => {
+                        match run.singles(lbas, pass, Flavor::Normal, rep, events, stop)? {
+                            Some(_) => Chunk::Read,
+                            None => Chunk::Stopped,
+                        }
+                    }
                     ProbeOutcome::Refused(_) | ProbeOutcome::Failed => {
                         run.sticky_raw = false;
-                        chunk_read(run, lba, end, pass, rep, events, stop)?
+                        chunk_read(run, lba, end, pass, rep, events, stop, plan.sweep)?
                     }
                 }
             } else {
-                chunk_read(run, lba, end, pass, rep, events, stop)?
+                chunk_read(run, lba, end, pass, rep, events, stop, plan.sweep)?
             };
-            if !cont {
+            match got {
+                Chunk::Stopped => return Ok(false),
+                Chunk::Read => {
+                    jump = (jump / 2).max(chunk);
+                    rep.forward_sectors += u64::from(n);
+                    *done += u64::from(n);
+                    events(Event::Progress {
+                        pass,
+                        lba: end - 1,
+                        done: *done,
+                        total: plan.total,
+                        failed: rep.failed_samples - rep.wrong_mode_samples,
+                    });
+                    lba = end;
+                }
+                Chunk::Skipped => {
+                    let next = (end + jump).min(r.end);
+                    rep.skipped_sectors += (next - lba) as u64;
+                    jump = (jump * 2).min(run.cfg.skip_limit());
+                    lba = next;
+                }
+            }
+        }
+    }
+    if plan.fill {
+        let gaps = if plan.sweep {
+            untried_runs(run)
+        } else {
+            plan.untried.to_vec()
+        };
+        for g in gaps {
+            if !fill_gap(run, g, pass, rep, done, plan.total, stop, events)? {
                 return Ok(false);
             }
-            rep.forward_sectors += u64::from(n);
-            *done += u64::from(n);
-            events(Event::Progress {
-                pass,
-                lba: end - 1,
-                done: *done,
-                total: plan.total,
-                failed: rep.failed_samples - rep.wrong_mode_samples,
-            });
-            lba = end;
         }
     }
     let flavor = if run.cfg.retry.fua {
@@ -1549,7 +1709,9 @@ fn one_pass<T: Transport + ?Sized>(
     Ok(true)
 }
 
-/// One forward chunk read with its fallbacks. `Ok(false)` when stopped.
+/// One forward chunk read with its fallbacks; with `skip`, a failed chunk of
+/// several sectors is left untried.
+#[allow(clippy::too_many_arguments)]
 fn chunk_read<T: Transport + ?Sized>(
     run: &mut Run<'_, T>,
     lba: i64,
@@ -1558,8 +1720,10 @@ fn chunk_read<T: Transport + ?Sized>(
     rep: &mut PassReport,
     events: &mut dyn FnMut(Event),
     stop: &dyn Fn() -> bool,
-) -> Result<bool, String> {
+    skip: bool,
+) -> Result<Chunk, String> {
     let n = (end - lba) as u32;
+    let done = |cont: bool| if cont { Chunk::Read } else { Chunk::Stopped };
     rep.commands += 1;
     match run.attempt(lba, n, Flavor::Normal) {
         Attempt::Ok(out, rec) => {
@@ -1572,22 +1736,111 @@ fn chunk_read<T: Transport + ?Sized>(
                 .map(|(k, o)| run.sample(lba + k as i64, pass, o, Flavor::Normal))
                 .collect();
             run.record(samples)?;
-            Ok(true)
+            Ok(Chunk::Read)
         }
-        Attempt::Illegal(sense) => run.refused_chunk(lba, end, pass, sense, rep, events, stop),
+        Attempt::Illegal(sense) => Ok(done(
+            run.refused_chunk(lba, end, pass, sense, rep, events, stop)?,
+        )),
+        Attempt::Failed(_) if n > 1 && skip => {
+            run.in_refused_run = false;
+            Ok(Chunk::Skipped)
+        }
         Attempt::Failed(_) if n > 1 => {
             run.in_refused_run = false;
-            Ok(run
-                .singles(lba..end, pass, Flavor::Normal, rep, events, stop)?
-                .is_some())
+            Ok(done(
+                run.singles(lba..end, pass, Flavor::Normal, rep, events, stop)?
+                    .is_some(),
+            ))
         }
         Attempt::Failed(sense) => {
             run.in_refused_run = false;
             run.record_failure(lba, pass, sense, Flavor::Normal, rep, events)?;
-            Ok(true)
+            Ok(Chunk::Read)
         }
         Attempt::Abort(e) => Err(e),
     }
+}
+
+/// Fills the untried gap `g` inwards from both edges (see the module docs),
+/// within `gap_time`. `Ok(false)` when stopped.
+#[allow(clippy::too_many_arguments)]
+fn fill_gap<T: Transport + ?Sized>(
+    run: &mut Run<'_, T>,
+    g: Range<i64>,
+    pass: u32,
+    rep: &mut PassReport,
+    done: &mut u64,
+    total: u64,
+    stop: &dyn Fn() -> bool,
+    events: &mut dyn FnMut(Event),
+) -> Result<bool, String> {
+    let chunk = i64::from(run.cfg.chunk);
+    let deadline = run.cfg.gap_time.map(|t| Instant::now() + t);
+    let (mut a, mut b) = (g.start, g.end);
+    // The read size of each edge, and the edge being read.
+    let mut size = [chunk, chunk];
+    let mut right = false;
+    while a < b {
+        if stop() {
+            return Ok(false);
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            rep.deferred_sectors += (b - a) as u64;
+            break;
+        }
+        run.enter(ReadPhase::Forward, rep)?;
+        let side = usize::from(right);
+        let n = size[side].min(b - a);
+        let at = if right { b - n } else { a };
+        let ok = if n == 1 {
+            let failed = rep.failed_samples;
+            run.single(at, pass, Flavor::Normal, rep, events)?;
+            rep.failed_samples == failed
+        } else {
+            rep.commands += 1;
+            match run.attempt(at, n as u32, Flavor::Normal) {
+                Attempt::Ok(out, rec) => {
+                    rep.recovered_errors += u64::from(rec);
+                    rep.data_samples += n as u64;
+                    let samples = out
+                        .into_iter()
+                        .enumerate()
+                        .map(|(k, o)| run.sample(at + k as i64, pass, o, Flavor::Normal))
+                        .collect();
+                    run.record(samples)?;
+                    true
+                }
+                Attempt::Failed(_) | Attempt::Illegal(_) => false,
+                Attempt::Abort(e) => return Err(e),
+            }
+        };
+        if ok || n == 1 {
+            // Read, or a bad sector recorded: the edge moves on.
+            if right {
+                b -= n;
+            } else {
+                a += n;
+            }
+            rep.forward_sectors += n as u64;
+            *done += n as u64;
+            events(Event::Progress {
+                pass,
+                lba: at,
+                done: *done,
+                total,
+                failed: rep.failed_samples - rep.wrong_mode_samples,
+            });
+        }
+        if ok {
+            size[side] = (size[side] * 2).min(chunk);
+        } else if n > 1 {
+            size[side] = 1;
+        } else {
+            // A bad sector: go on from the other edge.
+            right = !right;
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

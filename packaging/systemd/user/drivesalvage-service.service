@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# drivesalvage background service: archives discs inserted into its drives
+# into its disc library, keeps a job queue across restarts, and answers the
+# local control API ($XDG_RUNTIME_DIR/drivesalvage/service.sock, owner only).
+# See docs/SERVICE.md and docs/API.md.
+#
+# OPT-IN, OFF BY DEFAULT. The package installs this unit but never enables
+# it. Turn it on in the app (Settings -> Keep archiving in the background),
+# or with `drivesalvage service enable` (systemctl --user enable --now
+# drivesalvage-service.service); turn it off the same way.
+
+[Unit]
+Description=drivesalvage: archive discs in the background
+Documentation=man:drivesalvage(1)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/drivesalvage service run
+# SIGTERM stops it between steps; a batch it stopped is queued again and
+# goes on at the next start (a disc's project resumes).
+KillSignal=SIGTERM
+TimeoutStopSec=90
+# Exit status 1 is a refusal (already running, no settings): do not loop.
+Restart=on-abnormal
+RestartSec=10
+Nice=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

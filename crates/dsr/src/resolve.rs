@@ -32,6 +32,9 @@ pub struct MergeOptions {
     pub range: Option<Range<i64>>,
     /// Raw CD: do not require the sector header address to match the LBA.
     pub no_address_check: bool,
+    /// Identical reads without C2 errors that confirm an audio sector;
+    /// `None` is [`drivesalvage_merge::DEFAULT_AGREE_READS`], 0 turns it off.
+    pub agree_reads: Option<u32>,
 }
 
 /// What a merge produced.
@@ -63,12 +66,14 @@ fn run<C: SectorCheck>(
     c: C,
     opts: &RunOptions,
     paths: &OutputPaths,
+    agree: u32,
 ) -> Result<MergeRun> {
     // Several drives, speeds and methods feed one project: each source gets one
     // equal share of the vote, so a drive that was read more often does not
     // outvote the others by repetition.
     let cfg = MergeConfig {
         balance_sources: true,
+        agree_reads: agree,
         ..MergeConfig::default()
     };
     let merger = Merger::new(ss, c, cfg);
@@ -116,6 +121,9 @@ impl Project {
             rescue_stats: true,
         };
         let ss = self.sector_size();
+        let agree = opts
+            .agree_reads
+            .unwrap_or(drivesalvage_merge::DEFAULT_AGREE_READS);
         let inputs: Vec<LogState> = self
             .manifest()
             .observations
@@ -137,19 +145,30 @@ impl Project {
                         CdCheck::without_address_check(),
                         &run_opts,
                         &paths,
+                        agree,
                     ),
                     "cd-edc-ecc-no-address",
                 ),
                 2352 => (
-                    run(&mut src, ss, CdCheck::new(), &run_opts, &paths),
+                    run(&mut src, ss, CdCheck::new(), &run_opts, &paths, agree),
                     "cd-edc-ecc",
                 ),
-                2048 => (run(&mut src, ss, CookedCheck, &run_opts, &paths), "cooked"),
+                2048 => (
+                    run(&mut src, ss, CookedCheck, &run_opts, &paths, agree),
+                    "cooked",
+                ),
                 DVD_RAW_SECTOR => (
-                    run(&mut src, ss, DvdRawCheck::default(), &run_opts, &paths),
+                    run(
+                        &mut src,
+                        ss,
+                        DvdRawCheck::default(),
+                        &run_opts,
+                        &paths,
+                        agree,
+                    ),
                     "dvd-ied-edc",
                 ),
-                _ => (run(&mut src, ss, NoCheck, &run_opts, &paths), "none"),
+                _ => (run(&mut src, ss, NoCheck, &run_opts, &paths, agree), "none"),
             }
         };
         let mr = match result {
@@ -197,6 +216,7 @@ impl Project {
                 "verified": s.verified,
                 "repaired": s.repaired,
                 "searched": s.searched,
+                "agreed": s.agreed,
                 "best_guess": s.best_guess,
                 "no_data": s.no_data,
                 "untried": s.untried,

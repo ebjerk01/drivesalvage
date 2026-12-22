@@ -40,7 +40,11 @@ fn read_args(store: &Path) -> ReadArgs {
         timeout_s: 30,
         json: true,
         drive_state: Default::default(),
-        strategy: Default::default(),
+        // These tests pin the reads of each pass: no skipping (skip_tests.rs).
+        strategy: ReadStrategy {
+            no_skip: true,
+            ..Default::default()
+        },
     }
 }
 
@@ -53,6 +57,7 @@ fn merge_args(dir: &TempDir, store: &Path, tag: &str) -> MergeArgs {
         user_data: false,
         range: None,
         no_address_check: false,
+        agree: None,
         json: true,
     }
 }
@@ -616,4 +621,186 @@ fn plan_caps_the_chunk_to_the_transfer_limit() {
     assert_eq!(cfg.range, 0..64);
     assert_eq!(cfg.drive, "SIMVEND SIM-BD 1234 1.00 SN:SIM00042");
     assert!(BlockStatus::Finished.as_char() == '+');
+}
+
+#[test]
+fn agreeing_clean_audio_reads_are_confirmed_and_not_reread() {
+    // Audio cannot be checked: two identical reads without C2 errors confirm
+    // a sector (the default --agree 2). Smeared sectors (every read C2
+    // flagged) and garbage (clean but different on every read) never agree.
+    let disc = Disc::audio(40, 3)
+        .with([10], Damage::Smeared)
+        .with([20], Damage::Garbage);
+    let run = |agree: Option<u32>| {
+        let dir = TempDir::new("opt-agree");
+        let store = dir.join("cd.dsm");
+        let sim = SimDrive::new(disc.clone());
+        let log = sim.log.clone();
+        let mut a = read_args(&store);
+        a.strategy.agree = agree;
+        let (d, v, _) = read(sim, &a, &never);
+        assert_eq!(d.code, 0, "{}\n{}", d.out, d.err);
+        let reads = log.borrow().reads.clone();
+        (v, reads, dir, store)
+    };
+    let (v, reads, dir, store) = run(None);
+    let r = &v["result"];
+    assert_eq!(r["recovered"], 38, "{r}");
+    assert_eq!(
+        r["unrecovered_ranges"],
+        serde_json::json!([[10, 11], [20, 21]])
+    );
+    // Forward pass and one retry pass; confirmed sectors are then left alone.
+    assert_eq!(reads[&5], 2);
+    assert!(reads[&10] > 2 && reads[&20] > 2);
+    // optical merge applies the same rule, and says so.
+    let m = merge_args(&dir, &store, "agree");
+    let d = merge(&m);
+    let mv: Value = serde_json::from_str(&d.out).unwrap();
+    assert_eq!(mv["summary"]["agreed"], 38, "{mv}");
+    let off = merge(&MergeArgs {
+        agree: Some(0),
+        ..merge_args(&dir, &store, "off")
+    });
+    let ov: Value = serde_json::from_str(&off.out).unwrap();
+    assert_eq!(ov["summary"]["agreed"], 0, "{ov}");
+    assert_eq!(ov["summary"]["best_guess"], 40, "{ov}");
+    // --agree 0: the old behaviour, every pass re-reads everything.
+    let (v, reads, ..) = run(Some(0));
+    assert_eq!(v["result"]["recovered"], 0);
+    assert!(reads[&5] > 2);
+}
+
+mod recordable {
+    //! `optical identify` on recordable media from the writable virtual
+    //! recorder: a blank CD-R, and an Enhanced CD (audio session, data
+    //! session) whose first session's last track must end at its lead-out.
+    use super::*;
+    use drivesalvage_burn::plan::{CloseMode, Options};
+    use drivesalvage_burn::program::{Program, ProgramData, ProgramTrack, TrackKind};
+    use drivesalvage_core::Policy;
+    use drivesalvage_vdrive::recorder::{BlankMedia, SharedRecorder, VirtualRecorder};
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    struct Gen;
+    impl ProgramData for Gen {
+        fn block(
+            &mut self,
+            track: usize,
+            rel: i64,
+            out: &mut [u8],
+        ) -> Result<(), drivesalvage_burn::Error> {
+            for (i, b) in out.iter_mut().enumerate() {
+                *b = (rel as usize * 7 + i * 13 + track * 101) as u8;
+            }
+            Ok(())
+        }
+    }
+
+    fn args() -> IdentifyArgs {
+        IdentifyArgs {
+            device: "/dev/sr0".into(),
+            json: false,
+            timeout_s: 30,
+        }
+    }
+
+    #[test]
+    fn a_blank_cd_r_shows_its_capacity_and_no_failed_steps() {
+        let r = SharedRecorder::new(VirtualRecorder::with_blank(BlankMedia::CdR));
+        let mut t = r.transport();
+        let d = identify_with(&mut t, &args());
+        // The recorder has no page 01h; nothing else may fail.
+        assert!(!d.out.contains("Failed step:          READ"), "{}", d.out);
+        assert!(!d.out.contains("Capacity:"), "{}", d.out);
+        for want in [
+            "blank, 0 sessions",
+            "last possible lead-out at LBA",
+            "97m26s66f (CMC Magnetics)",
+            "dye: short strategy",
+        ] {
+            assert!(d.out.contains(want), "missing {want:?} in\n{}", d.out);
+        }
+        let j = identify_with(
+            &mut t,
+            &IdentifyArgs {
+                json: true,
+                ..args()
+            },
+        );
+        let v: Value = serde_json::from_str(&j.out).unwrap();
+        assert!(v["result"]["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["step"] == "MODE SENSE page 01h"));
+        assert!(v["result"]["skipped"].as_array().unwrap().len() >= 3);
+        assert!(v["result"]["atip"]["leadout_start_lba"].as_i64().unwrap() > 300_000);
+    }
+
+    #[test]
+    fn a_sessions_last_track_ends_at_the_session_lead_out() {
+        let r = SharedRecorder::new(VirtualRecorder::with_blank(BlankMedia::CdR));
+        let mut t = r.transport();
+        let audio = |n| ProgramTrack {
+            kind: TrackKind::Audio,
+            ..ProgramTrack::data(n, 400)
+        };
+        let p = Program {
+            tracks: vec![audio(1), audio(2)],
+            ..Program::default()
+        };
+        let o = Options {
+            close: CloseMode::Multisession,
+            poll: Duration::ZERO,
+            max_polls: 50,
+            ..Options::default()
+        };
+        let stop = AtomicBool::new(false);
+        let out = drivesalvage_burn::exec::burn(
+            &mut t,
+            Policy::WriteMedium,
+            &p,
+            &mut Gen,
+            &o,
+            &stop,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(out.completed);
+        let nwa = drivesalvage_burn::probe::probe(&mut t)
+            .unwrap()
+            .next_writable
+            .unwrap();
+        let o2 = Options {
+            append_at: Some(nwa),
+            ..o
+        };
+        let data = Program::single_data(400, "x");
+        let out2 = drivesalvage_burn::exec::burn(
+            &mut t,
+            Policy::WriteMedium,
+            &data,
+            &mut Gen,
+            &o2,
+            &stop,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(out2.completed, "{out2:#?}");
+        let d = identify_with(&mut t, &args());
+        let t2 = out.tracks[1].start;
+        assert!(
+            d.out
+                .contains(&format!("LBA {t2}..{} (400 sectors), audio", t2 + 400)),
+            "{}",
+            d.out
+        );
+        assert!(
+            d.out.contains("appendable, 2 sessions, next session open"),
+            "{}",
+            d.out
+        );
+    }
 }

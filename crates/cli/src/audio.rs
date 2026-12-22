@@ -95,6 +95,9 @@ Usage:
     drivesalvage audio names <DEVICE> | --toc TOC | --library LIB --disc ID ...
                        (album and track names from MusicBrainz, online;
                        see drivesalvage audio names --help)
+    drivesalvage audio compare <SOURCE> <RIP> [--max-shift N] [--shift N] [--json]
+                       (sample-exact comparison with shift detection;
+                       see drivesalvage audio compare --help)
 
 Commands:
     info    The disc's tracks, sessions, pregaps, HTOA, pre-emphasis, MCN, ISRCs,
@@ -329,6 +332,9 @@ pub fn run(args: &[String]) -> Done {
     if args.first().map(String::as_str) == Some("names") {
         return crate::audio_names::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("compare") {
+        return crate::audio_compare::run(&args[1..]);
+    }
     let (plain, _) = crate::audio_names::take_names_flag(args);
     if matches!(parse(&plain), Ok(Some(AudioCmd::Rip(_)))) {
         #[cfg(target_os = "linux")]
@@ -347,6 +353,9 @@ pub fn run(args: &[String]) -> Done {
 pub fn run_with(args: &[String], stop: &dyn Fn() -> bool, live: &mut dyn Write) -> Done {
     if args.first().map(String::as_str) == Some("names") {
         return crate::audio_names::run(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("compare") {
+        return crate::audio_compare::run(&args[1..]);
     }
     let (args, names) = crate::audio_names::take_names_flag(args);
     match parse(&args) {
@@ -512,7 +521,10 @@ pub fn render_info(device: &Path, drive: &DriveInfo, d: &DiscInfo) -> String {
                 "-".into()
             },
             flags.trim(),
-            t.isrc.as_deref().unwrap_or("-"),
+            t.isrc
+                .as_deref()
+                .filter(|x| drivesalvage_audio::disc::assigned(x))
+                .unwrap_or("-"),
             t.title.as_deref().unwrap_or(""),
             t.performer
                 .as_deref()

@@ -71,6 +71,9 @@ pub struct Options {
     pub opc: bool,
     /// Blocks per WRITE command.
     pub chunk_blocks: u32,
+    /// The drive's audio write offset in samples (see [`Plan::write_offset`]);
+    /// 0 writes the samples as they are.
+    pub write_offset: i32,
     /// Interval between readiness polls of a long operation.
     pub poll: Duration,
     /// Polls before giving up on a long operation.
@@ -90,6 +93,7 @@ impl Default for Options {
             bufe: true,
             opc: true,
             chunk_blocks: 32,
+            write_offset: 0,
             poll: Duration::from_millis(500),
             // 2 hours at 0.5 s: a full blank or format of a slow medium.
             max_polls: 14_400,
@@ -139,9 +143,20 @@ pub struct Plan {
     /// Write speed asked of the drive, kB/s.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed_kbps: Option<u32>,
+    /// The audio write offset corrected, in samples: a drive with write
+    /// offset `W` records sample `n` of what it is sent `W` samples away from
+    /// where a drive without one would, so audio is sent shifted, sample
+    /// `n + W` of the source in place of sample `n` (zeros past the ends).
+    /// Session at once shifts the audio of the session as one stream; track
+    /// at once each track. 0 when the program has no audio.
+    pub write_offset: i32,
     /// Things the user should know.
     pub notes: Vec<String>,
 }
+
+/// Largest write offset accepted, in samples (5 sectors and a bit; drive
+/// offsets in public lists stay well inside).
+pub const MAX_WRITE_OFFSET: i32 = 3000;
 
 /// The whole disc is to be overwritten or erased (needs `--erase`). The
 /// first format of a never-formatted disc (a new DVD+RW, BD-RE or DVD-RAM)
@@ -393,6 +408,29 @@ pub fn plan(p: &Probe, program: &Program, o: &Options) -> Result<Plan, Error> {
             m.name()
         )));
     }
+    if o.write_offset.abs() > MAX_WRITE_OFFSET {
+        return Err(Error::refused(format!(
+            "--write-offset {} is outside +-{MAX_WRITE_OFFSET} samples",
+            o.write_offset
+        )));
+    }
+    let write_offset = if program.has_audio() && m.is_cd() {
+        o.write_offset
+    } else {
+        0
+    };
+    if write_offset != 0 {
+        notes.push(format!(
+            "audio is sent shifted by {write_offset} samples to correct the drive's write offset{}",
+            if strategy == Strategy::CdTao {
+                " (each track on its own in track at once)"
+            } else {
+                ""
+            }
+        ));
+    } else if o.write_offset != 0 {
+        notes.push("the write offset applies to audio tracks only; nothing is shifted".into());
+    }
     let speed_kbps = o.speed_kbps.map(|want| {
         p.write_speeds
             .iter()
@@ -424,6 +462,7 @@ pub fn plan(p: &Probe, program: &Program, o: &Options) -> Result<Plan, Error> {
         free_blocks,
         cdtext,
         speed_kbps,
+        write_offset,
         notes,
     })
 }

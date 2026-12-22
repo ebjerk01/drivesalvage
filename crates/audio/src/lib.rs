@@ -21,6 +21,7 @@
 //! after the public MusicBrainz documentation; HTTP through drivesalvage-net).
 
 pub mod accuraterip;
+pub mod compare;
 pub mod disc;
 pub mod discid;
 pub mod flac;

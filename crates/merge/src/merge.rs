@@ -11,6 +11,12 @@
 //! 4. best-first search over the values the samples disagree on → Searched;
 //! 5. otherwise the vote as BestGuess, or NoData.
 //!
+//! A sector the checker cannot check at all (`Unknown` for every sample, as
+//! for CD audio, which has no EDC) is [`SectorStatus::Agreed`] instead when
+//! [`MergeConfig::agree_reads`] or more reads without C2 errors are byte for
+//! byte identical and no other clean read differs: the agreement rule of
+//! secure audio rippers (test and copy).
+//!
 //! Only `Valid` from the checker ever promotes a sector; `Unknown` never does.
 //!
 //! # Provenance
@@ -69,7 +75,15 @@ pub struct MergeConfig {
     /// not outvote another drive that read it once (a drive that repeats the
     /// same wrong byte is common). With a single source nothing changes.
     pub balance_sources: bool,
+    /// Uncheckable sectors (audio): this many identical reads without C2
+    /// errors, and no clean read that differs, make the sector
+    /// [`SectorStatus::Agreed`]. 0 turns the rule off.
+    pub agree_reads: u32,
 }
+
+/// Identical clean reads that confirm an uncheckable sector, by default
+/// (reads and merges of `optical read` and `.dsr` projects).
+pub const DEFAULT_AGREE_READS: u32 = 2;
 
 impl Default for MergeConfig {
     fn default() -> Self {
@@ -86,6 +100,7 @@ impl Default for MergeConfig {
             gmd_max_erasures: 64,
             skip_search_when_unchecked: true,
             balance_sources: false,
+            agree_reads: 0,
         }
     }
 }
@@ -120,6 +135,12 @@ pub enum SectorStatus {
         /// Whether the accepted candidate needed a repair on top.
         with_repair: bool,
     },
+    /// Not checkable (no EDC, as CD audio), but `reads` reads without C2
+    /// errors returned the same bytes and no clean read differed.
+    Agreed {
+        /// Identical clean reads.
+        reads: u32,
+    },
     /// Not verifiable: the vote result, with this many low-confidence bytes.
     BestGuess {
         /// Bytes below the confidence threshold.
@@ -139,6 +160,8 @@ pub enum Class {
     Repaired,
     /// [`SectorStatus::Searched`].
     Searched,
+    /// [`SectorStatus::Agreed`].
+    Agreed,
     /// [`SectorStatus::BestGuess`].
     BestGuess,
     /// [`SectorStatus::NoData`].
@@ -152,16 +175,21 @@ impl SectorStatus {
             SectorStatus::Verified => Class::Verified,
             SectorStatus::Repaired { .. } => Class::Repaired,
             SectorStatus::Searched { .. } => Class::Searched,
+            SectorStatus::Agreed { .. } => Class::Agreed,
             SectorStatus::BestGuess { .. } => Class::BestGuess,
             SectorStatus::NoData => Class::NoData,
         }
     }
 
-    /// Whether the checker accepted the result (Verified, Repaired or Searched).
+    /// Whether the result is accepted: the checker accepted it (Verified,
+    /// Repaired or Searched), or, uncheckable, enough clean reads agreed.
     pub fn is_recovered(&self) -> bool {
         matches!(
             self,
-            SectorStatus::Verified | SectorStatus::Repaired { .. } | SectorStatus::Searched { .. }
+            SectorStatus::Verified
+                | SectorStatus::Repaired { .. }
+                | SectorStatus::Searched { .. }
+                | SectorStatus::Agreed { .. }
         )
     }
 }
@@ -200,6 +228,22 @@ pub struct Merger<C> {
     sector_size: usize,
     checker: C,
     config: MergeConfig,
+}
+
+/// The bytes all clean reads (no C2 flag) agree on, their count and sample
+/// indices; `None` when clean reads differ or there are none.
+fn agreement<'a>(data: &[DataSample<'a>]) -> Option<(&'a [u8], u32, Vec<usize>)> {
+    let mut clean = data.iter().filter(|d| d.flagged == 0);
+    let first = clean.next()?;
+    let mut idx = vec![first.index];
+    for d in clean {
+        if d.bytes != first.bytes {
+            return None;
+        }
+        idx.push(d.index);
+    }
+    idx.sort_unstable();
+    Some((first.bytes, idx.len() as u32, idx))
 }
 
 /// Weight scale of balanced voting: divisible by every source sample count up
@@ -377,6 +421,18 @@ impl<C: SectorCheck> Merger<C> {
                 }
                 CheckResult::Invalid => any_checkable = true,
                 CheckResult::Unknown => {}
+            }
+        }
+
+        // 1b. Uncheckable: identical clean reads.
+        if !any_checkable && self.config.agree_reads > 0 {
+            if let Some((bytes, reads, idx)) = agreement(&data) {
+                if reads >= self.config.agree_reads {
+                    res.status = SectorStatus::Agreed { reads };
+                    res.data = Some(bytes.to_vec());
+                    res.contributors = idx;
+                    return res;
+                }
             }
         }
 
@@ -853,5 +909,92 @@ mod tests {
         let a = plain.merge_sector(0, &one);
         let b = balanced.merge_sector(0, &one);
         assert_eq!((a.status, a.confidence), (b.status, b.confidence));
+    }
+
+    #[test]
+    fn identical_clean_reads_confirm_an_uncheckable_sector() {
+        use crate::check::NoCheck;
+        let src = |d: &str| SourceId::new(d, 0, "m");
+        let read = |d: &str, b: u8, c2: Option<u8>| {
+            ReadSample::data(0, 1, src(d), vec![b, 1, 2, 3], c2.map(|f| vec![f]))
+        };
+        let agree = |n: u32| {
+            Merger::new(
+                4,
+                NoCheck,
+                MergeConfig {
+                    agree_reads: n,
+                    ..MergeConfig::default()
+                },
+            )
+        };
+        // Two identical reads without C2 errors: agreed, with both as
+        // contributors.
+        let two = [read("A", 7, Some(0)), read("A", 7, Some(0))];
+        let r = agree(2).merge_sector(0, &two);
+        assert_eq!(r.status, SectorStatus::Agreed { reads: 2 });
+        assert!(r.status.is_recovered());
+        assert_eq!(r.status.class(), Class::Agreed);
+        assert_eq!(r.data.as_deref(), Some(&[7, 1, 2, 3][..]));
+        assert_eq!(r.contributors, vec![0, 1]);
+        // Off (0) or more reads wanted: still a best guess.
+        assert_eq!(
+            agree(0).merge_sector(0, &two).status.class(),
+            Class::BestGuess
+        );
+        assert_eq!(
+            agree(3).merge_sector(0, &two).status.class(),
+            Class::BestGuess
+        );
+        // N = 1 takes a single clean read; N = 2 does not.
+        assert_eq!(
+            agree(1).merge_sector(0, &two[..1]).status,
+            SectorStatus::Agreed { reads: 1 }
+        );
+        assert_eq!(
+            agree(2).merge_sector(0, &two[..1]).status.class(),
+            Class::BestGuess
+        );
+        // A clean read that differs: no agreement, however many agree.
+        let split = [
+            read("A", 7, Some(0)),
+            read("A", 7, Some(0)),
+            read("B", 7, Some(0)),
+            read("B", 8, Some(0)),
+        ];
+        assert_eq!(
+            agree(2).merge_sector(0, &split).status.class(),
+            Class::BestGuess
+        );
+        // A read with C2 errors counts neither for nor against.
+        let flagged = [
+            read("A", 7, Some(0)),
+            read("A", 9, Some(0xf0)),
+            read("B", 7, None),
+        ];
+        let r = agree(2).merge_sector(0, &flagged);
+        assert_eq!(r.status, SectorStatus::Agreed { reads: 2 });
+        assert_eq!(r.contributors, vec![0, 2]);
+        let only_flagged = [read("A", 7, Some(0xf0)), read("A", 7, Some(0xf0))];
+        assert_eq!(
+            agree(2).merge_sector(0, &only_flagged).status.class(),
+            Class::BestGuess
+        );
+    }
+
+    #[test]
+    fn agreement_never_overrides_a_checker() {
+        // Checkable sectors: identical invalid reads stay unverified.
+        let bad = ReadSample::data(0, 1, SourceId::new("d", 0, "m"), vec![1, 0, 0, 0], None);
+        let m = Merger::new(
+            4,
+            Xor0,
+            MergeConfig {
+                agree_reads: 2,
+                ..MergeConfig::default()
+            },
+        );
+        let r = m.merge_sector(0, &[bad.clone(), bad]);
+        assert!(!r.status.is_recovered(), "{:?}", r.status);
     }
 }

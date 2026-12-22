@@ -26,7 +26,7 @@ use drivesalvage_vdrive::{
 use serde_json::{json, Value};
 
 use super::{DriveStateArgs, SpeedArg};
-use crate::optical::{parse, read_with, Event, ModeArg, OpticalCmd, ReadArgs};
+use crate::optical::{parse, read_with, Event, ModeArg, OpticalCmd, ReadArgs, ReadStrategy};
 use crate::testutil::TempDir;
 use crate::Done;
 
@@ -108,7 +108,11 @@ fn args(device: &Path, store: PathBuf, ds: DriveStateArgs) -> ReadArgs {
         timeout_s: 30,
         json: true,
         drive_state: ds,
-        strategy: Default::default(),
+        // These tests pin the reads of each pass: no skipping (skip_tests.rs).
+        strategy: ReadStrategy {
+            no_skip: true,
+            ..Default::default()
+        },
     }
 }
 

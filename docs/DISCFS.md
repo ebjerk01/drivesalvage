@@ -85,6 +85,10 @@ replaced or dropped.
 - `disc files` / `extract` list the **last** session by default (the disc as
   the writer left it); `--session N` picks another, `--session-start LBA`
   gives the start directly.
+- The volume recognition sequence is read from sector 16 of the listed
+  session (ISO 9660 and UDF both record it in the last session). Sectors a
+  raw image shows to be audio are not searched for descriptors, so an
+  Enhanced CD's audio session reports no unreadable descriptors.
 - `disc sessions` lists every session and the files only older sessions hold:
   `deleted` (the last session does not list the path) or `replaced` (the last
   session lists other data under the same path). Each version is listed once,

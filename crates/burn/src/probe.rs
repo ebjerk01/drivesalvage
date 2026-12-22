@@ -35,7 +35,14 @@ pub struct Probe {
     /// State of last session: 0 empty, 1 incomplete, 2 damaged, 3 complete.
     pub last_session_state: u8,
     pub erasable: bool,
+    /// READ DISC INFORMATION's Number of Sessions. MMC counts the empty or
+    /// incomplete session that takes the next write, so an appendable disc
+    /// with one closed session reports 2.
     pub sessions: u16,
+    /// Sessions that are closed (complete).
+    pub sessions_closed: u16,
+    /// The last session is open: empty (the next session) or incomplete.
+    pub open_session: bool,
     /// The track that takes the next write (invisible or incomplete).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_track: Option<u16>,
@@ -92,6 +99,18 @@ impl Probe {
             && self.next_writable.is_some()
     }
 
+    /// The sessions as xorriso and cdrecord count them: closed sessions,
+    /// then whether the next one is open ("1 session, next session open").
+    pub fn session_words(&self) -> String {
+        let n = self.sessions_closed;
+        let closed = format!("{n} session{}", if n == 1 { "" } else { "s" });
+        match (self.open_session, self.last_session_state) {
+            (false, _) => closed,
+            (true, 1) => format!("{closed}, an incomplete session open"),
+            (true, _) => format!("{closed}, next session open"),
+        }
+    }
+
     /// A one-line description for humans.
     pub fn describe(&self) -> String {
         let state = match (self.medium.method(), self.disc_status) {
@@ -99,9 +118,9 @@ impl Probe {
             (Method::Random, _) if self.holds_data => "formatted, holds data".to_string(),
             (Method::Random, _) => "formatted, empty".to_string(),
             (_, 0) => "blank".to_string(),
-            (_, 1) => format!("appendable ({} session(s))", self.sessions),
+            (_, 1) => format!("appendable ({})", self.session_words()),
             (_, 2) if self.last_session_state == 2 => "damaged (incomplete session)".into(),
-            (_, 2) => format!("finalized ({} session(s))", self.sessions),
+            (_, 2) => format!("finalized ({})", self.session_words()),
             _ => "other".to_string(),
         };
         format!(
@@ -288,6 +307,8 @@ pub fn probe<T: Transport + ?Sized>(t: &mut T) -> Result<Probe, Error> {
         last_session_state: 0,
         erasable: false,
         sessions: 0,
+        sessions_closed: 0,
+        open_session: false,
         next_track: None,
         next_writable: None,
         free_blocks: 0,
@@ -312,6 +333,8 @@ pub fn probe<T: Transport + ?Sized>(t: &mut T) -> Result<Probe, Error> {
     p.last_session_state = di.last_session_state;
     p.erasable = di.erasable;
     p.sessions = di.sessions;
+    (p.sessions_closed, p.open_session) =
+        session_counts(di.disc_status, di.last_session_state, di.sessions);
     if medium.is_cd() && raw.len() >= 20 && raw[17] != 0xff {
         p.leadin_start = Some(msf_lba(raw[17], raw[18], raw[19]));
     }
@@ -352,6 +375,19 @@ pub fn probe<T: Transport + ?Sized>(t: &mut T) -> Result<Probe, Error> {
     }
     p.write_speeds = write_speeds(t);
     Ok(p)
+}
+
+/// (closed sessions, last session open) from READ DISC INFORMATION's Disc
+/// Status, State of Last Session and Number of Sessions (MMC-3 5.18,
+/// Table 163: the count includes an empty or incomplete last session).
+pub fn session_counts(disc_status: u8, last_session_state: u8, sessions: u16) -> (u16, bool) {
+    match (disc_status, last_session_state) {
+        // Blank: one empty session, none closed.
+        (0, _) => (0, true),
+        // Appendable: the last session is empty or incomplete.
+        (1, 0 | 1) => (sessions.saturating_sub(1), true),
+        _ => (sessions, false),
+    }
 }
 
 /// Whether the first blocks of a formatted random-writable medium hold

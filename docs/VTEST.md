@@ -7,6 +7,8 @@ image, optionally replaying captured damage, waits until the kernel has made
 Optical reads, audio ripping, burning (once the writable recorder lands in
 `crates/vdrive`) and the UI can all be tested through the real kernel SCSI
 path without touching a real drive.
+The hardware test kits for real drives (docs/HWTEST.md) use the same library
+in their mock mode (`scripts/hwtest/mock.sh`).
 
 Every device it makes has INQUIRY vendor **`DSTEST`**. On the test machine a
 udev rule (`/etc/udev/rules.d/99-drivesalvage-test.rules`) keeps such devices
@@ -109,6 +111,13 @@ damaged disc, a DVD reporting CSS (refused with `--protection skip`), a
 drive that goes away mid-batch (it needs attention, the others go on), a
 preset, and `--max-discs` across two drives; it checks the catalogue, the
 batch report and the `batch_ended` line.
+`scripts/vtest/servicetest.sh [WORKDIR]` runs the background service
+([SERVICE.md](SERVICE.md)) as a plain process on two DSTEST drives: discs
+inserted while it runs start a batch, `stop_drive` stops one drive while
+the other goes on, `stop` in the middle of a disc, and a job started through
+the API survives a restart of the service; with `SERVICETEST_SHOTS=DIR` and
+`DRIVESALVAGE_UI` it also takes screenshots of the Disc library page as the
+service's client. It never enables a systemd unit.
 
 ```sh
 scripts/vtest/vtest --recorder cd-r --save /tmp/out -- \

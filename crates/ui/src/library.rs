@@ -87,6 +87,11 @@ pub fn run_args(o: &BatchOptions, s: &Settings) -> RunArgs {
     a.extract = s.extract;
     a.eject = true;
     a.sound = s.archive_sound;
+    a.names = s.archive_names;
+    // The alert settings decide which alerts go where (none by default).
+    a.alerts = Some(crate::alerts::dir());
+    // The page shows its own desktop notifications.
+    a.alerts_desktop = false;
     a.on_duplicate = o.on_duplicate;
     a.protection = o.protection;
     a.max_discs = o.max_discs.filter(|n| *n > 0);
@@ -304,6 +309,8 @@ impl Live {
             | BatchEvent::DriveFound { .. }
             | BatchEvent::Protection { .. }
             | BatchEvent::DriveDone { .. }
+            | BatchEvent::Named { .. }
+            | BatchEvent::Loader { .. }
             | BatchEvent::BatchEnded { .. } => {}
         }
     }
@@ -595,6 +602,11 @@ impl BatchView {
                 ));
             }
             BatchEvent::Ejected { how: Ok(_) } => {}
+            // A disc got its name: the catalogue shows it.
+            BatchEvent::Named { .. } => fx.reload = true,
+            BatchEvent::Loader { error, .. } => {
+                fx.toast = Some(format!("Disc loader: {error}"));
+            }
             BatchEvent::Attention { reason } => {
                 if let Some(c) = fx.card.map(|d| &mut self.cards[d]) {
                     c.state = DriveState::Attention;

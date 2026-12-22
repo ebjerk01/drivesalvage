@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use drivesalvage_discfs::xa::{resolve_xa, write_xa_file, RawStats};
 use drivesalvage_discfs::{
-    analyze_with, extract_with, session, DiscImage, DiscReport, Entry, EntryKind, ExtractOptions,
+    analyze_layout, extract_with, session, DiscImage, DiscReport, Entry, EntryKind, ExtractOptions,
     ExtractReport, Options, ScanMode, SessionSpec, Severity, Source, Status, Summary, View, SECTOR,
 };
 use drivesalvage_image::stats::human_bytes;
@@ -310,15 +310,22 @@ pub fn load(a: &DiscArgs) -> Result<Loaded, String> {
             }
         }
     }
-    let mut report = analyze_with(
-        &mut src.img,
-        Options {
-            view: a.view,
-            no_fill: false,
-            session_start,
-            scan: a.scan,
-        },
-    );
+    let opts = Options {
+        view: a.view,
+        no_fill: false,
+        session_start,
+        scan: a.scan,
+    };
+    // Raw images: audio sectors (no sync) hold no volume descriptors.
+    let not_data: Vec<u64> = match src.img.inner_mut() {
+        Src::Raw(v) => (session_start + 16..session_start + 80)
+            .filter(|&l| {
+                i64::try_from(l).is_ok_and(|l| v.kind(l) == drivesalvage_discfs::xa::Kind::NotData)
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut report = analyze_layout(&mut src.img, opts, &|s| not_data.contains(&s));
     let mut xa_files = 0;
     if let Src::Raw(v) = src.img.inner_mut() {
         xa_files = resolve_xa(&mut report, v);

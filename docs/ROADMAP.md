@@ -21,6 +21,16 @@ These stay the same whatever is added:
 - **Recovery only.** No decryption and no protection defeat (see
   [Out of scope](#out-of-scope)).
 
+## Done (1.0.0-rc2)
+
+| What | Guide |
+|---|---|
+| Files from disks and memory cards: MBR/GPT and lost-partition search; FAT12/16/32, exFAT, NTFS and ext2/3/4 with deleted files | [DISKFS](DISKFS.md) |
+| Batch disc archiving: catalogue, search, duplicates, export; several drives at once, limits, presets, batch reports, copy-protection check (detection only) | [ARCHIVE](ARCHIVE.md) |
+| Opt-in background service with a local control API | [SERVICE](SERVICE.md), [API](API.md) |
+| Alerts, library bit-rot check, opt-in MusicBrainz names, robot loader interface | [ALERTS](ALERTS.md), [ARCHIVE](ARCHIVE.md), [AUDIO](AUDIO.md), [LOADER](LOADER.md) |
+| Disc quality scans; skip-past-damage-first reading; write offset; hardware test kits | [QUALITY](QUALITY.md), [RECOVERY](RECOVERY.md), [BURN](BURN.md), [HWTEST](HWTEST.md) |
+
 ## Done (1.0.0-rc1)
 
 What each part does is in [CHANGELOG.md](../CHANGELOG.md) and the user

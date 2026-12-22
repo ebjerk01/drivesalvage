@@ -29,10 +29,12 @@
 use std::fmt;
 
 pub mod ata;
+pub mod atip;
 pub mod guess;
 pub mod mmc;
 pub mod nvme;
 pub mod parse;
+pub mod pcm;
 
 pub use parse::ParseError;
 

@@ -13,9 +13,11 @@
 //!   read attempt (data, C2 pointers, or failure with sense) to a
 //!   `drivesalvage-merge` sample store: raw 2352-byte READ CD sectors with C2 on
 //!   CD (`--mode raw`), drive-corrected 2048-byte READ (10)/(12) sectors on
-//!   anything (`--mode cooked`). Pass 1 reads forward in chunks, falling back to
-//!   single sectors; later passes re-read only what the merge engine has not
-//!   recovered, one sector at a time, optionally in reverse. Re-running appends
+//!   anything (`--mode cooked`). Pass 1 reads forward in chunks and jumps over
+//!   failed ones (ddrescue-style skipping, `--no-skip` for single sectors at
+//!   once); later passes fill the skipped gaps from both edges and re-read
+//!   what the merge engine has not recovered, one sector at a time,
+//!   optionally in reverse. Re-running appends
 //!   new passes (resume). Ctrl-C stops between commands and syncs the store; a
 //!   second Ctrl-C kills at once (the store still survives: a torn last record is
 //!   dropped on the next open).
@@ -59,8 +61,11 @@
 //!   read, the gap between sessions) are *wrong mode*, not damage: never
 //!   retried, reported apart, and in a cooked CD read taken from READ CD instead
 //!   (`--no-raw-fallback` turns that off). See [`reader`].
-//! - Audio sectors have no EDC: they are never "recovered", only voted
-//!   (BestGuess), and so are retried every pass.
+//! - Audio sectors have no EDC: the checker cannot verify them. They count as
+//!   *agreed* (recovered, not retried) once `--agree N` reads without C2
+//!   errors (default 2, the "test and copy" rule) are identical and no clean
+//!   read differs; until then they are voted (BestGuess) and retried every
+//!   pass. `--agree 0` turns the rule off.
 //!
 //! # Real-drive checks (2026-12-19)
 //!
@@ -205,6 +210,24 @@ pub struct ReadStrategy {
     pub progress: crate::args::ProgressMode,
     /// Read only these LBA ranges (set by `optical recover`, no option).
     pub only: Option<Vec<Range<i64>>>,
+    /// `--agree N`: identical reads without C2 errors that confirm an audio
+    /// sector (default [`drivesalvage_merge::DEFAULT_AGREE_READS`], 0 off).
+    pub agree: Option<u32>,
+    /// `--no-skip`: a failed chunk is read sector by sector at once (no
+    /// ddrescue-style skipping and gap filling).
+    pub no_skip: bool,
+    /// `--skip-max N`: the largest jump while skipping, in sectors.
+    pub skip_max: Option<u32>,
+    /// `--gap-time S`: most seconds per untried gap per pass.
+    pub gap_time: Option<u64>,
+}
+
+/// `--agree N`: 0 (off) to 100 identical clean reads.
+pub fn parse_agree(v: &str) -> Result<u32, String> {
+    v.parse()
+        .ok()
+        .filter(|n| *n <= 100)
+        .ok_or_else(|| format!("--agree must be 0 (off) to 100 reads, not '{v}'"))
 }
 
 /// `optical merge`.
@@ -217,6 +240,8 @@ pub struct MergeArgs {
     pub user_data: bool,
     pub range: Option<Range<i64>>,
     pub no_address_check: bool,
+    /// `--agree N` (see [`ReadStrategy::agree`]).
+    pub agree: Option<u32>,
     pub json: bool,
 }
 
@@ -404,6 +429,22 @@ pub fn parse(args: &[String]) -> Result<Option<OpticalCmd>, String> {
                 strategy.retry.budget = Some(n);
             }
             "--omnidrive" if read => strategy.omnidrive = switch("--omnidrive")?,
+            "--agree" if read || merge => strategy.agree = Some(parse_agree(&value("--agree")?)?),
+            "--no-skip" if read => strategy.no_skip = switch("--no-skip")?,
+            "--skip-max" if read => {
+                let n: u32 = parse_num("--skip-max", &value("--skip-max")?)?;
+                if !(1..=10_000_000).contains(&n) {
+                    return Err("--skip-max must be 1 to 10000000 sectors".into());
+                }
+                strategy.skip_max = Some(n);
+            }
+            "--gap-time" if read => {
+                let n: u64 = parse_num("--gap-time", &value("--gap-time")?)?;
+                if !(1..=86_400).contains(&n) {
+                    return Err("--gap-time must be 1 to 86400 seconds".into());
+                }
+                strategy.gap_time = Some(n);
+            }
             "--progress" if read => {
                 strategy.progress = match value("--progress")?.as_str() {
                     "text" => crate::args::ProgressMode::Text,
@@ -436,6 +477,7 @@ pub fn parse(args: &[String]) -> Result<Option<OpticalCmd>, String> {
             user_data,
             range,
             no_address_check: no_addr,
+            agree: strategy.agree,
             json,
         })));
     }
@@ -501,10 +543,19 @@ fn usage(msg: impl Into<String>) -> Done {
 
 /// `optical ...`: parse and run.
 pub fn run(args: &[String]) -> Done {
+    // `--release-desktop` (read): ask udisks and gvfs to let go of the drive.
+    let (args, release) = crate::desktop::take_flag(args);
+    let args = &args[..];
+    if release && args.first().map(String::as_str) != Some("read") {
+        return usage("--release-desktop applies to optical read");
+    }
     match parse(args) {
         Ok(None) => Done::ok(crate::args::HELP.to_string()),
         Ok(Some(OpticalCmd::Identify(a))) => identify_device(&a),
-        Ok(Some(OpticalCmd::Read(a))) => read_device(&a),
+        Ok(Some(OpticalCmd::Read(a))) => {
+            crate::desktop::check_devices(std::slice::from_ref(&a.device), release);
+            read_device(&a)
+        }
         Ok(Some(OpticalCmd::Merge(a))) => merge(&a),
         Ok(Some(OpticalCmd::Recover(a))) => recover::recover_devices(&a),
         Err(e) => usage(e),
@@ -533,6 +584,12 @@ fn yes(b: bool) -> &'static str {
 }
 
 /// Human-readable identify report.
+/// An LBA as minutes:seconds:frames of absolute time (`79:59:70`).
+fn msf_text(lba: i64) -> String {
+    let a = (lba + 150).max(0);
+    format!("{:02}:{:02}:{:02}", a / 4500, (a / 75) % 60, a % 75)
+}
+
 pub fn render_identify(device: &Path, r: &DriveReport) -> String {
     let mut o = String::new();
     let i = &r.inquiry;
@@ -661,7 +718,10 @@ pub fn render_identify(device: &Path, r: &DriveReport) -> String {
             MediaFamily::Other => "other",
         };
         line(&mut o, "Medium", media);
-        if let Some(c) = r.capacity {
+        if let Some(c) = r
+            .capacity
+            .filter(|_| !r.disc.is_some_and(|d| d.disc_status == 0))
+        {
             line(
                 &mut o,
                 "Capacity",
@@ -674,22 +734,69 @@ pub fn render_identify(device: &Path, r: &DriveReport) -> String {
             );
         }
         if let Some(d) = r.disc {
+            let (closed, open) = drivesalvage_burn::probe::session_counts(
+                d.disc_status,
+                d.last_session_state,
+                d.sessions,
+            );
             line(
                 &mut o,
                 "Disc",
                 format!(
-                    "{}, {} session(s), tracks {}..{} in the last session{}",
-                    disc_status_name(d.disc_status),
-                    d.sessions,
-                    d.first_track_last_session,
-                    d.last_track_last_session,
+                    "{}, {closed} session{}{}{}{}",
+                    match d.disc_status {
+                        0 => "blank",
+                        1 => "appendable",
+                        _ => disc_status_name(d.disc_status),
+                    },
+                    if closed == 1 { "" } else { "s" },
+                    if open && d.disc_status == 1 {
+                        ", next session open"
+                    } else {
+                        ""
+                    },
+                    if d.disc_status != 0 {
+                        format!(
+                            ", tracks {}..{} in the last session",
+                            d.first_track_last_session, d.last_track_last_session
+                        )
+                    } else {
+                        String::new()
+                    },
                     if d.erasable { ", erasable" } else { "" }
+                ),
+            );
+            if let Some(lo) = d.last_possible_leadout.filter(|_| d.disc_status != 2) {
+                line(
+                    &mut o,
+                    "Recordable",
+                    format!(
+                        "last possible lead-out at LBA {lo} ({lo} blocks, {})",
+                        msf_text(lo)
+                    ),
+                );
+            }
+        }
+        if let Some(a) = &r.atip {
+            line(
+                &mut o,
+                "ATIP",
+                format!(
+                    "{}, lead-in {} ({}), lead-out {} ({} blocks), dye: {}",
+                    if a.rewritable { "CD-RW" } else { "CD-R" },
+                    a.code(),
+                    a.manufacturer.unwrap_or("maker not in the list"),
+                    msf_text(a.leadout_start_lba),
+                    a.leadout_start_lba,
+                    a.dye
                 ),
             );
         }
         if let Some(t) = &r.toc {
             for (k, tr) in t.tracks.iter().enumerate() {
-                let (start, end) = t.track_range(k).unwrap_or((tr.start_lba, tr.start_lba));
+                let (start, end) = t
+                    .track_range_in(k, &r.raw_toc_sessions, &r.tracks)
+                    .unwrap_or((tr.start_lba, tr.start_lba));
                 line(
                     &mut o,
                     &format!("Track {}", tr.number),
@@ -966,6 +1073,13 @@ pub fn plan_read(
     cfg.retry = retry;
     cfg.omni = omni;
     cfg.only = a.strategy.only.clone();
+    cfg.agree = a
+        .strategy
+        .agree
+        .unwrap_or(drivesalvage_merge::DEFAULT_AGREE_READS);
+    cfg.skip = !a.strategy.no_skip;
+    cfg.skip_max = a.strategy.skip_max;
+    cfg.gap_time = a.strategy.gap_time.map(std::time::Duration::from_secs);
     Ok((cfg, warnings))
 }
 
@@ -1375,6 +1489,42 @@ fn render_read(a: &ReadArgs, r: &ReadReport, warnings: &[String], store_note: &s
             );
         }
     }
+    let skipped: u64 = r.passes.iter().map(|p| p.skipped_sectors).sum();
+    let deferred: u64 = r.passes.iter().map(|p| p.deferred_sectors).sum();
+    if skipped > 0 || deferred > 0 {
+        line(
+            &mut o,
+            "Skipped",
+            format!(
+                "{skipped} sectors jumped over after failed chunks, {deferred} left when a gap's \
+                 time ran out; later passes fill them from both edges{}",
+                if r.untried > 0 {
+                    " (run again, or with more --passes)"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+    if r.slow_failures > 0 {
+        line(
+            &mut o,
+            "Slow sectors",
+            format!(
+                "{} failed reads took over {} s each (slowest {:.0} s): the drive's own \
+                 retries{}",
+                r.slow_failures,
+                reader::SLOW_FAILURE.as_secs(),
+                r.slowest_failure_ms as f64 / 1000.0,
+                if r.drive_state.is_none() {
+                    ". --allow-drive-state --drive-retries 1 makes bad sectors fail fast \
+                     (docs/RECOVERY.md)"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
     let fallback: u64 = r.passes.iter().map(|p| p.raw_fallback_sectors).sum();
     if fallback > 0 {
         line(
@@ -1637,7 +1787,11 @@ fn merge_with<C: SectorCheck>(
     a: &MergeArgs,
 ) -> Result<(MergeRun, Option<Vec<bool>>), String> {
     let ss = store.sector_size();
-    let merger = Merger::new(ss, c, MergeConfig::default());
+    let cfg = MergeConfig {
+        agree_reads: a.agree.unwrap_or(drivesalvage_merge::DEFAULT_AGREE_READS),
+        ..MergeConfig::default()
+    };
+    let merger = Merger::new(ss, c, cfg);
     let image = create("image", &a.out)?;
     let report = match &a.report {
         Some(p) => Some(create("report", p)?),
@@ -1813,11 +1967,12 @@ fn merge_impl(a: &MergeArgs) -> Result<String, String> {
         &mut o,
         "Recovered",
         format!(
-            "{} (verified {}, repaired {}, searched {})",
+            "{} (verified {}, repaired {}, searched {}, audio confirmed by agreeing reads {})",
             s.recovered(),
             s.verified,
             s.repaired,
-            s.searched
+            s.searched,
+            s.agreed
         ),
     );
     line(

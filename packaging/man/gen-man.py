@@ -202,6 +202,13 @@ def cli_page(binary: str, date: str) -> str:
         "\\fBsystemctl \\-\\-user enable \\-\\-now "
         "drivesalvage\\-library\\-check@$(systemd\\-escape \\-\\-path LIB).timer\\fR.",
         ".TP",
+        "\\fI/usr/lib/systemd/user/drivesalvage\\-service.service\\fR",
+        "Optional background service (\\fBservice run\\fR), not enabled; turn it on in the "
+        "app or with \\fBdrivesalvage service enable\\fR. Its control socket is "
+        "\\fI$XDG_RUNTIME_DIR/drivesalvage/service.sock\\fR (owner only), its settings "
+        "\\fI$XDG_CONFIG_HOME/drivesalvage/service.json\\fR, its queue "
+        "\\fI$XDG_STATE_HOME/drivesalvage/service\\-state.json\\fR.",
+        ".TP",
         "\\fI$XDG_CONFIG_HOME/drivesalvage/alerts.json\\fR, \\fIalerts\\-secrets.json\\fR",
         "Alert settings, and their passwords and tokens (readable only by the owner).",
         ".TP",

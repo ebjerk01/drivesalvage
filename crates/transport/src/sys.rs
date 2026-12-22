@@ -374,6 +374,20 @@ pub(crate) fn cdrom_eject(fd: BorrowedFd<'_>) -> io::Result<()> {
     Ok(())
 }
 
+/// `CDROMCLOSETRAY` from `linux/cdrom.h`.
+const CDROMCLOSETRAY: c_uint = 0x5319;
+
+/// Ask the kernel's cdrom driver to close the tray (CDROMCLOSETRAY). No SCSI
+/// command is built here.
+pub(crate) fn cdrom_close_tray(fd: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: CDROMCLOSETRAY takes no argument and touches no user memory.
+    let rc = unsafe { libc::ioctl(fd.as_raw_fd(), CDROMCLOSETRAY as _) };
+    if rc < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// The sg driver's reserved buffer size in bytes (SG_GET_RESERVED_SIZE).
 /// Answered by the kernel; nothing is sent to the device.
 pub(crate) fn sg_reserved_size(fd: BorrowedFd<'_>) -> io::Result<i32> {

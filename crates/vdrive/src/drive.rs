@@ -111,6 +111,8 @@ pub struct VirtualDrive {
     media_events: VecDeque<u8>,
     position: i64,
     state: DriveState,
+    /// Test-only: time per try of a read that fails on a conditional sector.
+    failure_delay: std::time::Duration,
 }
 
 impl VirtualDrive {
@@ -126,6 +128,22 @@ impl VirtualDrive {
             persistent_prevent: false,
             media_events: VecDeque::new(),
             position: 0,
+            failure_delay: std::time::Duration::ZERO,
+        }
+    }
+
+    /// Test-only: a read that fails on a conditional sector
+    /// ([`crate::ConditionalSector`]) takes `per_try` for each try, one more
+    /// than the Read Retry Count, before it reports the error, as a drive's
+    /// internal retries do (a real drive spends seconds per uncorrectable
+    /// sector). Zero by default.
+    pub fn set_failure_delay(&mut self, per_try: std::time::Duration) {
+        self.failure_delay = per_try;
+    }
+
+    fn fail_slowly(&self, retries: u8) {
+        if !self.failure_delay.is_zero() {
+            std::thread::sleep(self.failure_delay * (u32::from(retries) + 1));
         }
     }
 
@@ -716,6 +734,7 @@ impl VirtualDrive {
                 break;
             }
             if model.read_fails(l as i64, speed, retries) {
+                self.fail_slowly(retries);
                 return Completion::check(Sense::UNRECOVERED_READ.at(l as i64), off);
             }
             match m.read_user(l as i64) {
@@ -779,6 +798,7 @@ impl VirtualDrive {
         let mut out = Vec::with_capacity(2352 + 296 + 96);
         for l in lba..lba + count {
             if model.read_fails(l, speed, retries) {
+                self.fail_slowly(retries);
                 return Completion::check(Sense::UNRECOVERED_READ.at(l), off);
             }
             let s = match m.read_raw(l) {

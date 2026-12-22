@@ -21,6 +21,7 @@ pub mod library_check;
 pub mod rescue;
 pub mod salvage;
 pub mod sectormap;
+pub mod service_client;
 pub mod settings;
 pub mod tape;
 pub mod vdrives;

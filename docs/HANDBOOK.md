@@ -8,7 +8,7 @@ command-line (CLI) commands where they help. The command examples are real
 and can be copied. For more detail, each section links to a guide in
 `docs/`. After installation those guides are in `/usr/share/doc/drivesalvage/`.
 
-Version: 1.0.0-rc1, a release candidate.
+Version: 1.0.0-rc2, a release candidate.
 
 Contents
 
@@ -77,7 +77,7 @@ What it does **not** do:
 One package, `drivesalvage`, for Ubuntu 26.04 and Debian 13 (amd64):
 
 ```sh
-sudo apt install ./drivesalvage_1.0.0~rc1-1_amd64.deb
+sudo apt install ./drivesalvage_1.0.0~rc2-1_amd64.deb
 ```
 
 To remove it again:
@@ -155,7 +155,7 @@ drivesalvage --version
 ```
 
 prints the version and the git commit it was built from, for example
-`drivesalvage 1.0.0-rc1 (commit 0123456789ab)`. The app shows the same in
+`drivesalvage 1.0.0-rc2 (commit 0123456789ab)`. The app shows the same in
 **☰ → About Drivesalvage**. Include this line when you report a problem.
 
 ### Building from source
@@ -319,6 +319,24 @@ To be told when a disc or a batch needs you, switch on **Settings →
 Alerts**: desktop notifications, and if you like ntfy (your phone), a
 webhook or e-mail ([ALERTS.md](ALERTS.md)). Disc robots: [LOADER.md](LOADER.md).
 
+Audio CDs can get their album name from MusicBrainz as they are archived:
+switch on **Name audio CDs from MusicBrainz** in the page's **Background**
+group (it goes online only then). The weekly library check is the
+**Check the library every week** switch there.
+
+To feed discs without keeping the app open, switch on **Keep archiving in
+the background**. A small background service then starts a batch whenever
+you insert a disc, and ends it after ten minutes without a new one; the
+page shows its batch and controls it whenever you open the app. It is off
+until you switch it on, and switching it off removes it from your login
+([SERVICE.md](SERVICE.md)). On the command line:
+
+```sh
+drivesalvage service config set library ~/Discs
+drivesalvage service enable
+drivesalvage service status
+```
+
 Detail: [ARCHIVE.md](ARCHIVE.md).
 
 ## 4. What the results mean
@@ -414,6 +432,14 @@ drivesalvage optical read /dev/sr0 --project photos-2009.dsr --passes 5
 drivesalvage dsr merge photos-2009.dsr
 ```
 
+A badly scratched area does not hold up the rest of the disc: the first
+pass jumps over chunks that fail and reads everything else first; the next
+passes fill the skipped gaps from both edges, then retry what is still bad
+(docs/RECOVERY.md). `--gap-time S` limits the time per gap per pass. If the
+summary reports slow sectors (each failed read took the drive many seconds
+of its own retries), `--allow-drive-state --drive-retries 1` makes bad
+sectors fail fast (see *Drive speed and retry count* below).
+
 Retry options (all off by default):
 
 | Option | What it does |
@@ -422,6 +448,18 @@ Retry options (all off by default):
 | `--vary-retries` | approach each bad sector from below and above with different read sizes |
 | `--retry-budget N` | at most N retry reads per bad range in this run; the rest is left for another drive or run |
 | `--fua-retries` | make the drive read the disc instead of its cache (pressed or finalized discs only) |
+
+### Check how a disc is doing: quality scans
+
+```sh
+drivesalvage quality /dev/sr0 --graph disc-scan.svg
+```
+
+reads the whole disc once and says *good*, *fair*, *poor* or *damaged*. On
+CDs it counts C2 errors (bytes the drive could not correct); on DVDs and
+Blu-rays, and with drives without C2 reporting, it times the reads and
+counts retries instead. Scan a disc again later with the same drive to see
+whether it gets worse. See [QUALITY.md](QUALITY.md).
 
 ### Use several drives
 

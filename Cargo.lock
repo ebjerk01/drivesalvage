@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-archive",
  "drivesalvage-audio",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-archive"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-discfs",
  "drivesalvage-ecc",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-audio"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-core",
  "drivesalvage-formats",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-burn"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-core",
  "drivesalvage-discfs",
@@ -499,18 +499,18 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-cdsector"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "drivesalvage-core"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "drivesalvage-diag"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-core",
  "lzxd",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-discfs"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-image",
  "serde",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-diskfs"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-discfs",
  "drivesalvage-image",
@@ -544,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-dsr"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-cdsector",
  "drivesalvage-formats",
@@ -556,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-dv"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-core",
  "drivesalvage-firewire",
@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-ecc"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-image",
  "md-5",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-firewire"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-core",
  "libc",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-formats"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "bzip2",
  "chd",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-image"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "libc",
  "rustix",
@@ -616,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-loader"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "serde",
  "serde_json",
@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-master"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-cdsector",
  "drivesalvage-discfs",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-merge"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-cdsector",
  "drivesalvage-image",
@@ -645,11 +645,11 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-nand"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 
 [[package]]
 name = "drivesalvage-net"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "rcgen",
  "rustls",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-notify"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-net",
  "rcgen",
@@ -671,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-salvage"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "miniz_oxide 0.8.9",
  "serde",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-transport"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-core",
  "libc",
@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-ui"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "async-channel",
  "drivesalvage",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-vdrive"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-cdsector",
  "drivesalvage-core",
@@ -728,7 +728,7 @@ dependencies = [
 
 [[package]]
 name = "drivesalvage-vhba"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-dsr",
  "drivesalvage-formats",

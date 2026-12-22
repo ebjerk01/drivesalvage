@@ -86,7 +86,18 @@ pub fn run(argv: &[String]) -> Done {
         // drivesalvage_notify::Secrets directly.
         Ok(Command::Alert(a)) => crate::alert::run_with(&a, &mut std::io::empty()),
         Ok(Command::Loader(a)) => crate::loader::run(&a),
+        // `service run` serves until a signal; the app uses
+        // `crate::service::{enable, disable, client}` instead.
+        #[cfg(unix)]
+        Ok(Command::Service(a)) if a.first().map(String::as_str) == Some("run") => {
+            Done::fail("service run: start it with `service enable` (systemd) instead")
+        }
+        #[cfg(unix)]
+        Ok(Command::Service(a)) => crate::service::run(&a),
+        #[cfg(not(unix))]
+        Ok(Command::Service(_)) => Done::fail("the background service needs Linux"),
         Ok(Command::Burn(a)) => crate::burn::run(&a),
+        Ok(Command::Quality(a)) => crate::quality::run(&a),
         Ok(Command::WriteImage(a)) => crate::write_image::run(&a),
         Err(msg) => Done {
             out: String::new(),
@@ -137,12 +148,7 @@ pub fn archive_batch(
 ) -> Result<crate::archive::Summary, String> {
     use std::sync::atomic::Ordering;
     let stop = || stop.load(Ordering::Relaxed);
-    let mut hooks = crate::archive::BatchHooks {
-        stop: &stop,
-        events,
-        log,
-        namer: None,
-    };
+    let mut hooks = crate::archive::BatchHooks::new(&stop, events, log);
     crate::archive::runner::run_linux(a, &mut hooks)
 }
 

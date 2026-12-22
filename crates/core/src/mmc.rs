@@ -107,6 +107,7 @@ pub fn parse_vpd_serial(b: &[u8]) -> Result<Option<String>, ParseError> {
 pub fn profile_name(p: u16) -> &'static str {
     match p {
         0x0000 => "none",
+        0x0001 => "non-removable disk",
         0x0002 => "removable disk",
         0x0003 => "MO erasable",
         0x0004 => "optical write once",
@@ -729,6 +730,36 @@ impl Toc {
         };
         Some((t.start_lba, end))
     }
+
+    /// [`Toc::track_range`] for a multi-session disc: the last track of a
+    /// session ends at that session's lead-out (raw TOC A2h point), not at
+    /// the next session's first track, which lies past the lead-out, the
+    /// next lead-in and the pregap. Without a raw TOC, READ TRACK
+    /// INFORMATION's session number and track size are used.
+    pub fn track_range_in(
+        &self,
+        i: usize,
+        sessions: &[RawSession],
+        infos: &[TrackInfo],
+    ) -> Option<(i64, i64)> {
+        let (start, end) = self.track_range(i)?;
+        let t = self.tracks[i];
+        if let Some(s) = sessions.iter().find(|s| s.last_track == Some(t.number)) {
+            if let Some(lo) = s.lead_out_lba.filter(|&lo| start < lo && lo < end) {
+                return Some((start, lo));
+            }
+            return Some((start, end));
+        }
+        let info = |n: u8| infos.iter().find(|x| x.track == u16::from(n));
+        if let (Some(next), Some(me)) = (self.tracks.get(i + 1), info(t.number)) {
+            let other = info(next.number).is_some_and(|x| x.session != me.session);
+            let size_end = start + i64::from(me.size);
+            if other && me.size > 0 && size_end < end {
+                return Some((start, size_end));
+            }
+        }
+        Some((start, end))
+    }
 }
 
 /// Parses a formatted TOC returned with MSF = 0.
@@ -918,6 +949,11 @@ pub struct DiscInfo {
     pub disc_id: Option<u32>,
     /// Background format status (0-3).
     pub bg_format_status: u8,
+    /// CD: Last Possible Lead-out Start Address (bytes 20-23, MSF) as an
+    /// LBA: the capacity of a blank or appendable CD-R/RW. `None` when the
+    /// drive reports FFh (finalized disc) or the data is short.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_possible_leadout: Option<i64>,
 }
 
 /// Name of a disc status value.
@@ -953,6 +989,8 @@ pub fn parse_disc_info(b: &[u8]) -> Result<DiscInfo, ParseError> {
         disc_type: b[8],
         disc_id: (did_v && b.len() >= 16).then(|| be32(b, 12)),
         bg_format_status: b[7] & 3,
+        last_possible_leadout: (b.len() >= 24 && b[21] != 0xff && b[21] < 100)
+            .then(|| (i64::from(b[21]) * 60 + i64::from(b[22])) * 75 + i64::from(b[23]) - 150),
     })
 }
 
@@ -1074,6 +1112,70 @@ mod tests {
         b.extend_from_slice(&[0, 0, 0x00, 0x11]);
         b.extend(body);
         b
+    }
+
+    #[test]
+    fn a_sessions_last_track_ends_at_its_lead_out() {
+        let tr = |number, start_lba| TocTrack {
+            number,
+            adr: 1,
+            control: Control::new(0x10),
+            start_lba,
+        };
+        // An Enhanced CD: 10 audio tracks, then a data session at 182 745.
+        let toc = Toc {
+            first_track: 1,
+            last_track: 11,
+            tracks: vec![tr(9, 100_000), tr(10, 140_355), tr(11, 182_745)],
+            lead_out_lba: Some(359_502),
+        };
+        let s1 = RawSession {
+            number: 1,
+            first_track: Some(1),
+            last_track: Some(10),
+            disc_type: Some(0),
+            lead_out_lba: Some(171_345),
+        };
+        assert_eq!(toc.track_range(1), Some((140_355, 182_745)));
+        assert_eq!(toc.track_range_in(1, &[s1], &[]), Some((140_355, 171_345)));
+        assert_eq!(toc.track_range_in(0, &[s1], &[]), Some((100_000, 140_355)));
+        assert_eq!(toc.track_range_in(2, &[s1], &[]), Some((182_745, 359_502)));
+        // No raw TOC: the track information's session and size.
+        let info = |track, session, size| TrackInfo {
+            track,
+            session,
+            damage: false,
+            copy: false,
+            track_mode: 0,
+            reserved_track: false,
+            blank: false,
+            packet: false,
+            fixed_packet: false,
+            data_mode: 0x0f,
+            start_lba: 0,
+            next_writable: None,
+            free_blocks: 0,
+            size,
+            last_recorded: None,
+        };
+        let infos = [info(10, 1, 30_990), info(11, 2, 176_757)];
+        assert_eq!(toc.track_range_in(1, &[], &infos), Some((140_355, 171_345)));
+        assert_eq!(toc.track_range_in(9, &[], &infos), None);
+    }
+
+    #[test]
+    fn every_mmc6_profile_has_a_name() {
+        // MMC-6 Table 91: every defined profile number.
+        let defined = [
+            0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0008, 0x0009, 0x000a, 0x0010, 0x0011, 0x0012,
+            0x0013, 0x0014, 0x0015, 0x0016, 0x0017, 0x0018, 0x001a, 0x001b, 0x002a, 0x002b, 0x0040,
+            0x0041, 0x0042, 0x0043, 0x0050, 0x0051, 0x0052, 0x0053, 0x0058, 0x005a, 0xffff,
+        ];
+        for p in defined {
+            assert_ne!(profile_name(p), "reserved", "{p:04x}");
+        }
+        assert_eq!(profile_name(0x0008), "CD-ROM");
+        assert_eq!(profile_name(0x0006), "reserved");
     }
 
     #[test]

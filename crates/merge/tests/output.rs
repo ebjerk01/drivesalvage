@@ -61,7 +61,7 @@ fn files_are_consistent_and_mapfile_parses() {
         assert_eq!(s.lba, disc.lba(i));
         let got = &image[i * SS..(i + 1) * SS];
         match s.status.class() {
-            Class::Verified | Class::Repaired | Class::Searched => {
+            Class::Verified | Class::Repaired | Class::Searched | Class::Agreed => {
                 assert_eq!(got, disc.original(s.lba))
             }
             Class::NoData => assert!(got.iter().all(|&b| b == 0)),

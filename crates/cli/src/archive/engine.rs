@@ -166,6 +166,18 @@ pub struct RunArgs {
     pub notes: Option<String>,
     /// The preset the settings came from (batch report).
     pub preset: Option<String>,
+    /// Alerts (docs/ALERTS.md): the alert settings folder; `None` sends
+    /// none (`--alert`).
+    pub alerts: Option<PathBuf>,
+    /// Desktop alerts too (when they are on in the alert settings); the
+    /// desktop app turns this off: it shows its own notifications.
+    pub alerts_desktop: bool,
+    /// Name audio CDs from MusicBrainz after archiving (opt-in, network;
+    /// `--names`), and another server than musicbrainz.org (a mirror, tests).
+    pub names: bool,
+    pub names_server: Option<String>,
+    /// A robot loader feeds the drives (`--loader SPEC`, docs/LOADER.md).
+    pub loader: Option<String>,
 }
 
 impl RunArgs {
@@ -191,6 +203,11 @@ impl RunArgs {
             name: None,
             notes: None,
             preset: None,
+            alerts: None,
+            alerts_desktop: true,
+            names: false,
+            names_server: None,
+            loader: None,
         }
     }
 
@@ -281,6 +298,9 @@ impl RunArgs {
             "protection": self.protection.name(),
             "retry_only": self.retry_only,
             "only_disc": self.only_disc,
+            "alerts": self.alerts.is_some(),
+            "names": self.names,
+            "loader": self.loader,
         })
     }
 
@@ -523,6 +543,25 @@ pub enum BatchEvent {
     Attention { reason: String },
     /// The drive's worker ended (`reason` in plain words).
     DriveDone { reason: String, attention: bool },
+    /// MusicBrainz names of an archived audio CD (`--names`): `status` is
+    /// `named`, `needs-a-name` (several releases match; choose later with
+    /// `audio names --library`), `not-found` or `error`.
+    Named {
+        id: String,
+        status: String,
+        title: Option<String>,
+        matches: usize,
+        /// Why the lookup failed (`error`).
+        error: Option<String>,
+    },
+    /// A robot loader could not do something (`--loader`); with
+    /// `needs_person` someone has to go to the robot.
+    Loader {
+        op: String,
+        kind: String,
+        error: String,
+        needs_person: bool,
+    },
     /// The batch ended (no drive): the stable "batch ended" event that
     /// alerts and other programs hook onto (docs/ARCHIVE.md).
     BatchEnded {
@@ -651,6 +690,23 @@ impl BatchEvent {
             BatchEvent::DriveDone { reason, attention } => {
                 json!({"type":"drive_done","reason":reason,"attention":attention})
             }
+            BatchEvent::Named {
+                id,
+                status,
+                title,
+                matches,
+                error,
+            } => {
+                json!({"type":"names","id":id,"status":status,"title":title,"matches":matches,"error":error})
+            }
+            BatchEvent::Loader {
+                op,
+                kind,
+                error,
+                needs_person,
+            } => {
+                json!({"type":"loader","op":op,"kind":kind,"error":error,"needs_person":needs_person})
+            }
             BatchEvent::BatchEnded {
                 report,
                 library,
@@ -721,6 +777,37 @@ impl BatchEvent {
             BatchEvent::Refused { label, reason, .. } => format!("Refused {label}: {reason}"),
             BatchEvent::Attention { reason } => format!("The drive needs attention: {reason}"),
             BatchEvent::DriveDone { reason, .. } => format!("Drive finished ({reason})"),
+            BatchEvent::Named {
+                id,
+                status,
+                title,
+                matches,
+                error,
+            } => match (status.as_str(), title) {
+                (_, Some(t)) => format!("{id}: named \"{t}\" (MusicBrainz)"),
+                ("needs-a-name", _) => format!(
+                    "{id}: {matches} releases match in MusicBrainz; choose one later \
+                     (audio names --library LIB --review)"
+                ),
+                ("not-found", _) => format!("{id}: not in MusicBrainz"),
+                _ => format!(
+                    "{id}: no names from MusicBrainz ({})",
+                    error.as_deref().unwrap_or("no answer")
+                ),
+            },
+            BatchEvent::Loader {
+                op,
+                error,
+                needs_person,
+                ..
+            } => format!(
+                "Loader ({op}): {error}{}",
+                if *needs_person {
+                    "; someone has to go to the robot"
+                } else {
+                    ""
+                }
+            ),
             BatchEvent::BatchEnded { report, path, .. } => format!(
                 "Batch {} ended ({}): {} · report {}",
                 report.id,
@@ -728,6 +815,152 @@ impl BatchEvent {
                 report.counts_line(),
                 path.with_extension("html").display()
             ),
+        })
+    }
+}
+
+impl BatchEvent {
+    /// The event of a `--progress jsonl` line ([`BatchEvent::to_json`]),
+    /// for a client that follows a batch from another process (the
+    /// background service's event stream). Read progress comes back as
+    /// `Progress` only; lines of other types, and lines that do not parse,
+    /// give `None`.
+    pub fn from_json(v: &Value) -> Option<BatchEvent> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+        let st = |k: &str| s(k).unwrap_or_default();
+        let u = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let path = |k: &str| s(k).map(PathBuf::from);
+        let id = st("id");
+        Some(match v.get("type")?.as_str()? {
+            "waiting" => BatchEvent::Waiting { state: st("state") },
+            "disc" => BatchEvent::Found {
+                label: st("label"),
+                medium: st("medium"),
+                profile: s("profile"),
+                bytes: u("bytes"),
+                sectors: u("sectors"),
+                sessions: serde_json::from_value(v.get("sessions")?.clone()).unwrap_or_default(),
+                passes: u32::try_from(u("passes")).unwrap_or(1),
+            },
+            "decision" => BatchEvent::Decision {
+                id,
+                action: match v.get("action").and_then(Value::as_str) {
+                    Some("improve") => "improve",
+                    Some("copy") => "copy",
+                    _ => "new",
+                },
+                matched: s("matched"),
+                reason: st("reason"),
+                folder: path("folder"),
+            },
+            "step" => BatchEvent::Step {
+                id,
+                step: st("step"),
+            },
+            "progress" => BatchEvent::Read {
+                id,
+                event: optical::Event::Progress {
+                    pass: u32::try_from(u("pass")).unwrap_or(0),
+                    lba: v.get("lba").and_then(Value::as_i64).unwrap_or(0),
+                    done: u("done"),
+                    total: u("total"),
+                    failed: u("failed"),
+                },
+            },
+            "disc_done" => BatchEvent::Done {
+                id,
+                label: st("label"),
+                folder: path("folder").unwrap_or_default(),
+                state: serde_json::from_value(v.get("state")?.clone()).ok()?,
+                verdict: st("verdict"),
+                files: u("files"),
+            },
+            "skipped" => BatchEvent::Skipped {
+                label: st("label"),
+                matched: s("matched"),
+                reason: st("reason"),
+                outcome: serde_json::from_value(v.get("outcome")?.clone()).ok()?,
+            },
+            "ejected" => BatchEvent::Ejected { how: Ok(st("how")) },
+            "eject_failed" => BatchEvent::Ejected {
+                how: Err(st("error")),
+            },
+            "disc_failed" => BatchEvent::Failed {
+                label: st("label"),
+                error: st("error"),
+            },
+            "batch_started" => BatchEvent::BatchStarted {
+                batch: st("batch"),
+                name: s("name"),
+                kind: if s("kind").as_deref() == Some("retry") {
+                    "retry"
+                } else {
+                    "run"
+                },
+                drives: serde_json::from_value(v.get("drives")?.clone()).unwrap_or_default(),
+            },
+            "drive_found" => BatchEvent::DriveFound {
+                info: DriveUsed {
+                    path: st("drive"),
+                    vendor: st("vendor"),
+                    model: st("model"),
+                    firmware: st("firmware"),
+                    serial: s("serial"),
+                    ..DriveUsed::default()
+                },
+            },
+            "protection" => BatchEvent::Protection {
+                label: st("label"),
+                protection: Protection {
+                    status: serde_json::from_value(v.get("status")?.clone()).ok()?,
+                    system: s("system"),
+                    how: st("how"),
+                },
+                refused: v.get("refused").and_then(Value::as_bool).unwrap_or(false),
+            },
+            "refused" => BatchEvent::Refused {
+                label: st("label"),
+                id,
+                reason: st("reason"),
+            },
+            "attention" => BatchEvent::Attention {
+                reason: st("reason"),
+            },
+            "drive_done" => BatchEvent::DriveDone {
+                reason: st("reason"),
+                attention: v.get("attention").and_then(Value::as_bool).unwrap_or(false),
+            },
+            "names" => BatchEvent::Named {
+                id,
+                status: st("status"),
+                title: s("title"),
+                matches: usize::try_from(u("matches")).unwrap_or(0),
+                error: s("error"),
+            },
+            "loader" => BatchEvent::Loader {
+                op: st("op"),
+                kind: st("kind"),
+                error: st("error"),
+                needs_person: v
+                    .get("needs_person")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            },
+            "batch_ended" => {
+                let report = path("report").unwrap_or_default();
+                let mut r = std::fs::read(&report)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<BatchReport>(&b).ok())
+                    .unwrap_or_else(|| BatchReport::new(st("batch"), "run", st("software")));
+                r.id = st("batch");
+                r.reason = s("reason");
+                BatchEvent::BatchEnded {
+                    report: Box::new(r),
+                    library: path("library").unwrap_or_default(),
+                    path: report,
+                }
+            }
+            _ => return None,
         })
     }
 }
@@ -830,6 +1063,86 @@ pub struct BatchHooks<'a> {
     pub log: &'a mut dyn FnMut(&Path, &str, Value),
     /// Optional disc naming (see [`Namer`]).
     pub namer: Option<Namer<'a>>,
+    /// Optional live control of a running batch (the background service):
+    /// stop one drive, hold intake, change limits for the next disc.
+    pub control: Option<&'a BatchControl>,
+    /// A robot loader already opened (tests, a service that keeps it open);
+    /// otherwise [`RunArgs::loader`] is opened.
+    pub loader: Option<Box<dyn drivesalvage_loader::Loader>>,
+}
+
+impl<'a> BatchHooks<'a> {
+    /// Hooks with no namer and no live control.
+    pub fn new(
+        stop: &'a dyn Fn() -> bool,
+        events: &'a mut dyn FnMut(Option<usize>, BatchEvent),
+        log: &'a mut dyn FnMut(&Path, &str, Value),
+    ) -> BatchHooks<'a> {
+        BatchHooks {
+            stop,
+            events,
+            log,
+            namer: None,
+            control: None,
+            loader: None,
+        }
+    }
+}
+
+/// Live control of a running batch, shared with the drives' workers
+/// (`Sync`). Every change takes effect at the next disc; nothing that is
+/// being read is cut short except by a stop.
+#[derive(Debug, Default)]
+pub struct BatchControl {
+    stopped: Mutex<std::collections::BTreeSet<usize>>,
+    hold: std::sync::atomic::AtomicBool,
+    limits: Mutex<Option<Preset>>,
+}
+
+impl BatchControl {
+    /// Stops drive `idx` (its index in [`RunArgs::drives`]) like the
+    /// batch's stop, for that drive only; the other drives go on.
+    pub fn stop_drive(&self, idx: usize) {
+        self.stopped
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(idx);
+    }
+
+    pub fn drive_stopped(&self, idx: usize) -> bool {
+        self.stopped
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(&idx)
+    }
+
+    /// Holds intake: the drives finish the disc they have and take no new
+    /// one until it is released (the time without a disc does not count).
+    pub fn set_hold(&self, on: bool) {
+        self.hold.store(on, Ordering::SeqCst);
+    }
+
+    pub fn held(&self) -> bool {
+        self.hold.load(Ordering::SeqCst)
+    }
+
+    /// Limits for the next disc on (a partial preset: passes, minutes,
+    /// duplicates, protection, extract, max discs, max failures, wait);
+    /// `None` returns to the batch's own settings. Checked first.
+    pub fn set_limits(&self, base: &RunArgs, p: Option<Preset>) -> Result<(), String> {
+        if let Some(p) = &p {
+            base.clone().apply_preset(p)?;
+        }
+        *self.limits.lock().unwrap_or_else(|e| e.into_inner()) = p;
+        Ok(())
+    }
+
+    pub fn limits(&self) -> Option<Preset> {
+        self.limits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
 }
 
 /// What a poll of the drive found.
@@ -854,6 +1167,12 @@ fn poll<D: Drive + ?Sized>(drive: &mut D) -> Result<Poll, String> {
         }),
         Err(e) => Err(optical::probe::describe(&e)),
     }
+}
+
+/// Whether a disc is in the drive and ready (or just changed): one TEST
+/// UNIT READY. For a watcher that starts a batch when a disc goes in.
+pub fn disc_present<D: Drive + ?Sized>(drive: &mut D) -> Result<bool, String> {
+    Ok(matches!(poll(drive)?, Poll::Ready | Poll::Changed))
 }
 
 pub(crate) enum Wait {
@@ -1768,6 +2087,11 @@ pub(crate) struct Shared<'a> {
     /// Discs taken so far (all drives), for `max_discs`.
     pub taken: AtomicU32,
     pub namer: Option<Namer<'a>>,
+    pub control: Option<&'a BatchControl>,
+    /// The robot loader (`--loader`), shared by the drives; held only for
+    /// a move. `loader_drives[i]` is the robot's number of drive `i`.
+    pub loader: Option<Mutex<Box<dyn drivesalvage_loader::Loader>>>,
+    pub loader_drives: Vec<u32>,
 }
 
 /// A disc a drive is working on.
@@ -1785,9 +2109,58 @@ impl Shared<'_> {
         catalogue::update_guarded(self.lib, folder, &|| false, &self.cat)
     }
 
+    /// The settings for the next disc: the batch's, with the live limits
+    /// ([`BatchControl::set_limits`]) applied. With a loader the robot
+    /// moves the discs, so the tray is not opened.
+    pub fn disc_args(&self) -> RunArgs {
+        let mut a = self.a.clone();
+        if let Some(p) = self.control.and_then(BatchControl::limits) {
+            let keep = a.clone();
+            if a.apply_preset(&p).is_err() {
+                a = keep;
+            }
+        }
+        if self.loader.is_some() {
+            a.eject = false;
+        }
+        a
+    }
+
+    /// Drive `idx` was stopped on its own.
+    pub fn drive_stopped(&self, idx: usize) -> bool {
+        self.control.is_some_and(|c| c.drive_stopped(idx))
+    }
+
+    /// Intake is held.
+    pub fn held(&self) -> bool {
+        self.control.is_some_and(BatchControl::held)
+    }
+
+    /// Gives back a disc taken with [`Shared::take_disc`] that never came
+    /// (the loader had none).
+    pub fn untake_disc(&self) {
+        let mut n = self.taken.load(Ordering::SeqCst);
+        while n > 0 {
+            match self
+                .taken
+                .compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => return,
+                Err(now) => n = now,
+            }
+        }
+    }
+
+    fn max_discs(&self) -> Option<u32> {
+        match self.control.and_then(BatchControl::limits) {
+            Some(p) if p.max_discs.is_some() => p.max_discs.filter(|n| *n > 0),
+            _ => self.a.max_discs,
+        }
+    }
+
     /// Takes one disc of `max_discs`; `false` when the limit is reached.
     pub fn take_disc(&self) -> bool {
-        let Some(max) = self.a.max_discs else {
+        let Some(max) = self.max_discs() else {
             self.taken.fetch_add(1, Ordering::SeqCst);
             return true;
         };
@@ -1805,8 +2178,7 @@ impl Shared<'_> {
     }
 
     pub fn limit_reached(&self) -> bool {
-        self.a
-            .max_discs
+        self.max_discs()
             .is_some_and(|m| self.taken.load(Ordering::SeqCst) >= m)
     }
 
@@ -1876,7 +2248,7 @@ pub(crate) fn archive_one<D: Drive + ?Sized>(
     drive: &mut D,
     hooks: &mut Hooks,
 ) -> Result<DiscResult, String> {
-    let a = sh.a;
+    let a = &sh.disc_args();
     let lib = sh.lib;
     let device = drive.path().to_path_buf();
     let (mut dev, max) = drive.open()?;
@@ -2120,7 +2492,7 @@ pub(crate) fn archive_one<D: Drive + ?Sized>(
     run.log("fingerprint", json!(ident.fingerprint));
     run.log("protection", json!(protection));
     let id = record.id.clone();
-    let result = archive_disc(sh, drive, &mut run, dev, max, &ident, record);
+    let result = archive_disc(sh, a, drive, &mut run, dev, max, &ident, record);
     let event = match &result {
         Ok((l, false)) => json!({"label":l.label,"result":l.verdict,"state":l.state}),
         Ok((_, true)) => json!({"label":ident.label,"error":"stopped","cancelled":true}),
@@ -2142,6 +2514,60 @@ pub(crate) fn archive_one<D: Drive + ?Sized>(
     })
 }
 
+/// What [`name_disc`] did.
+struct Naming {
+    event: BatchEvent,
+    /// The catalogue entry, rewritten when the disc got a title.
+    entry: Option<drivesalvage_archive::Entry>,
+}
+
+impl Naming {
+    fn to_json(&self) -> Value {
+        self.event.to_json()
+    }
+}
+
+/// Looks an archived audio CD up in MusicBrainz (`crate::audio_names`) and
+/// keeps the names in its folder; one match becomes the record's title
+/// (unless it has one).
+fn name_disc(sh: &Shared, a: &RunArgs, folder: &Path, record: &mut DiscRecord) -> Naming {
+    let mut c = drivesalvage_audio::musicbrainz::Client::default();
+    if let Some(s) = &a.names_server {
+        c.server = s.clone();
+    }
+    let id = record.id.clone();
+    let event = |status: &str, title: Option<String>, matches: usize, error| BatchEvent::Named {
+        id: id.clone(),
+        status: status.into(),
+        title,
+        matches,
+        error,
+    };
+    let n = match crate::audio_names::name_library_disc(sh.lib, &record.id, &c, None, false, false)
+    {
+        Ok(n) => n,
+        Err(e) => {
+            return Naming {
+                event: event("error", None, 0, Some(e)),
+                entry: None,
+            }
+        }
+    };
+    let title = n.release.as_ref().map(|r| r.summary());
+    let mut entry = None;
+    if let (Some(t), None) = (&title, &record.title) {
+        record.title = Some(t.clone());
+        record.updated = clock::now_rfc3339();
+        if sh.lib.save_record(folder, record).is_ok() {
+            entry = sh.update_catalogue(folder).ok();
+        }
+    }
+    Naming {
+        event: event(&n.status, title, n.candidates.len(), None),
+        entry,
+    }
+}
+
 pub(crate) fn eject<D: Drive + ?Sized>(a: &RunArgs, drive: &mut D, hooks: &mut Hooks) {
     if a.eject {
         let how = drive.eject();
@@ -2151,8 +2577,10 @@ pub(crate) fn eject<D: Drive + ?Sized>(a: &RunArgs, drive: &mut D, hooks: &mut H
 
 /// Reads, ejects, finishes and catalogues one disc. The flag is set when the
 /// user stopped it (its record says interrupted; the project resumes).
+#[allow(clippy::too_many_arguments)]
 fn archive_disc<D: Drive + ?Sized>(
     sh: &Shared,
+    a: &RunArgs,
     drive: &mut D,
     run: &mut DiscRun,
     mut dev: Box<dyn Transport>,
@@ -2160,7 +2588,7 @@ fn archive_disc<D: Drive + ?Sized>(
     ident: &Identity,
     mut record: DiscRecord,
 ) -> Result<(DiscLine, bool), String> {
-    let (a, lib) = (sh.a, sh.lib);
+    let lib = sh.lib;
     let save = |record: &mut DiscRecord, folder: &Path| -> Result<(), String> {
         record.updated = clock::now_rfc3339();
         lib.save_record(folder, record)?;
@@ -2236,10 +2664,19 @@ fn archive_disc<D: Drive + ?Sized>(
     let _ = fin.failed;
     record.updated = clock::now_rfc3339();
     lib.save_record(&folder, &record)?;
-    let entry = sh.update_catalogue(&folder)?;
-    // Hook (not wired yet): an audio CD is archived and catalogued here;
-    // `audio_names::name_library_disc(lib, &record.id, ..)` (opt-in, network)
-    // would name it now. `BatchHooks::namer` names it at intake instead.
+    let mut entry = sh.update_catalogue(&folder)?;
+    // MusicBrainz names (opt-in, network): an audio CD is named once it is
+    // archived and catalogued. Several matching releases are kept as "needs
+    // a name" for the user to choose later; a failed lookup is logged and
+    // the disc stays as it is.
+    if a.names && record.content != "data" && crate::audio_names::names_of(&folder).is_none() {
+        let n = name_disc(sh, a, &folder, &mut record);
+        run.log("names", n.to_json());
+        if let Some(e) = n.entry {
+            entry = e;
+        }
+        (run.hooks.events)(n.event);
+    }
     (run.hooks.events)(BatchEvent::Done {
         id: record.id.clone(),
         label: record.label.clone(),

@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `quality` against the virtual drives: an audio CD with C2-flagged and
+//! unreadable sectors, and a DVD with an unreadable and a slow region.
+//!
+//! Provenance: our own tests; generated data only.
+
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::fs;
+use std::rc::Rc;
+use std::time::Duration;
+
+use drivesalvage_transport::allow_mmc::MMC_ALLOW_LIST;
+use drivesalvage_transport::mock::{MmcDevice, MmcReply, MockTransport};
+use drivesalvage_vdrive::audio::{AudioCdSpec, AudioDrive, Fault, FaultKind};
+use drivesalvage_vdrive::{
+    ConditionalSector, DriveConfig, DriveStateModel, MediaKind, Medium, SharedDrive, VirtualDrive,
+};
+use serde_json::Value;
+
+use super::*;
+use crate::testutil::TempDir;
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+fn args(v: &[&str]) -> QualityArgs {
+    let mut all = s(&["/dev/sr9"]);
+    all.extend(s(v));
+    parse(&all).unwrap().unwrap()
+}
+
+/// One millisecond per call.
+struct Tick(Duration);
+impl Clock for Tick {
+    fn now(&mut self) -> Duration {
+        self.0 += Duration::from_millis(1);
+        self.0
+    }
+}
+
+/// Time that the drive model advances.
+struct Shared(Rc<Cell<Duration>>);
+impl Clock for Shared {
+    fn now(&mut self) -> Duration {
+        self.0.get()
+    }
+}
+
+fn never() -> bool {
+    false
+}
+
+fn allow_listed(t: &MockTransport) {
+    let names: BTreeSet<&str> = MMC_ALLOW_LIST.iter().map(|e| e.name).collect();
+    for n in t.sent() {
+        assert!(names.contains(n), "{n} is not on the MMC allow-list");
+    }
+}
+
+#[test]
+fn parses_arguments() {
+    let a = args(&["--json", "--zones", "10", "--method=c2", "--graph", "q.svg"]);
+    assert_eq!(a.device, PathBuf::from("/dev/sr9"));
+    assert!(a.json);
+    assert_eq!(
+        (a.zones, a.method, a.retries),
+        (10, Method::C2, DEFAULT_RETRIES)
+    );
+    assert_eq!(a.graph, Some(PathBuf::from("q.svg")));
+    assert_eq!(parse(&s(&["--help"])), Ok(None));
+    for bad in [
+        &[][..],
+        &["/dev/sr0", "/dev/sr1"],
+        &["/dev/sr0", "--zones", "0"],
+        &["/dev/sr0", "--method", "pi"],
+        &["/dev/sr0", "--frobnicate"],
+    ] {
+        assert!(parse(&s(bad)).is_err(), "{bad:?}");
+    }
+}
+
+fn audio_drive() -> AudioDrive {
+    let spec = AudioCdSpec::simple(2, 120, 5);
+    let fault = |lba, kind| Fault {
+        lba,
+        bytes: 0..40,
+        kind,
+    };
+    AudioDrive::with_medium(spec.medium().unwrap())
+        // Always C2-flagged.
+        .with_fault(fault(30, FaultKind::Transient { reads: 1000 }))
+        // Fails twice: once in its chunk, once alone; the retry reads it.
+        .with_fault(fault(100, FaultKind::Unreadable { reads: 2 }))
+        // Never reads.
+        .with_fault(fault(200, FaultKind::Unreadable { reads: 1000 }))
+}
+
+#[test]
+fn c2_scan_of_a_damaged_audio_cd() {
+    let mut t = MockTransport::new().with_mmc(audio_drive());
+    let a = args(&["--zones", "13"]);
+    let q = scan(&mut t, &a, None, &never, &mut Tick(Duration::ZERO)).unwrap();
+    allow_listed(&t);
+    assert_eq!(q.method, Method::C2);
+    assert_eq!(q.read_command, "READ CD (raw, C2 error pointers)");
+    assert_eq!(q.ranges, vec![[0, 390]]);
+    assert_eq!(q.zones.len(), 13);
+    let t = &q.total;
+    assert_eq!(t.sectors, 390);
+    assert_eq!(t.c2_sectors, 1);
+    assert_eq!(t.c2_bytes, 40);
+    assert_eq!(t.max_c2_bytes_per_sector, 40);
+    assert_eq!(t.retried_sectors, 1);
+    assert_eq!(t.unreadable_sectors, 1);
+    // Chunks of 100 and 200, the single read of 100, three of 200.
+    assert_eq!(t.failed_reads, 2 + 1 + 3);
+    // Each zone holds 30 sectors: 30 is in zone 1, 100 in zone 3, 200 in 6.
+    assert_eq!(q.zones[1].c2_sectors, 1);
+    assert_eq!(q.zones[3].retried_sectors, 1);
+    assert_eq!(q.zones[6].unreadable_sectors, 1);
+    assert_eq!(
+        q.zones.iter().map(|z| z.sectors).sum::<u64>(),
+        390,
+        "{:?}",
+        q.zones
+    );
+    assert_eq!((q.zones[0].first_lba, q.zones[12].end_lba), (0, 390));
+    assert_eq!(q.verdict.level, Level::Damaged);
+    assert!(q.notes[0].contains("C1 counts need vendor commands"));
+    assert!(q.zones.iter().all(|z| z.speed_x.is_some()));
+
+    // Without the unreadable sector: poor (a retry was needed).
+    let q = scan(
+        &mut MockTransport::new().with_mmc(audio_drive()),
+        &args(&["--range", "0..150"]),
+        None,
+        &never,
+        &mut Tick(Duration::ZERO),
+    )
+    .unwrap();
+    assert_eq!(q.verdict.level, Level::Poor, "{}", q.verdict.text);
+    // Only the C2-flagged sector, but 1 of 60 sectors is over 1%.
+    let q = scan(
+        &mut MockTransport::new().with_mmc(audio_drive()),
+        &args(&["--range", "0..60"]),
+        None,
+        &never,
+        &mut Tick(Duration::ZERO),
+    )
+    .unwrap();
+    assert_eq!(q.total.sectors, 60);
+    assert_eq!(q.verdict.level, Level::Poor, "1 of 60 is over 1%");
+    let q = scan(
+        &mut MockTransport::new().with_mmc(audio_drive()),
+        &args(&["--range", "200..201", "--method", "speed"]),
+        None,
+        &never,
+        &mut Tick(Duration::ZERO),
+    )
+    .unwrap();
+    assert_eq!(q.method, Method::Speed);
+    assert_eq!(q.read_command, "READ CD (raw)");
+    assert_eq!(q.total.unreadable_sectors, 1);
+}
+
+#[test]
+fn the_graph_and_the_reports() {
+    let dir = TempDir::new("quality");
+    let g = dir.join("q.svg");
+    let mut t = MockTransport::new().with_mmc(audio_drive());
+    let a = args(&["--json", "--graph", g.to_str().unwrap()]);
+    let d = quality_with(&mut t, &a, None, &never, &mut Tick(Duration::ZERO));
+    assert_eq!(d.code, 1, "{}", d.err);
+    let v: Value = serde_json::from_str(&d.out).unwrap();
+    assert_eq!(v["command"], "quality");
+    assert_eq!(v["result"]["verdict"]["level"], "damaged");
+    assert_eq!(v["result"]["zones"].as_array().unwrap().len(), 50);
+    let svg = fs::read_to_string(&g).unwrap();
+    assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
+    for want in [
+        "Read speed (x)",
+        "Sectors with C2 errors",
+        "Unreadable sectors",
+    ] {
+        assert!(svg.contains(want), "{want}");
+    }
+    // The graph is never overwritten, and that is checked before the scan.
+    let again = quality_with(
+        &mut MockTransport::new().with_mmc(audio_drive()),
+        &a,
+        None,
+        &never,
+        &mut Tick(Duration::ZERO),
+    );
+    assert_ne!(again.code, 0);
+    assert!(again.err.contains("already exists"), "{}", again.err);
+    // Text.
+    let d = quality_with(
+        &mut MockTransport::new().with_mmc(audio_drive()),
+        &args(&["--zones", "4"]),
+        None,
+        &never,
+        &mut Tick(Duration::ZERO),
+    );
+    for want in ["C2 errors:", "1 sector, 40 bytes", "Verdict:", "damaged:"] {
+        assert!(d.out.contains(want), "missing {want:?} in\n{}", d.out);
+    }
+    // A stop before the first chunk.
+    let d = quality_with(
+        &mut MockTransport::new().with_mmc(audio_drive()),
+        &args(&[]),
+        None,
+        &|| true,
+        &mut Tick(Duration::ZERO),
+    );
+    assert_eq!(d.code, 130);
+}
+
+/// A drive that takes 1 ms per 2048-byte sector, 10 ms in `slow`.
+struct Timed {
+    drive: SharedDrive,
+    now: Rc<Cell<Duration>>,
+    slow: std::ops::Range<i64>,
+}
+
+impl MmcDevice for Timed {
+    fn execute(&mut self, cdb: &[u8], buf: &mut [u8]) -> MmcReply {
+        if cdb[0] == 0x28 {
+            let lba = i64::from(u32::from_be_bytes([cdb[2], cdb[3], cdb[4], cdb[5]]));
+            let n = i64::from(u16::from_be_bytes([cdb[7], cdb[8]]));
+            let ms: u64 = (lba..lba + n)
+                .map(|l| if self.slow.contains(&l) { 10 } else { 1 })
+                .sum();
+            self.now.set(self.now.get() + Duration::from_millis(ms));
+        }
+        self.drive.execute(cdb, buf)
+    }
+
+    fn execute_out(&mut self, cdb: &[u8], data: &[u8]) -> MmcReply {
+        self.drive.execute_out(cdb, data)
+    }
+}
+
+fn dvd(dir: &TempDir) -> (MockTransport, Rc<Cell<Duration>>) {
+    let iso = dir.join("d.iso");
+    fs::write(&iso, vec![0u8; 2000 * 2048]).unwrap();
+    let cfg = DriveConfig {
+        serial: "QDVD".into(),
+        drive_state: DriveStateModel {
+            conditional: vec![ConditionalSector {
+                lbas: 500..503,
+                max_speed_kbps: Some(1),
+                min_retry_count: None,
+            }],
+            ..DriveStateModel::default()
+        },
+        ..DriveConfig::default()
+    };
+    let drive = SharedDrive::new(VirtualDrive::with_medium(
+        cfg,
+        Medium::open(&iso, Some(MediaKind::DvdRom)).unwrap(),
+    ));
+    let now = Rc::new(Cell::new(Duration::ZERO));
+    let t = MockTransport::new().with_mmc(Timed {
+        drive,
+        now: now.clone(),
+        slow: 1200..1400,
+    });
+    (t, now)
+}
+
+#[test]
+fn speed_scan_of_a_dvd() {
+    let dir = TempDir::new("quality-dvd");
+    let (mut t, now) = dvd(&dir);
+    let a = args(&["--zones", "20", "--retries", "1"]);
+    let q = scan(&mut t, &a, Some(65_536), &never, &mut Shared(now)).unwrap();
+    allow_listed(&t);
+    assert_eq!(q.media, MediaFamily::Dvd);
+    assert_eq!(q.method, Method::Speed);
+    assert_eq!(q.read_command, "READ (10)");
+    assert_eq!(q.ranges, vec![[0, 2000]]);
+    let tot = &q.total;
+    assert_eq!(tot.sectors, 2000);
+    assert_eq!(tot.unreadable_sectors, 3);
+    assert_eq!(tot.retried_sectors, 0);
+    // The chunk, then two attempts at each of the three sectors.
+    assert_eq!(tot.failed_reads, 1 + 3 * 2);
+    assert_eq!(q.zones[5].unreadable_sectors, 3);
+    assert_eq!(q.slow_zones, vec![12, 13]);
+    assert_eq!(q.verdict.level, Level::Damaged);
+    assert!(q.notes[0].contains("PI/PO"), "{:?}", q.notes);
+    // 1 ms per sector: 2048 bytes per ms is about 1.5x.
+    let s = q.zones[2].speed_x.unwrap();
+    assert!((s - 1000.0 / (1_385_000.0 / 2048.0)).abs() < 0.01, "{s}");
+
+    // Only the slow area: every sector reads, but it slows down.
+    let (mut t, now) = dvd(&dir);
+    let q = scan(
+        &mut t,
+        &args(&["--zones", "10", "--range", "1000..2000"]),
+        Some(65_536),
+        &never,
+        &mut Shared(now),
+    )
+    .unwrap();
+    assert_eq!(q.total.unreadable_sectors, 0);
+    assert_eq!(q.slow_zones, vec![2, 3]);
+    assert_eq!(q.verdict.level, Level::Fair, "{}", q.verdict.text);
+    // C2 is for CDs only.
+    let (mut t, now) = dvd(&dir);
+    let e = scan(
+        &mut t,
+        &args(&["--method", "c2"]),
+        None,
+        &never,
+        &mut Shared(now),
+    )
+    .unwrap_err();
+    assert!(e.contains("CDs only"), "{e}");
+}
+
+#[test]
+fn verdicts_and_slow_zones() {
+    let t = |c2_sectors, retried, failed, unreadable| Total {
+        sectors: 1000,
+        c2_sectors,
+        c2_bytes: c2_sectors * 3,
+        retried_sectors: retried,
+        failed_reads: failed,
+        unreadable_sectors: unreadable,
+        ..Total::default()
+    };
+    let lv = |m, t: Total, slow| verdict(m, &t, slow).level;
+    assert_eq!(lv(Method::C2, t(0, 0, 0, 0), 0), Level::Good);
+    assert_eq!(lv(Method::C2, t(5, 0, 0, 0), 0), Level::Fair);
+    assert_eq!(lv(Method::C2, t(10, 0, 0, 0), 0), Level::Poor);
+    assert_eq!(lv(Method::C2, t(0, 1, 2, 0), 0), Level::Poor);
+    assert_eq!(lv(Method::C2, t(0, 0, 0, 1), 0), Level::Damaged);
+    assert_eq!(lv(Method::Speed, t(0, 0, 0, 0), 0), Level::Good);
+    assert_eq!(lv(Method::Speed, t(0, 0, 0, 0), 2), Level::Fair);
+    assert_eq!(lv(Method::Speed, t(0, 0, 1, 0), 0), Level::Fair);
+    assert_eq!(lv(Method::Speed, t(0, 1, 1, 0), 0), Level::Poor);
+
+    let z = |s: Option<f64>| Zone {
+        speed_x: s,
+        ..Zone::default()
+    };
+    // A CAV-like rise is not slow; a dip is; the first zone (spin-up) is not
+    // judged.
+    let zones: Vec<Zone> = [1.0, 6.0, 7.0, 8.0, 3.5, 10.0, 11.0, 12.0, 13.0, 14.0]
+        .into_iter()
+        .map(|v| z(Some(v)))
+        .collect();
+    assert_eq!(slow_zones(&zones), vec![4]);
+    assert!(slow_zones(&[z(None), z(Some(1.0))]).is_empty());
+}

@@ -139,6 +139,8 @@ fn read_cmd(dir: &TempDir, extra: &[&str]) -> ReadArgs {
         "--store",
         store.to_str().unwrap(),
         "--json",
+        // These tests pin the reads of each pass: no skipping (skip_tests.rs).
+        "--no-skip",
     ]);
     v.extend(s(extra));
     match parse(&v).unwrap() {
@@ -616,4 +618,174 @@ fn map_feed_follows_the_read() {
     assert_eq!(cells, want);
     let v: Value = serde_json::from_str(&d.out).unwrap();
     assert_eq!(v["result"]["wrong_mode"], 100);
+}
+
+// ---- Skipping and gap filling (reader.rs module docs) ----------------------
+
+/// [`drive`] whose failing sectors take `delay` each, as a drive's internal
+/// retries do.
+fn slow_drive(image: &Path, bad: &[Range<i64>], delay: Duration) -> ExtDrive {
+    let cfg = DriveConfig {
+        drive_state: DriveStateModel {
+            conditional: bad
+                .iter()
+                .map(|r| ConditionalSector {
+                    lbas: r.clone(),
+                    max_speed_kbps: Some(1),
+                    min_retry_count: None,
+                })
+                .collect(),
+            ..DriveStateModel::default()
+        },
+        ..DriveConfig::default()
+    };
+    let mut d =
+        VirtualDrive::with_medium(cfg, Medium::open(image, Some(MediaKind::CdRom)).unwrap());
+    d.set_failure_delay(delay);
+    ExtDrive::new(SharedDrive::new(d))
+}
+
+/// A sanded patch: a short bad run every revolution-like stride.
+fn sanded(area: Range<i64>, stride: usize, run: i64) -> Vec<Range<i64>> {
+    area.step_by(stride).map(|l| l..l + run).collect()
+}
+
+fn skip_cfg(n: i64, passes: u32) -> ReaderConfig {
+    let mut cfg = ReaderConfig::new(Mode::Cooked, 0..n, "DSTEST SKIP");
+    cfg.passes = passes;
+    cfg
+}
+
+fn observe(t: &mut MockTransport, dir: &TempDir, cfg: &ReaderConfig) -> (ReadReport, Vec<Event>) {
+    let (mut store, _) = SampleStore::open_or_create(&dir.join("skip.dss"), 2048).unwrap();
+    let mut ev = Vec::new();
+    let r = read_observed(
+        t,
+        &mut store,
+        cfg,
+        &|| false,
+        &mut |e| ev.push(e),
+        &mut NoHook,
+        &mut NoMap,
+    )
+    .unwrap();
+    (r, ev)
+}
+
+#[test]
+fn a_sanded_patch_is_skipped_first_then_filled_from_both_edges() {
+    let dir = TempDir::new("eng-skip");
+    let n = 3000;
+    let (c, _) = cue(&dir, n as i32, "MODE1", |_| CdMode::Mode1);
+    let bad = sanded(1000..1600, 16, 2);
+    let bad_count: i64 = bad.iter().map(|r| r.end - r.start).sum();
+    let (mut t, cdbs) = logged(slow_drive(&c, &bad, Duration::from_millis(2)), 0..0);
+    let (r, _) = observe(&mut t, &dir, &skip_cfg(n, 3));
+    // Pass 1 never reads single sectors: failed chunks are jumped over and
+    // the rest of the disc is read first.
+    let p1 = &r.passes[0];
+    assert_eq!(p1.failed_samples, 0, "{p1:?}");
+    assert!(p1.skipped_sectors >= 600, "{p1:?}");
+    let lens = transfer_lengths(&cdbs.borrow());
+    let first_single = lens.iter().position(|&(_, n)| n == 1).unwrap();
+    let last_chunk = lens.iter().position(|&(l, _)| l == 2976).unwrap();
+    assert!(
+        last_chunk < first_single,
+        "the end of the disc before any single read"
+    );
+    // Pass 2 fills the gaps: every sector read, each bad one met once.
+    let p2 = &r.passes[1];
+    assert_eq!(p2.failed_samples, bad_count as u64, "{p2:?}");
+    assert_eq!(r.untried, 0);
+    assert_eq!(r.recovered, (n - bad_count) as u64, "{r:?}");
+    assert_eq!(r.unrecovered, bad_count as u64);
+    // The fill reads inwards: the first single read of the gap after LBA 992
+    // is at its left edge, and the right edge is read before the middle.
+    let fill: Vec<(u32, u16)> = lens[first_single - 1..].to_vec();
+    assert!(fill.iter().any(|&(l, _)| l >= 1580), "{fill:?}");
+}
+
+#[test]
+fn without_skipping_pass_1_reads_every_bad_sector_singly() {
+    let dir = TempDir::new("eng-noskip");
+    let n = 1000;
+    let (c, _) = cue(&dir, n as i32, "MODE1", |_| CdMode::Mode1);
+    let bad = sanded(300..500, 16, 2);
+    let (mut t, _) = logged(slow_drive(&c, &bad, Duration::from_millis(3)), 0..0);
+    let mut cfg = skip_cfg(n, 1);
+    cfg.skip = false;
+    cfg.slow_failure = Duration::from_millis(1);
+    let (r, _) = observe(&mut t, &dir, &cfg);
+    assert_eq!(r.passes[0].failed_samples, 26, "{:?}", r.passes[0]);
+    assert_eq!(r.passes[0].skipped_sectors, 0);
+    assert!(r.slow_failures >= 26, "{r:?}");
+    assert!(r.slowest_failure_ms >= 3, "{r:?}");
+}
+
+#[test]
+fn one_pass_sweeps_and_fills_so_nothing_is_left_untried() {
+    let dir = TempDir::new("eng-skip1");
+    let n = 800;
+    let (c, _) = cue(&dir, n as i32, "MODE1", |_| CdMode::Mode1);
+    let bad = [100..104, 400..401, 650..660];
+    let (mut t, _) = logged(slow_drive(&c, &bad, Duration::ZERO), 0..0);
+    let (r, _) = observe(&mut t, &dir, &skip_cfg(n, 1));
+    assert_eq!(r.passes.len(), 1);
+    assert!(r.passes[0].skipped_sectors > 0);
+    assert_eq!(r.untried, 0, "{r:?}");
+    assert_eq!(r.unrecovered, 15);
+    assert_eq!(
+        r.unrecovered_ranges,
+        vec![[100, 104], [400, 401], [650, 660]]
+    );
+}
+
+#[test]
+fn gap_time_moves_on_to_the_next_gap() {
+    let dir = TempDir::new("eng-gaptime");
+    let n = 1200;
+    let (c, _) = cue(&dir, n as i32, "MODE1", |_| CdMode::Mode1);
+    // Two dense bad areas; each failure takes 10 ms.
+    let mut bad = sanded(200..400, 4, 2);
+    bad.extend(sanded(800..1000, 4, 2));
+    let (mut t, _) = logged(slow_drive(&c, &bad, Duration::from_millis(10)), 0..0);
+    let mut cfg = skip_cfg(n, 2);
+    cfg.gap_time = Some(Duration::from_millis(60));
+    let (r, _) = observe(&mut t, &dir, &cfg);
+    let p2 = &r.passes[1];
+    assert!(p2.deferred_sectors > 0, "{p2:?}");
+    assert!(r.untried > 0);
+    // Both areas got reads in pass 2, not only the first.
+    let (mut store, _) = SampleStore::open_or_create(&dir.join("skip.dss"), 2048).unwrap();
+    let pass = r.passes[1].pass;
+    let mut read_in = |range: Range<i64>| {
+        range
+            .into_iter()
+            .any(|l| store.samples(l).unwrap().iter().any(|s| s.pass == pass))
+    };
+    assert!(read_in(150..450));
+    assert!(read_in(750..1050));
+}
+
+#[test]
+fn skip_options_parse() {
+    let dir = TempDir::new("eng-skipargs");
+    let store = dir.join("s.dss");
+    let p = |extra: &[&str]| {
+        let mut v = s(&["read", "/dev/vd", "--store", store.to_str().unwrap()]);
+        v.extend(s(extra));
+        parse(&v)
+    };
+    let Ok(Some(OpticalCmd::Read(a))) = p(&["--skip-max", "512", "--gap-time", "30"]) else {
+        panic!()
+    };
+    assert_eq!(a.strategy.skip_max, Some(512));
+    assert_eq!(a.strategy.gap_time, Some(30));
+    assert!(!a.strategy.no_skip);
+    let Ok(Some(OpticalCmd::Read(a))) = p(&["--no-skip"]) else {
+        panic!()
+    };
+    assert!(a.strategy.no_skip);
+    assert!(p(&["--gap-time", "0"]).is_err());
+    assert!(p(&["--skip-max", "0"]).is_err());
 }

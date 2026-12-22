@@ -129,10 +129,22 @@ pub struct DiscReport {
 }
 
 /// Volume recognition sequence (ECMA-119 8.1 / ECMA-167 2/8.3): identifiers of
-/// the descriptors from sector 16 on, up to `TEA01` or the first blank sector.
-fn recognition<R: Read + Seek>(img: &mut DiscImage<R>, issues: &mut Vec<Issue>) -> Vec<String> {
+/// the descriptors from sector 16 of the session (`start` + 16; UDF 2.01 6.10.2
+/// and ISO 9660 multi-session both record it in the last session), up to
+/// `TEA01` or the first blank sector. Sectors `not_data` says hold no data
+/// (audio) end the sequence without an issue: an audio session has none.
+fn recognition<R: Read + Seek>(
+    img: &mut DiscImage<R>,
+    start: u64,
+    not_data: &dyn Fn(u64) -> bool,
+    issues: &mut Vec<Issue>,
+) -> Vec<String> {
     let mut ids = Vec::new();
-    for s in iso9660::VD_START..iso9660::VD_START + 64 {
+    let first = start.saturating_add(iso9660::VD_START);
+    for s in first..first.saturating_add(64) {
+        if not_data(s) {
+            break;
+        }
         let b = match img.read_sectors(s, 1) {
             Ok(b) => b,
             Err(ReadError::Bad(_)) => {
@@ -172,8 +184,18 @@ pub fn analyze<R: Read + Seek>(img: &mut DiscImage<R>) -> DiscReport {
 /// Analyse an image: read both file systems, choose a listing, assess damage,
 /// cross-check a bridge disc.
 pub fn analyze_with<R: Read + Seek>(img: &mut DiscImage<R>, opts: Options) -> DiscReport {
+    analyze_layout(img, opts, &|_| false)
+}
+
+/// [`analyze_with`], knowing which sectors hold no data (audio tracks of a
+/// raw image): no volume descriptors are looked for there.
+pub fn analyze_layout<R: Read + Seek>(
+    img: &mut DiscImage<R>,
+    opts: Options,
+    not_data: &dyn Fn(u64) -> bool,
+) -> DiscReport {
     let mut issues = Vec::new();
-    let rec = recognition(img, &mut issues);
+    let rec = recognition(img, opts.session_start, not_data, &mut issues);
     let nsr = rec.iter().find(|i| i.starts_with("NSR")).cloned();
     let iso = iso9660::read_at(img, opts.session_start.saturating_add(iso9660::VD_START));
     // ECMA-167 2/9.1-9.3: an extended area (BEA01 .. TEA01) holding an NSR

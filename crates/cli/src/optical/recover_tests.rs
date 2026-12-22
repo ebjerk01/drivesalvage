@@ -504,3 +504,95 @@ fn multisession_project_mounts_as_a_live_drive() {
         vec![(1, 0, 100), (2, 11_500, 11_560)]
     );
 }
+
+/// An Enhanced CD (audio session with a catalog number, ISRC and CD-TEXT,
+/// then a data session) read into a project: the audio is confirmed by
+/// agreeing reads, the exports carry the disc's codes and text into a folder
+/// that does not exist yet, and `disc files` looks for volume descriptors in
+/// the data session only.
+#[test]
+fn enhanced_cd_project_keeps_codes_and_text() {
+    use drivesalvage_vdrive::audio::{AudioCdSpec, AudioDrive};
+    let dir = TempDir::new("ecd-codes");
+    let mut spec = AudioCdSpec::simple(2, 120, 5);
+    spec.catalog = Some("1234567890123".into());
+    spec.title = Some("Album".into());
+    spec.performer = Some("Band".into());
+    spec.tracks[0].isrc = Some("GBAYE0000351".into());
+    spec.tracks[0].title = Some("One".into());
+    spec.data_session = Some(60);
+    let mut t = MockTransport::new().with_mmc(AudioDrive::with_medium(spec.medium().unwrap()));
+    let project = dir.join("e.dsr");
+    let p = project.to_str().unwrap();
+    let Some(OpticalCmd::Read(a)) = parse(&s(&[
+        "read",
+        "/dev/vd",
+        "--project",
+        p,
+        "--mode",
+        "raw",
+        "--passes",
+        "2",
+        "--json",
+    ]))
+    .unwrap() else {
+        panic!()
+    };
+    let d = read_with(&mut t, &a, Some(65_536), &|| false, &mut |_| {});
+    assert_eq!(d.code, 0, "{}", d.err);
+    let m = crate::dsr::run(&s(&["merge", p, "--json"]));
+    assert_eq!(m.code, 0, "{}", m.err);
+    let mv: Value = serde_json::from_str(&m.out).unwrap();
+    let sum = &mv["result"]["summary"];
+    assert!(sum["agreed"].as_u64().unwrap() > 300, "{sum}");
+    assert_eq!(sum["best_guess"], 0, "{sum}");
+
+    let cue = dir.join("new/folder/e.cue");
+    let e = crate::dsr::run(&s(&[
+        "export",
+        p,
+        "--format",
+        "cue",
+        "-o",
+        cue.to_str().unwrap(),
+    ]));
+    assert_eq!(e.code, 0, "{}", e.err);
+    let text = fs::read_to_string(&cue).unwrap();
+    for want in [
+        "CATALOG 1234567890123",
+        "TITLE \"Album\"",
+        "PERFORMER \"Band\"",
+        "TITLE \"One\"",
+        "ISRC GBAYE0000351",
+        "REM SESSION 02",
+    ] {
+        assert!(text.contains(want), "missing {want:?} in\n{text}");
+    }
+    let ccd = dir.join("ccd/e.ccd");
+    let e = crate::dsr::run(&s(&[
+        "export",
+        p,
+        "--format",
+        "ccd",
+        "-o",
+        ccd.to_str().unwrap(),
+    ]));
+    assert_eq!(e.code, 0, "{}", e.err);
+    let text = fs::read_to_string(&ccd).unwrap();
+    for want in ["CATALOG=1234567890123", "[CDText]", "ISRC=GBAYE0000351"] {
+        assert!(text.contains(want), "missing {want:?} in\n{text}");
+    }
+
+    // No volume descriptor search in the audio session: neither for the
+    // disc (the last session is listed) nor for session 1 itself.
+    for extra in [&[][..], &["--session", "1"][..]] {
+        let mut args = s(&["files", cue.to_str().unwrap(), "--json"]);
+        args.extend(s(extra));
+        let f = crate::disc::run(&args);
+        assert!(
+            !f.out.contains("volume recognition sector unreadable"),
+            "{extra:?}: {}",
+            f.out
+        );
+    }
+}

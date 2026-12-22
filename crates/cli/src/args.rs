@@ -77,14 +77,22 @@ USAGE:
                        [--allow-drive-state [--read-speed SPEED]
                         [--retry-speed SPEED] [--drive-retries N]]
                        [--no-raw-fallback] [--fua-retries] [--vary-retries]
-                       [--retry-budget N] [--omnidrive]
+                       [--retry-budget N] [--omnidrive] [--agree N]
+                       [--no-skip | --skip-max N] [--gap-time S]
                        [--progress text|jsonl|none]
     drivesalvage optical recover --project <DIR.dsr> --drive <DEVICE>
                        [--drive <DEVICE> ...] [--passes N] [READ OPTIONS]
                        [--progress text|jsonl|none] [--json]
     drivesalvage optical merge --store <FILE> -o <IMAGE> --map <MAPFILE>
                        [--report R.jsonl] [--user-data] [--range ...]
-                       [--no-address-check] [--json]
+                       [--no-address-check] [--agree N] [--json]
+    drivesalvage quality <DEVICE> [--json] [--graph OUT.svg] [--zones N]
+                       [--range ...] [--method auto|c2|speed] [--retries N]
+                       (disc quality scan: C2 errors on CDs, read speed and
+                       retries on DVD/BD; see drivesalvage quality --help)
+    drivesalvage audio compare <SOURCE> <RIP> [--json]   (is a rip sample-exact
+                       with its source? finds the shift; WAV, FLAC, raw,
+                       a folder of tracks or a disc image)
     drivesalvage audio info|rip|verify ...   (secure audio CD ripping;
                        see drivesalvage audio --help)
     drivesalvage dv list|status|control|capture|recover|convert|info|avi ...
@@ -101,13 +109,17 @@ USAGE:
                        see drivesalvage alert --help)
     drivesalvage loader list|status|load|unload|test ...
                        (robot disc loaders; see drivesalvage loader --help)
+    drivesalvage service enable|disable|status|config|call|watch|run ...
+                       (opt-in background archiving and its control API;
+                       see drivesalvage service --help)
     drivesalvage dsr init <DIR.dsr> --sector-size N [--medium cd|dvd|bd|unknown]
                        [--lba-range FIRST..END] [--preserve-subchannel]
                        [--preserve-timing] [--json]
     drivesalvage dsr info <DIR.dsr> [--json]
     drivesalvage dsr import <DIR.dsr> (--store <FILE.dsm> | --image <IMAGE>
                        --map <MAPFILE> [--first-lba N] [--drive NAME]) [--json]
-    drivesalvage dsr merge <DIR.dsr> [--range ...] [--no-address-check] [--json]
+    drivesalvage dsr merge <DIR.dsr> [--range ...] [--no-address-check] [--agree N]
+                       [--json]
     drivesalvage dsr export <DIR.dsr> -o <OUT>
                        [--format image|user-data|cue|ccd]
                        [--map MAPFILE] [--json]
@@ -154,7 +166,8 @@ USAGE:
                        [--mode auto|tao|sao] [--multisession] [--no-close]
                        [--speed SPEED] [--no-verify] [--confirm IDENTITY]
                        [--yes] [--progress text|jsonl|none] [--json]
-                       [MASTER OPTIONS for a DIR]
+                       [--write-offset N|auto] [--read-offset N|auto]
+                       [--simulate --reload] [MASTER OPTIONS for a DIR]
     drivesalvage burn <DEVICE> --info | --blank quick|full | --format
                        [--write --erase --confirm IDENTITY] [--json]
     drivesalvage write-image <IMAGE> --to <DEVICE> --write
@@ -309,6 +322,9 @@ COMMANDS:
                docs/ALERTS.md.
     loader     Robot disc loaders through a documented driver program
                contract, and a simulated loader. See docs/LOADER.md.
+    service    Opt-in background archiving (off by default): discs inserted
+               into its drives are archived into its library; a local
+               control API for the app and scripts. See docs/SERVICE.md.
     optical merge
                Merge every read of each sector (EDC/ECC for raw CD sectors)
                into a new image and ddrescue mapfile; --user-data writes the
@@ -580,6 +596,25 @@ RESCUE OPTIONS (image, as in GNU ddrescue; sizes in bytes unless noted):
                    approaching from below and above in turn.
     --retry-budget N
                    optical read: at most N retry reads per bad range per run.
+    --no-skip      optical read/recover: read a failed chunk sector by sector
+                   at once. By default the first pass jumps over failed
+                   chunks (the jump doubles after each failure and halves
+                   after each success) and later passes fill the gaps
+                   inwards from both edges, so a scratched area cannot hold
+                   up the rest of the disc (docs/RECOVERY.md).
+    --skip-max N   optical read/recover: the largest jump, in sectors
+                   (default 1/128 of the range, at most 65536).
+    --gap-time S   optical read/recover: at most S seconds per gap per pass
+                   while filling; the rest of a gap waits for the next pass.
+    --agree N      optical read/recover/merge, dsr merge: an audio sector (no
+                   EDC to check) counts as recovered once N reads without C2
+                   errors are identical and no clean read differs; it is then
+                   not re-read. Default 2; 0 turns it off.
+    --release-desktop
+                   optical read, archive run/retry: ask udisks (D-Bus unmount)
+                   and gvfs (gio mount -u cdda://srN/) to let go of a drive
+                   the desktop holds; never kills programs. Without it,
+                   desktop use is only reported.
     --omnidrive    optical read: raw reads with OmniDrive READ DISC RAW (C0h);
                    refused unless the drive is identified as OmniDrive
                    (docs/OMNIDRIVE.md).
@@ -879,6 +914,8 @@ pub enum Command {
     Alert(Vec<String>),
     /// `loader ...`: arguments after `loader`, parsed by `loader::parse`.
     Loader(Vec<String>),
+    /// `service ...`: arguments after `service`, parsed by `service::run`.
+    Service(Vec<String>),
     /// `diagnose ...`, `firmware ...`, `db ...`: parsed by `diagnose`.
     Diagnose(Vec<String>),
     Firmware(Vec<String>),
@@ -888,6 +925,8 @@ pub enum Command {
     ImageTool(String, Vec<String>),
     /// `burn ...`: arguments after `burn`, parsed by `burn::parse`.
     Burn(Vec<String>),
+    /// `quality ...`: arguments after `quality`, parsed by `quality::parse`.
+    Quality(Vec<String>),
     /// `write-image ...`: arguments after `write-image`, parsed by
     /// `write_image::parse`.
     WriteImage(Vec<String>),
@@ -928,6 +967,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("archive") => return Ok(Command::Archive(args[1..].to_vec())),
         Some("alert") => return Ok(Command::Alert(args[1..].to_vec())),
         Some("loader") => return Ok(Command::Loader(args[1..].to_vec())),
+        Some("service") => return Ok(Command::Service(args[1..].to_vec())),
         Some("ecc") => return Ok(Command::Ecc(args[1..].to_vec())),
         Some("diagnose") => return Ok(Command::Diagnose(args[1..].to_vec())),
         Some("firmware") => return Ok(Command::Firmware(args[1..].to_vec())),
@@ -936,6 +976,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             return Ok(Command::ImageTool(c.to_string(), args[1..].to_vec()))
         }
         Some("burn") => return Ok(Command::Burn(args[1..].to_vec())),
+        Some("quality") => return Ok(Command::Quality(args[1..].to_vec())),
         Some("write-image") => return Ok(Command::WriteImage(args[1..].to_vec())),
         Some(other) => return Err(format!("unknown command '{other}'")),
     };
@@ -1801,6 +1842,7 @@ mod tests {
             "archive check <LIB>",
             "alert test",
             "loader list",
+            "service enable",
         ] {
             assert!(HELP.contains(c), "{c}");
         }

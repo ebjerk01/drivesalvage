@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc2] - 2026-12-22
+
 ### Added
 
 - **Files from rescued disks and memory cards** (`drivesalvage disk parts |
@@ -80,8 +82,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Robot loader interface** (`loader`, docs/LOADER.md): a simulated loader
   and a JSON contract for external driver programs, with a sample driver.
   No vendor protocol is implemented. New crate `drivesalvage-loader`.
+- **Archive batches use them**: `archive run|retry --alert` sends the
+  batch's alerts (per disc, drives idle, storage low between discs, loader
+  problems, batch completed; failures go to the batch log), `--names`
+  names audio CDs from MusicBrainz after archiving ("needs a name" when
+  several releases match), and `--loader SPEC` lets a robot feed each drive
+  (damaged, refused and unfinished discs go to the reject bin). New
+  `names` and `loader` lines in `--progress jsonl`. The app's batches send
+  alerts too and have a *Name audio CDs from MusicBrainz* switch (off).
+- **Background service** (opt-in, off by default; `service enable |
+  disable | status | config | call | watch | library-check`,
+  docs/SERVICE.md): archives discs as they are inserted, also while the
+  app is closed, with a job queue that survives restarts. A systemd user
+  unit is installed but never enabled by the package. Local control API on
+  an owner-only Unix socket (docs/API.md): status, start/stop a batch, stop
+  one drive, eject, pause/resume intake, batch reports, catalogue search,
+  limits for the next disc, and an event stream; versioned, idempotent
+  requests. The Disc library page gets a **Background** group (keep
+  archiving in the background, take in new discs, MusicBrainz names, weekly
+  library check) and becomes the service's client while it runs: its batch
+  live, **Stop This Drive** per drive card.
+- `scripts/vtest/servicetest.sh`: the service on two virtual drives.
+- **Write offset for audio burns** (`burn --write-offset N|auto`): audio is
+  sent shifted by the drive's write offset (from the new `write_offset`
+  field of the drive database with `auto`), and audio verify compares
+  offset-corrected, reporting the shift it found (`--read-offset N|auto`).
+  docs/BURN.md explains why a same-drive raw verify cannot see a write offset.
+- **`burn --simulate --reload`**: reloads the tray after a simulation and
+  reports the real disc state; drives show the simulated state until then.
+- **Desktop services holding a drive**: `optical read`, `archive run|retry`
+  and `burn --write` report udisks mounts and gvfs-cdda holders;
+  `--release-desktop` (opt-in) asks udisks and gvfs to let go and never kills
+  programs (docs/SAFETY.md).
+- **Agreeing audio reads** (`--agree N` for `optical read|recover|merge` and
+  `dsr merge`, default 2): an audio sector counts as recovered once N reads
+  without C2 errors are identical, and is no longer re-read every pass
+  (docs/RECOVERY.md).
+- **Disc codes in dsr exports**: `optical read --project` keeps the catalog
+  number, ISRCs and CD-TEXT packs; `dsr export` writes them to the cue sheet
+  (CATALOG, ISRC, TITLE/PERFORMER/SONGWRITER) and the CloneCD file (CATALOG,
+  ISRC, `[CDText]`).
+- **`audio compare SOURCE RIP`**: sample-exact comparison of a rip with its
+  source (WAV, FLAC, raw PCM, a folder of tracks or a disc image) after
+  finding the shift between them; reports differences, dropouts and the
+  edge samples only one side has.
+- **Hardware test kits** (`scripts/hwtest/`, docs/HWTEST.md): guarded
+  scripts for a real drive (found by its serial; dry run, simulation and a
+  typed or given confirmation before any write; a new result folder with a
+  manifest of every file's SHA-256): an Enhanced CD (audio with CD-TEXT,
+  then a data session with RS02 ECC), DVD±R data with ECC, a stepwise
+  scratch protocol with a trend table, a second-drive re-read and an opt-in
+  BD speed/retry test. `mock.sh` runs them all on DSTEST virtual drives.
+- **`desktop::claim`**: the desktop-hold check as a library function; the
+  background service logs a udisks mount or gvfs-cdda holder of a drive
+  before it starts a job (it never releases one unattended).
+- **Virtual drive failure delay** (test-only): failing conditional sectors
+  take a configurable time per try, scaled by the Read Retry Count.
+- **Disc quality scans** (`drivesalvage quality <DEVICE> [--graph OUT.svg]`,
+  docs/QUALITY.md): C2 errors per zone on CDs (READ CD C2 pointers), a
+  read-speed and retry scan on DVD, BD and CDs without C2 reporting, with
+  slow-zone detection, a plain verdict, JSON and an SVG graph. C1, PI/PO and
+  LDC/BIS need vendor commands and are not shown.
+- `optical identify` on recordable CDs shows the ATIP: lead-in and lead-out,
+  the disc maker (public lead-in table) and the dye strategy, and the last
+  possible lead-out.
 
 ### Changed
+
+- **`optical read` and `optical recover` skip bad areas first** (on by
+  default, docs/RECOVERY.md): the first pass jumps over failed chunks with a
+  growing skip instead of reading them sector by sector (about 20 s per bad
+  sector on a real drive), so the whole disc is read once before any bad
+  area; later passes fill the gaps inwards from both edges, before failed
+  sectors are retried. `--skip-max N`, `--gap-time S` (time cap per gap per
+  pass), `--no-skip` (the old behaviour). Slow failed reads are counted and
+  the summary suggests `--allow-drive-state --drive-retries N`.
 
 - Minimum supported Rust version is 1.93 (what the locked dependencies
   need); CI checks it.
@@ -91,6 +166,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timestamps are unchanged.
 - The Mac OS Roman table for HFS names now comes from the WHATWG Encoding
   Standard (BSD-3-Clause); the mapping is the same.
+
+### Fixed
+
+- `optical identify` on a blank disc no longer reports READ TOC and READ
+  CAPACITY as failed steps; they are listed as skipped.
+- A session's last track ends at that session's lead-out in `optical
+  identify` (it ran on to the next session).
+- Burn results say "1 session, next session open" for an appendable disc
+  (JSON `sessions_closed`, `open_session`), and never report the simulated
+  state of a `--simulate` run as the disc's state.
+- Profile 0008h shows as "CD-ROM" (and every MMC-6 profile has a name).
+- An all-zero ISRC shows as "-" in `audio info` and the rip log.
+- `disc files` on a multi-session image whose first session is audio no
+  longer reports unreadable volume recognition sectors there.
+- `dsr export -o DIR/x.cue` creates `DIR` when it does not exist.
 
 ## [1.0.0-rc1] - 2026-12-22
 
