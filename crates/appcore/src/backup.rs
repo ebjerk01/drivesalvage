@@ -161,8 +161,17 @@ fn run(job: &Job, auto_eject: bool, stop: &AtomicBool, update: &mut dyn FnMut(Up
     let project = job.project.clone();
     let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if job.read {
-            let mut d = optical::open_device(&job.device, 30)?;
+            let d = optical::open_device(&job.device, 30)?;
             let max = d.max_transfer_bytes();
+            // Drive settings without root: through drivesalvage-helper
+            // (polkit asks once); the reads stay in this process.
+            let wants = job
+                .settings
+                .read_args()
+                .iter()
+                .any(|a| a == "--allow-drive-state");
+            let mut d =
+                drivesalvage_transport::helper::HelperTransport::auto(d, &job.device, wants)?;
             job.run(Some((&mut d, max)), stop, update)
         } else {
             job.run::<drivesalvage_transport::linux::LinuxDevice>(None, stop, update)

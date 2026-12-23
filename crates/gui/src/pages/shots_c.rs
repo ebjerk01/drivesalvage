@@ -618,7 +618,7 @@ mod fb_shots {
 
     use crate::app::App;
     use crate::backend::demo_pages_c::{
-        demo_fb_jobs, demo_fb_pruned, demo_fb_ran, demo_fb_restored, demo_fb_snapshots,
+        demo_fb_jobs, demo_fb_ls, demo_fb_pruned, demo_fb_ran, demo_fb_restored, demo_fb_snapshots,
         demo_fb_verified, DEMO_FB_REPO,
     };
     use crate::backend::pages_c::JobEvent;
@@ -697,6 +697,7 @@ mod fb_shots {
             st.finish(Ok(Outcome::Restored(demo_fb_restored(
                 Path::new(DEMO_FB_REPO),
                 &id,
+                &[],
                 &target,
             ))));
         }
@@ -730,6 +731,41 @@ mod fb_shots {
         show(app, ui, 2);
     }
 
+    /// The browser of the incomplete snapshot, in a folder with damaged
+    /// files, one chosen to restore alone.
+    pub fn browse(app: &App, ui: &AppWindow) {
+        setup(app, ui, "photos");
+        {
+            let mut st = app.pages.fbackup.state.borrow_mut();
+            st.select_snapshot(1);
+            let id = st.snapshot().map(|s| s.id.clone()).unwrap_or_default();
+            st.open_browser();
+            let p = "Pictures/2025";
+            st.set_listing(&id, p, demo_fb_ls(&id, p));
+            st.select_entry(3);
+            st.set_target(PathBuf::from("/home/user/Restored/beach-04"), None);
+        }
+        show(app, ui, 0);
+    }
+
+    /// A saved job in the form, and the keep rules not stored yet.
+    pub fn edit(app: &App, ui: &AppWindow) {
+        setup(app, ui, "documents");
+        {
+            let mut st = app.pages.fbackup.state.borrow_mut();
+            st.open_edit();
+            st.set_new_exclude("*.tmp, ~$*, .cache/");
+        }
+        show(app, ui, 2);
+    }
+
+    /// The question before a job is deleted.
+    pub fn delete(app: &App, ui: &AppWindow) {
+        setup(app, ui, "music");
+        show(app, ui, 0);
+        crate::pages::fbackup::ask_delete(app);
+    }
+
     pub fn new_job(app: &App, ui: &AppWindow) {
         setup(app, ui, "photos");
         {
@@ -743,7 +779,8 @@ mod fb_shots {
     }
 }
 pub use fb_shots::{
-    check as fbackup_check, error as fbackup_error, idle as fbackup_idle, new_job as fbackup_new,
+    browse as fbackup_browse, check as fbackup_check, delete as fbackup_delete,
+    edit as fbackup_edit, error as fbackup_error, idle as fbackup_idle, new_job as fbackup_new,
     problems as fbackup_problems, prune as fbackup_prune, restore as fbackup_restore,
     working as fbackup_working,
 };

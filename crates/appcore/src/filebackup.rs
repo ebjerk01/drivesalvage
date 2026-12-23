@@ -48,6 +48,8 @@ pub struct JobRow {
     pub schedule_installed: bool,
     /// The job's retention, applied after each run.
     pub keep: Option<Policy>,
+    /// Patterns of files and folders the job leaves out.
+    pub exclude: Vec<String>,
 }
 
 impl JobRow {
@@ -98,6 +100,7 @@ pub fn rows_in(dir: &Path, now: i64) -> Vec<JobRow> {
                 bytes: stats.bytes,
                 schedule_installed: sched.installed,
                 keep: j.keep,
+                exclude: j.exclude,
                 name: j.name,
             }
         })
@@ -159,8 +162,9 @@ pub fn verdict(o: &RunOutcome) -> String {
             human_bytes(b.stats.bytes_new)
         ),
         ("partial", Some(b)) => format!(
-            "Backup '{}' saved, but {} file(s) could not be read completely",
-            o.job, b.errors_total
+            "Backup '{}' saved, but {} could not be read completely",
+            o.job,
+            crate::plural(b.errors_total, "file", "files")
         ),
         ("stopped", _) => format!("Backup '{}' stopped", o.job),
         _ => format!(
@@ -256,6 +260,16 @@ pub struct NewJob {
     /// An existing repository, or a new or empty folder for a new one.
     pub repo: PathBuf,
     pub paths: Vec<PathBuf>,
+    /// Patterns to leave out (`*.tmp`, `cache/`); blank ones are ignored.
+    pub exclude: Vec<String>,
+}
+
+/// The exclude patterns of a form: trimmed, blank ones dropped.
+pub fn clean_patterns(v: &[String]) -> Vec<String> {
+    v.iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 /// Why a new job cannot be saved yet, or `None`.
@@ -303,7 +317,7 @@ pub fn add_job_in(dir: &Path, n: &NewJob, now: i64) -> Result<bool> {
         name: n.name.trim().to_owned(),
         repo: n.repo.clone(),
         paths: n.paths.clone(),
-        exclude: Vec::new(),
+        exclude: clean_patterns(&n.exclude),
         include: Vec::new(),
         one_file_system: false,
         skip_unreadable: true,
@@ -320,6 +334,147 @@ pub fn add_job_in(dir: &Path, n: &NewJob, now: i64) -> Result<bool> {
 /// [`add_job_in`] for the user's jobs.
 pub fn add_job(n: &NewJob) -> Result<bool> {
     add_job_in(&job::jobs_dir(), n, now_ns())
+}
+
+// ------------------------------------------------------- edit and delete
+
+/// A saved job as the page edits it: the repository, the folders, the
+/// exclude patterns and the retention. Its name stays (it also names the
+/// job's timer and status files).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JobForm {
+    pub name: String,
+    pub repo: PathBuf,
+    pub paths: Vec<PathBuf>,
+    pub exclude: Vec<String>,
+    pub keep: Option<Policy>,
+}
+
+/// The editable part of job `name` in `dir`.
+pub fn job_form_in(dir: &Path, name: &str) -> Result<JobForm> {
+    let j = Job::load(dir, name).map_err(|e| e.to_string())?;
+    Ok(JobForm {
+        name: j.name,
+        repo: j.repo,
+        paths: j.paths,
+        exclude: j.exclude,
+        keep: j.keep,
+    })
+}
+
+/// [`job_form_in`] for the user's jobs.
+pub fn job_form(name: &str) -> Result<JobForm> {
+    job_form_in(&job::jobs_dir(), name)
+}
+
+/// Why an edited job cannot be saved, or `None`.
+pub fn job_form_problem(f: &JobForm) -> Option<String> {
+    new_job_problem(&NewJob {
+        name: f.name.clone(),
+        repo: f.repo.clone(),
+        paths: f.paths.clone(),
+        exclude: f.exclude.clone(),
+    })
+}
+
+/// Saves an edited job over the saved one (which must exist). Everything
+/// the form does not show (schedule, check after a run, tags, filters'
+/// includes) stays. A new repository is opened, or created in a new or
+/// empty folder, as for a new job; the old repository is left as it is.
+/// Returns whether a repository was created.
+pub fn save_job_form_in(dir: &Path, f: &JobForm) -> Result<bool> {
+    if let Some(p) = job_form_problem(f) {
+        return Err(p);
+    }
+    let mut j = Job::load(dir, &f.name).map_err(|e| e.to_string())?;
+    let created = if f.repo == j.repo || f.repo.join("config.json").exists() {
+        if f.repo != j.repo {
+            Repo::open(&f.repo).map_err(|e| e.to_string())?;
+        }
+        false
+    } else {
+        Repo::init(
+            &f.repo,
+            &InitOptions {
+                parity_roots: Some(32),
+                ..InitOptions::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        true
+    };
+    j.repo = f.repo.clone();
+    j.paths = f.paths.clone();
+    j.exclude = clean_patterns(&f.exclude);
+    j.keep = f.keep.filter(|p| !p.is_empty());
+    j.save(dir, true).map_err(|e| e.to_string())?;
+    Ok(created)
+}
+
+/// [`save_job_form_in`] for the user's jobs.
+pub fn save_job_form(f: &JobForm) -> Result<bool> {
+    save_job_form_in(&job::jobs_dir(), f)
+}
+
+/// Stores `keep` as job `name`'s retention (applied after each run);
+/// `None` or an empty policy keeps every snapshot.
+pub fn set_keep_in(dir: &Path, name: &str, keep: Option<Policy>) -> Result<()> {
+    let mut j = Job::load(dir, name).map_err(|e| e.to_string())?;
+    j.keep = keep.filter(|p| !p.is_empty());
+    j.save(dir, true).map_err(|e| e.to_string())
+}
+
+/// [`set_keep_in`] for the user's jobs.
+pub fn set_keep(name: &str, keep: Option<Policy>) -> Result<()> {
+    set_keep_in(&job::jobs_dir(), name, keep)
+}
+
+/// What deleting a job did, for the page to say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deleted {
+    pub job: String,
+    /// The repository, which is never deleted with the job.
+    pub repo: String,
+    /// A timer was switched off and removed.
+    pub timer_removed: bool,
+}
+
+impl Deleted {
+    pub fn verdict(&self) -> String {
+        format!(
+            "Job '{}' deleted{}. Its repository {} and every snapshot in it are kept.",
+            self.job,
+            if self.timer_removed {
+                " and its schedule removed"
+            } else {
+                ""
+            },
+            self.repo
+        )
+    }
+}
+
+/// Deletes job `name` from `dir` with its status. The job's repository
+/// and its snapshots are never touched. With `timer`, the job's systemd
+/// timer is switched off and removed first (when there is one).
+pub fn delete_job_in(dir: &Path, name: &str, timer: bool) -> Result<Deleted> {
+    let j = Job::load(dir, name).map_err(|e| e.to_string())?;
+    let timer_removed = if timer {
+        job::uninstall(name).map_err(|e| e.to_string())?
+    } else {
+        false
+    };
+    job::remove(dir, name).map_err(|e| e.to_string())?;
+    Ok(Deleted {
+        job: j.name,
+        repo: j.repo.display().to_string(),
+        timer_removed,
+    })
+}
+
+/// [`delete_job_in`] for the user's jobs, removing the job's timer.
+pub fn delete_job(name: &str) -> Result<Deleted> {
+    delete_job_in(&job::jobs_dir(), name, true)
 }
 
 // ---------------------------------------------------------------- snapshots
@@ -373,6 +528,69 @@ pub fn snapshots(repo: &Path, job: Option<&str>) -> Result<(Vec<SnapshotRow>, Ve
         .collect();
     rows.reverse();
     Ok((rows, problems))
+}
+
+/// One entry of a snapshot's folder (the snapshot browser).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapEntry {
+    /// The path inside the snapshot: what a restore of one item takes.
+    pub path: String,
+    pub name: String,
+    pub dir: bool,
+    /// `file`, `dir`, `symlink`, `fifo`, `socket`, `chardev`, `blockdev`.
+    pub kind: &'static str,
+    pub size: u64,
+    /// UTC, RFC 3339.
+    pub mtime: String,
+    /// Bytes that could not be read when the file was backed up (zeros).
+    pub unreadable_bytes: u64,
+    pub error: Option<String>,
+}
+
+/// At most this many entries of one folder are listed.
+pub const LS_MAX: usize = 20_000;
+
+/// One level of snapshot `id` of `repo`: below `path` ("" is the top),
+/// folders first, then by name. A file's path lists the file itself.
+pub fn snapshot_ls(repo: &Path, id: &str, path: &str) -> Result<Vec<SnapEntry>> {
+    use drivesalvage_fbackup::tree::NodeKind;
+    let r = open(repo)?;
+    let (_, snap) = r.find_snapshot(id).map_err(|e| e.to_string())?;
+    let base = path.trim_matches('/');
+    let mut out = Vec::new();
+    browse::ls(
+        &r,
+        &snap,
+        (!base.is_empty()).then_some(base),
+        false,
+        &mut |e| {
+            if out.len() >= LS_MAX {
+                return;
+            }
+            let kind = match e.kind {
+                NodeKind::File => "file",
+                NodeKind::Dir => "dir",
+                NodeKind::Symlink => "symlink",
+                NodeKind::Fifo => "fifo",
+                NodeKind::Socket => "socket",
+                NodeKind::Chardev => "chardev",
+                NodeKind::Blockdev => "blockdev",
+            };
+            out.push(SnapEntry {
+                name: e.path.rsplit('/').next().unwrap_or(&e.path).to_owned(),
+                path: e.path.clone(),
+                dir: e.kind == NodeKind::Dir,
+                kind,
+                size: e.size,
+                mtime: e.mtime.clone(),
+                unreadable_bytes: e.unreadable_bytes,
+                error: e.error.clone(),
+            });
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.cmp(&b.name)));
+    Ok(out)
 }
 
 // ------------------------------------------------------------------ restore
@@ -517,17 +735,23 @@ impl Verified {
         let fixed = self.problems.len() - open;
         match (open, fixed) {
             (0, 0) => format!(
-                "{what}: the repository is healthy ({} snapshots, {} packs)",
-                self.snapshots, self.packs
+                "{what}: the repository is healthy ({}, {})",
+                crate::plural(self.snapshots, "snapshot", "snapshots"),
+                crate::plural(self.packs, "pack", "packs")
             ),
-            (0, f) => format!("{what}: {f} problem(s) found and repaired"),
+            (0, f) => format!(
+                "{what}: {} found and repaired",
+                crate::plural(f as u64, "problem", "problems")
+            ),
             (o, _) if self.repair => format!(
-                "{what}: {o} problem(s) could not be repaired; {} file(s) cannot be restored completely",
-                self.affected_total
+                "{what}: {} could not be repaired; {} cannot be restored completely",
+                crate::plural(o as u64, "problem", "problems"),
+                crate::plural(self.affected_total, "file", "files")
             ),
             (o, _) => format!(
-                "{what}: {o} problem(s) found; {} file(s) cannot be restored completely. Check again with Repair on",
-                self.affected_total
+                "{what}: {} found; {} cannot be restored completely. Check again with Repair on",
+                crate::plural(o as u64, "problem", "problems"),
+                crate::plural(self.affected_total, "file", "files")
             ),
         }
     }
@@ -619,15 +843,15 @@ impl Pruned {
     pub fn verdict(&self) -> String {
         if self.dry_run {
             format!(
-                "Dry run: {} snapshot(s) would be kept and {} removed, freeing about {}. Nothing was changed.",
-                self.kept,
+                "Dry run: {} would be kept and {} removed, freeing about {}. Nothing was changed.",
+                crate::plural(self.kept, "snapshot", "snapshots"),
                 self.removed,
                 human_bytes(self.bytes_freed)
             )
         } else {
             format!(
-                "Kept {} snapshot(s), removed {}, freed {}",
-                self.kept,
+                "Kept {}, removed {}, freed {}",
+                crate::plural(self.kept, "snapshot", "snapshots"),
                 self.removed,
                 human_bytes(self.bytes_freed)
             )
@@ -771,6 +995,7 @@ mod tests {
             name: "-bad".into(),
             repo: repo.clone(),
             paths: vec![src.clone()],
+            exclude: Vec::new(),
         };
         assert!(new_job_problem(&n).unwrap().contains("name"));
         n.name = "docs".into();
@@ -834,6 +1059,91 @@ mod tests {
         assert!(snapshots(&base.join("gone"), None)
             .unwrap_err()
             .contains("not there"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The snapshot browser, a one-item restore, editing, keep rules and
+    /// deleting a job (the repository stays). No timer is touched.
+    #[test]
+    fn browse_edit_keep_and_delete() {
+        let base = std::env::temp_dir().join(format!("ds-appcore-fb-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src");
+        std::fs::create_dir_all(src.join("a/b")).unwrap();
+        std::fs::write(src.join("a/b/one.txt"), b"one").unwrap();
+        std::fs::write(src.join("z.txt"), b"zz").unwrap();
+        let jobs = base.join("jobs");
+        let repo = base.join("repo");
+        let n = NewJob {
+            name: "docs".into(),
+            repo: repo.clone(),
+            paths: vec![src.clone()],
+            exclude: vec!["*.tmp".into()],
+        };
+        add_job_in(&jobs, &n, 1).unwrap();
+        assert_eq!(job_form_in(&jobs, "docs").unwrap().exclude, ["*.tmp"]);
+        let j = Job::load(&jobs, "docs").unwrap();
+        assert_eq!(
+            job::run_job(&jobs, &j, false, true, &|| false, &mut |_| {}).result,
+            "ok"
+        );
+        let (snaps, _) = snapshots(&repo, Some("docs")).unwrap();
+        let id = &snaps[0].id;
+        // The top, then one folder down: folders first.
+        let top = snapshot_ls(&repo, id, "").unwrap();
+        assert_eq!(top.len(), 1);
+        assert!(top[0].dir);
+        let inner = snapshot_ls(&repo, id, &top[0].path).unwrap();
+        let names: Vec<&str> = inner.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["a", "z.txt"]);
+        assert!(inner[0].dir && !inner[1].dir);
+        assert_eq!(inner[1].size, 2);
+        assert!(snapshot_ls(&repo, id, "no/such").is_err());
+        // Restore one file only.
+        let out = base.join("one");
+        let stop = AtomicBool::new(false);
+        restore(
+            &repo,
+            id,
+            &[inner[1].path.clone()],
+            &out,
+            &stop,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(out.join(&inner[1].path)).unwrap(), b"zz");
+        assert!(!out.join(&inner[0].path).exists());
+        // Edit: another folder, an exclude, keep rules; the rest stays.
+        let mut f = job_form_in(&jobs, "docs").unwrap();
+        assert_eq!(f.paths, vec![src.clone()]);
+        f.paths.push(base.join("more"));
+        f.exclude = vec!["*.bak".into(), " ".into()];
+        f.keep = Some(Policy {
+            daily: 7,
+            ..Policy::default()
+        });
+        assert!(!save_job_form_in(&jobs, &f).unwrap());
+        let j = Job::load(&jobs, "docs").unwrap();
+        assert_eq!(j.paths.len(), 2);
+        assert_eq!(j.exclude, vec!["*.bak".to_owned()]);
+        assert_eq!(j.keep.unwrap().daily, 7);
+        assert_eq!(j.created_ns, 1);
+        f.repo = src.join("inside");
+        assert!(save_job_form_in(&jobs, &f).unwrap_err().contains("inside"));
+        f.name = "nosuch".into();
+        f.repo = repo.clone();
+        assert!(
+            save_job_form_in(&jobs, &f).is_err(),
+            "edits only saved jobs"
+        );
+        set_keep_in(&jobs, "docs", Some(Policy::default())).unwrap();
+        assert!(Job::load(&jobs, "docs").unwrap().keep.is_none());
+        // Delete: the job goes, the repository and its snapshot stay.
+        let d = delete_job_in(&jobs, "docs", false).unwrap();
+        assert!(d.verdict().contains("are kept"));
+        assert!(Job::load(&jobs, "docs").is_err());
+        assert_eq!(snapshots(&repo, None).unwrap().0.len(), 1);
+        assert!(delete_job_in(&jobs, "docs", false).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -34,6 +34,7 @@ pub mod ecc;
 pub mod fbackup;
 pub mod settings;
 pub mod shots_c;
+pub mod shots_p;
 pub mod tape;
 pub mod vdrives;
 
@@ -256,6 +257,7 @@ fn tick(app: &App) {
     match current(app).as_str() {
         "worklog" => worklog::tick(app),
         "library" => library::tick(app),
+        "vdrives" => vdrives::tick(app),
         _ => {}
     }
 }
@@ -363,6 +365,7 @@ pub fn dialog_answer(app: &App, id: u32, confirmed: bool) {
         90..=99 => settings::answer(app, id),
         100..=109 => about::answer(app, id),
         110..=119 => fbackup::answer(app, id),
+        120..=129 => library::answer(app, id),
         _ => {}
     }
 }

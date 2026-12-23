@@ -201,6 +201,7 @@ fn tree_rows(t: &FileTree, first: usize, count: usize) -> Vec<TreeRow> {
             tone: ui_tone(r.tone),
             size: ss(r.size),
             detail: ss(r.detail),
+            marked: false,
         })
         .collect()
 }

@@ -9,7 +9,7 @@
 import { Theme, Tone } from "../theme.slint";
 import { DiagnoseState } from "../pagestate2.slint";
 import { Button, ButtonKind, Badge, StatusLight, Spinner, Panel, Overline } from "../components/controls.slint";
-import { CheckList, ReportText } from "../components/checklist.slint";
+import { CheckList, ReportText, ClipCopy } from "../components/checklist.slint";
 import { PageTitle, Banner, Chooser, PageTab } from "../components/pagekit.slint";
 
 component Small inherits Text {
@@ -110,14 +110,24 @@ component StatePanel inherits Panel {
         text: "Parts of this diagnosis come from built-in example data for this model, not only from the device.";
         tone: Tone.warn;
     }
-    if DiagnoseState.next-label != "": HorizontalLayout {
+    if DiagnoseState.has-view: HorizontalLayout {
         alignment: start;
-        Button {
+        spacing: Theme.s2;
+        if DiagnoseState.next-label != "": Button {
             text: DiagnoseState.next-label;
             kind: ButtonKind.primary;
             hint: "Go to the page for the next step, with this device chosen";
             clicked => { DiagnoseState.next(); }
         }
+        Button {
+            text: "Copy report";
+            hint: "Put the whole diagnosis on the clipboard, as text";
+            clicked => {
+                clip.copy();
+                DiagnoseState.copied();
+            }
+        }
+        clip := ClipCopy { text: DiagnoseState.report; }
     }
 }
 

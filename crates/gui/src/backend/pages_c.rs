@@ -198,11 +198,14 @@ pub trait PagesC: Send + Sync {
         stop: &AtomicBool,
         ev: &mut dyn FnMut(JobEvent),
     ) -> Result<drivesalvage_appcore::filebackup::Ran, String>;
-    /// Restore a snapshot into a new or empty folder (never overwrites).
+    /// Restore a snapshot (all of it, or `paths` inside it) into a new or
+    /// empty folder (never overwrites).
+    #[allow(clippy::too_many_arguments)]
     fn fb_restore(
         &self,
         repo: &Path,
         snapshot: &str,
+        paths: &[String],
         target: &Path,
         stop: &AtomicBool,
         ev: &mut dyn FnMut(JobEvent),
@@ -238,6 +241,27 @@ pub trait PagesC: Send + Sync {
         &self,
         n: &drivesalvage_appcore::filebackup::NewJob,
     ) -> Result<drivesalvage_appcore::filebackup::JobRow, String>;
+    /// One folder of a snapshot ("" is the top), folders first.
+    fn fb_ls(
+        &self,
+        repo: &Path,
+        snapshot: &str,
+        path: &str,
+    ) -> Result<Vec<drivesalvage_appcore::filebackup::SnapEntry>, String>;
+    /// Save an edited job over the saved one; its row.
+    fn fb_edit_job(
+        &self,
+        f: &drivesalvage_appcore::filebackup::JobForm,
+    ) -> Result<drivesalvage_appcore::filebackup::JobRow, String>;
+    /// Store a job's keep rules (applied after each run); its row.
+    fn fb_set_keep(
+        &self,
+        job: &str,
+        keep: Option<drivesalvage_appcore::filebackup::Policy>,
+    ) -> Result<drivesalvage_appcore::filebackup::JobRow, String>;
+    /// Delete a job and its timer; never its repository.
+    fn fb_delete_job(&self, job: &str)
+        -> Result<drivesalvage_appcore::filebackup::Deleted, String>;
 
     // ==== fbackup (end) ====
 }

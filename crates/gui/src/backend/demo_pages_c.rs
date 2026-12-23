@@ -382,6 +382,7 @@ impl PagesC for DemoBackend {
         &self,
         repo: &Path,
         snapshot: &str,
+        paths: &[String],
         target: &Path,
         stop: &AtomicBool,
         ev: &mut dyn FnMut(JobEvent),
@@ -404,7 +405,7 @@ impl PagesC for DemoBackend {
         }) {
             return Err("stopped".into());
         }
-        Ok(demo_fb_restored(repo, snapshot, target))
+        Ok(demo_fb_restored(repo, snapshot, paths, target))
     }
 
     fn fb_check(
@@ -479,6 +480,56 @@ impl PagesC for DemoBackend {
             bytes: 0,
             schedule_installed: false,
             keep: None,
+            exclude: fb::clean_patterns(&n.exclude),
+        })
+    }
+
+    fn fb_ls(&self, repo: &Path, snapshot: &str, path: &str) -> Result<Vec<fb::SnapEntry>, String> {
+        std::thread::sleep(self.delay);
+        if repo != Path::new(DEMO_FB_REPO) {
+            return Err(format!("The repository {} is not there", repo.display()));
+        }
+        demo_fb_ls(snapshot, path)
+    }
+
+    fn fb_edit_job(&self, f: &fb::JobForm) -> Result<fb::JobRow, String> {
+        std::thread::sleep(self.delay);
+        if let Some(p) = fb::job_form_problem(f) {
+            return Err(p);
+        }
+        // Made up: nothing is saved.
+        let mut r = demo_fb_jobs()
+            .into_iter()
+            .find(|r| r.name == f.name)
+            .ok_or_else(|| format!("no backup job '{}'", f.name))?;
+        r.repo = f.repo.display().to_string();
+        r.sources = f.paths.iter().map(|p| p.display().to_string()).collect();
+        r.exclude = fb::clean_patterns(&f.exclude);
+        r.keep = f.keep;
+        Ok(r)
+    }
+
+    fn fb_set_keep(&self, job: &str, keep: Option<fb::Policy>) -> Result<fb::JobRow, String> {
+        std::thread::sleep(self.delay);
+        let mut r = demo_fb_jobs()
+            .into_iter()
+            .find(|r| r.name == job)
+            .ok_or_else(|| format!("no backup job '{job}'"))?;
+        r.keep = keep.filter(|p| !p.is_empty());
+        Ok(r)
+    }
+
+    fn fb_delete_job(&self, job: &str) -> Result<fb::Deleted, String> {
+        std::thread::sleep(self.delay);
+        // Made up: nothing is deleted, and never a repository.
+        let r = demo_fb_jobs()
+            .into_iter()
+            .find(|r| r.name == job)
+            .ok_or_else(|| format!("no backup job '{job}'"))?;
+        Ok(fb::Deleted {
+            job: r.name,
+            repo: r.repo,
+            timer_removed: r.schedule_installed,
         })
     }
 
@@ -1222,7 +1273,73 @@ fn demo_fb_job(
             monthly: 12,
             ..fb::Policy::default()
         }),
+        exclude: if name == "photos" {
+            vec!["*.tmp".into(), ".thumbnails/".into()]
+        } else {
+            Vec::new()
+        },
     }
+}
+
+/// A made-up folder of a snapshot: two backed-up folders at the top, a few
+/// years of pictures; the incomplete snapshot has two damaged files.
+pub fn demo_fb_ls(snapshot: &str, path: &str) -> Result<Vec<fb::SnapEntry>, String> {
+    let damaged = snapshot.starts_with(&format!("{:08x}", 0x3fa2_19c0u32 + 7919));
+    let dir = |p: &str| fb::SnapEntry {
+        path: p.into(),
+        name: p.rsplit('/').next().unwrap_or(p).into(),
+        dir: true,
+        kind: "dir",
+        size: 0,
+        mtime: "2026-12-20T09:14:02Z".into(),
+        unreadable_bytes: 0,
+        error: None,
+    };
+    let file = |p: &str, size: u64, bad: u64| fb::SnapEntry {
+        dir: false,
+        kind: "file",
+        size,
+        unreadable_bytes: bad,
+        ..dir(p)
+    };
+    let path = path.trim_matches('/');
+    let v = match path {
+        "" => vec![dir("Pictures"), dir("Family")],
+        "Pictures" => vec![
+            dir("Pictures/2024"),
+            dir("Pictures/2025"),
+            file("Pictures/cover.png", 412_330, 0),
+        ],
+        "Pictures/2024" => (1..=12)
+            .map(|i| {
+                file(
+                    &format!("Pictures/2024/garden-{i:02}.jpg"),
+                    2_400_000 + i * 1000,
+                    0,
+                )
+            })
+            .collect(),
+        "Pictures/2025" => (1..=8)
+            .map(|i| {
+                let bad = match (damaged, i) {
+                    (true, 4) => 262_144,
+                    (true, 5) => 65_536,
+                    _ => 0,
+                };
+                file(
+                    &format!("Pictures/2025/beach-{i:02}.jpg"),
+                    3_100_000 + i * 1000,
+                    bad,
+                )
+            })
+            .collect(),
+        "Family" => vec![
+            file("Family/birthday.mp4", 734_003_200, 0),
+            file("Family/wedding.mp4", 1_203_334_144, 0),
+        ],
+        p => return Err(format!("{p}: not in the snapshot")),
+    };
+    Ok(v)
 }
 
 /// The made-up backup jobs, one in every health state.
@@ -1378,7 +1495,35 @@ pub fn demo_fb_ran(job: &str, finished: bool) -> fb::Ran {
 
 /// A made-up restore: the incomplete snapshot gives back two files with
 /// lost parts.
-pub fn demo_fb_restored(_repo: &Path, snapshot: &str, target: &Path) -> fb::Restored {
+pub fn demo_fb_restored(
+    _repo: &Path,
+    snapshot: &str,
+    paths: &[String],
+    target: &Path,
+) -> fb::Restored {
+    if let Some(p) = paths.first() {
+        // One item: what the browser listed for it.
+        let (files, bytes) = demo_fb_ls(snapshot, &crate::fbackup::parent_path(p))
+            .ok()
+            .and_then(|v| v.into_iter().find(|e| &e.path == p))
+            .map(|e| {
+                if e.dir {
+                    let inner = demo_fb_ls(snapshot, p).unwrap_or_default();
+                    (inner.len() as u64, inner.iter().map(|e| e.size).sum())
+                } else {
+                    (1, e.size)
+                }
+            })
+            .unwrap_or((0, 0));
+        return fb::Restored {
+            target: target.to_owned(),
+            files,
+            dirs: 1,
+            bytes,
+            files_intact: files,
+            ..fb::Restored::default()
+        };
+    }
     let mut r = fb::Restored {
         target: target.to_owned(),
         files: 1_843,

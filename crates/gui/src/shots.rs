@@ -164,6 +164,16 @@ pub const STATES: &[(&str, Setup)] = &[
     ("fbackup-check", crate::pages::shots_c::fbackup_check),
     ("fbackup-prune", crate::pages::shots_c::fbackup_prune),
     ("fbackup-new", crate::pages::shots_c::fbackup_new),
+    ("fbackup-browse", crate::pages::shots_c::fbackup_browse),
+    ("fbackup-edit", crate::pages::shots_c::fbackup_edit),
+    ("fbackup-delete", crate::pages::shots_c::fbackup_delete),
+    // Phase 4a: parity with the GTK app.
+    ("library-map", crate::pages::shots_p::library_map),
+    ("library-presets", crate::pages::shots_p::library_presets),
+    ("library-notes", crate::pages::shots_p::library_notes),
+    ("library-service", crate::pages::shots_p::library_service),
+    ("audio-choose", crate::pages::shots_p::audio_choose),
+    ("files-marked", crate::pages::shots_p::files_marked),
     // ==== fbackup (end) ====
 ];
 

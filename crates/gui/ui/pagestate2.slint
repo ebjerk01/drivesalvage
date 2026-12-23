@@ -151,6 +151,13 @@ export global FilesState {
     in-out property <string> copy-hint;
     in-out property <bool> has-copy;
     in-out property <[Stat]> copy-stats;
+    // Marked rows and the selected photo's preview.
+    in-out property <string> copy-text: "Copy selected";
+    in-out property <int> marks;
+    in-out property <bool> has-preview;
+    in-out property <bool> preview-loading;
+    in-out property <image> preview;
+    in-out property <string> preview-caption;
     callback set-mode(int);
     callback choose-image();
     callback choose-map();
@@ -172,6 +179,8 @@ export global FilesState {
     callback copy-selected();
     callback copy-all();
     callback open-out();
+    callback mark(int);
+    callback clear-marks();
 }
 
 export global ImagesState {
@@ -297,4 +306,6 @@ export global DiagnoseState {
     callback choose-reports();
     callback next();
     callback refresh();
+    // The report was put on the clipboard.
+    callback copied();
 }

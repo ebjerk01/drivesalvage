@@ -111,6 +111,15 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
         }
     });
     s.on_lookup_names(on(names));
+    let w = Rc::downgrade(app);
+    s.on_choose_release(move |i| {
+        if let Some(app) = w.upgrade() {
+            // 0 is "keep the CD-TEXT names" in the chooser.
+            if i > 0 {
+                choose_release(&app, (i - 1) as usize);
+            }
+        }
+    });
     s.on_choose_folder(on(|app| {
         app.pick_folder("Choose the folder for audio rips", |app, p| {
             set_folder(app, p)
@@ -253,6 +262,25 @@ fn read(app: &App, node: PathBuf) {
     );
 }
 
+/// Choose one of several MusicBrainz matches (from 0): its names.
+pub fn choose_release(app: &App, i: usize) {
+    let Some((node, n)) = app.pages.audio.state.borrow_mut().ask_release(i) else {
+        return;
+    };
+    let b = app.backend.clone();
+    let dev = node.clone();
+    background(
+        app,
+        "musicbrainz",
+        move || b.audio_names(&dev, Some(&n)),
+        move |app, r| {
+            app.pages.audio.state.borrow_mut().set_names(&node, r);
+            render(app);
+        },
+    );
+    render(app);
+}
+
 /// Ask MusicBrainz (only when the user turned it on).
 fn names(app: &App) {
     let Some(node) = app.pages.audio.state.borrow_mut().ask_names() else {
@@ -263,7 +291,7 @@ fn names(app: &App) {
     background(
         app,
         "musicbrainz",
-        move || b.audio_names(&n),
+        move || b.audio_names(&n, None),
         move |app, r| {
             app.pages.audio.state.borrow_mut().set_names(&node, r);
             render(app);
@@ -488,6 +516,10 @@ pub fn render(app: &App) {
     s.set_format(if st.flac { 0 } else { 1 });
     s.set_accuraterip(st.accuraterip);
     s.set_musicbrainz(st.musicbrainz);
+    let mut c = vec![ss("Choose a release…")];
+    c.extend(st.candidates.iter().map(ss));
+    s.set_candidates(ModelRc::new(VecModel::from(c)));
+    s.set_release(st.release.map_or(0, |i| i as i32 + 1));
     s.set_naming(st.naming);
     s.set_folder(ss(st
         .folder

@@ -490,14 +490,29 @@ when the disc is removed or the power goes off.
   `--drive-retries`:
 
   ```sh
-  sudo drivesalvage optical read /dev/sr0 --project photos-2009.dsr \
+  drivesalvage optical read /dev/sr0 --project photos-2009.dsr \
       --allow-drive-state --read-speed max --retry-speed min --drive-retries 5
   ```
 
-This needs root (or the CAP_SYS_RAWIO capability). Without it the read is
-refused before it starts. Note that it has only been tested on the virtual
-drive so far, not yet on a real drive. If you run the command with `sudo`, the
-files it creates belong to root.
+Note that it has only been tested on the virtual drive so far, not yet on a
+real drive.
+
+#### Drive speed and retries without sudo
+
+Linux lets only root (the CAP_SYS_RAWIO capability) send these commands.
+You do not need to run drivesalvage as root for them: run it as yourself, and
+when the read starts the desktop asks once for an administrator password
+(polkit). A small separate program, `drivesalvage-helper`, then sends only
+the speed and retry commands to the drive you chose; the read and every file
+it writes stay yours.
+
+- The dialog names the drive. The password is remembered for a few minutes.
+- If drivesalvage quits early or crashes, the helper restores the drive on
+  its own.
+- Over SSH or from a session that is not the active one at the computer,
+  polkit says no. Use `sudo` there; the files it creates then belong to root.
+- The helper logs every command it sends: `journalctl -t drivesalvage-helper`.
+- Details and error messages: [HELPER.md](HELPER.md).
 
 ### What to expect
 
@@ -1092,7 +1107,9 @@ The full policy: [SAFETY.md](SAFETY.md).
 - Check with `ls -l /dev/sr0 /dev/sg*` and `getfacl /dev/sr0`.
 - Hard disks (`/dev/sdX`, `/dev/nvme…`) are *not* covered by the rules. Use
   `sudo`.
-- `--allow-drive-state` needs root even when normal reads work.
+- `--allow-drive-state` needs root, or the polkit prompt of
+  `drivesalvage-helper` at the desktop
+  ([Drive speed and retries without sudo](#drive-speed-and-retries-without-sudo)).
 
 ### The disc is not detected
 

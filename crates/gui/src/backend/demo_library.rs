@@ -435,3 +435,44 @@ pub fn demo_check() -> (bool, String, String) {
             .into(),
     )
 }
+
+/// A made-up background service: watching two drives, a batch on the
+/// first, intake on. Only the page's tests and screenshots use it.
+pub fn demo_service() -> drivesalvage_appcore::service_client::Status {
+    drivesalvage_appcore::service_client::parse_status(&json!({
+        "library": DEMO_LIBRARY,
+        "intake": "on",
+        "drives": [
+            {"path": "/dev/sr1", "model": "DSTEST Virtual", "state": "working",
+             "disc": "HOLIDAY_2024", "step": "Reading, pass 1", "progress": [812_000, 2_001_000, 12],
+             "discs": 3, "last": "PHOTOS_2008: complete"},
+            {"path": "/dev/sr2", "model": "DSTEST Virtual", "state": "waiting",
+             "step": "Waiting for a disc", "discs": 0},
+        ],
+        "batch": {"job": "app-demo", "batch": "Box 3", "drives": ["/dev/sr1"], "stopping": false},
+        "queue": [],
+    }))
+}
+
+/// The live map of a made-up one-drive batch: a fresh map of a DVD, then
+/// reads in steps with a damaged stretch.
+pub fn demo_batch_map() -> Vec<crate::backend::pages_b::JobEvent> {
+    use crate::backend::pages_b::JobEvent;
+    use crate::map::{Cell, SectorMap};
+    let total = 2_001_000u64;
+    let mut v = vec![JobEvent::MapReset(SectorMap::new(0..total, 2048))];
+    let step = total / 20;
+    for i in 0..9u64 {
+        let (a, b) = (i * step, (i + 1) * step);
+        if i == 6 {
+            v.push(JobEvent::Map(vec![
+                (a..a + step / 3, Cell::Good),
+                (a + step / 3..a + step / 2, Cell::Bad),
+                (a + step / 2..b, Cell::Good),
+            ]));
+        } else {
+            v.push(JobEvent::Map(vec![(a..b, Cell::Good)]));
+        }
+    }
+    v
+}

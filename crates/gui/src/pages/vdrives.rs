@@ -213,6 +213,14 @@ fn act(app: &App, a: Option<VdAction>) {
     render(app);
 }
 
+/// Every two seconds while the page is shown: list the drives again (a
+/// program may have ejected or changed a disc), unless an action runs.
+pub fn tick(app: &App) {
+    if app.pages.vdrives.state.borrow().busy.is_none() {
+        refresh(app);
+    }
+}
+
 /// Nothing runs long here: each answer comes back at once.
 pub fn ask_stop(_app: &App) {}
 

@@ -73,8 +73,9 @@ scripts/third-party.sh --check
 
 # 1. Binaries. The commit is read at compile time (option_env!), and cargo
 #    rebuilds when it changes.
-cargo build --release --locked -p drivesalvage -p drivesalvage-ui
+cargo build --release --locked -p drivesalvage -p drivesalvage-ui -p drivesalvage-helper
 "$target/release/drivesalvage" --version
+"$target/release/drivesalvage-helper" --version
 
 # 2. Man pages from the binary's own help text; the upstream changelog under
 #    the name Debian policy expects.
@@ -98,6 +99,11 @@ if (( checks )); then
     "$stage/usr/share/metainfo/org.drivesalvage.Backup.metainfo.xml"
   appstreamcli validate-tree --no-net "$stage"
   udevadm verify --resolve-names=never "$stage/usr/lib/udev/rules.d/70-drivesalvage.rules"
+  # The polkit action: well-formed, and naming the installed helper.
+  policy="$stage/usr/share/polkit-1/actions/org.drivesalvage.drive-state.policy"
+  python3 -c 'import sys, xml.etree.ElementTree as E; E.parse(sys.argv[1])' "$policy"
+  grep -q '>/usr/libexec/drivesalvage/drivesalvage-helper<' "$policy"
+  test -x "$stage/usr/libexec/drivesalvage/drivesalvage-helper"
   for page in drivesalvage drivesalvage-ui; do
     warn=$(LC_ALL=C.UTF-8 MANROFFSEQ='' MANWIDTH=80 \
       man --warnings -E UTF-8 -l -Tutf8 -Z "$stage/usr/share/man/man1/$page.1.gz" 2>&1 >/dev/null || true)

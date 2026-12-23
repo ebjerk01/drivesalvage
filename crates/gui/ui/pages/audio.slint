@@ -54,6 +54,13 @@ component DiscPanel inherits Panel {
         accessible-role: AccessibleRole.text;
         accessible-live-region: polite;
     }
+    if AudioState.candidates.length > 1: Chooser {
+        label: "MusicBrainz release";
+        options: AudioState.candidates;
+        current <=> AudioState.release;
+        enabled: !AudioState.naming && AudioState.options-enabled;
+        chosen(i) => { AudioState.choose-release(i); }
+    }
     HorizontalLayout {
         spacing: Theme.s2;
         Button {

@@ -70,6 +70,12 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
     s.set_starts(strings(STARTS.iter().map(|s| s.to_string())));
     s.set_splits(strings(Split::ALL.iter().map(|s| s.label().to_string())));
     s.on_refresh(with(app, refresh));
+    s.on_copied(with(app, |app| {
+        app.toast(&crate::backup::Notice {
+            text: "Commands copied".into(),
+            tone: crate::backup::Tone::Neutral,
+        })
+    }));
     s.on_control(with_i(app, |app, i| {
         if let Some(t) = Transport::ALL.get(i.max(0) as usize) {
             control(app, *t);

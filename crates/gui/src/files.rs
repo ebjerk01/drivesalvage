@@ -10,12 +10,12 @@
 //! feature set follows the GTK app's Files page.
 #![forbid(unsafe_code)]
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use drivesalvage_appcore::diskfiles::{self, Copied, Pick, Scanned, State, SEARCH_MAX};
-use drivesalvage_appcore::sources::{Detected, PoolView, Source, ZfsTarget};
+use drivesalvage_appcore::sources::{minimal, Detected, PoolView, Source, ZfsTarget};
 
 use crate::backend::pages_b::JobEvent;
 use crate::backup::Tone;
@@ -88,6 +88,19 @@ pub struct Row {
     pub tone: Tone,
     pub size: String,
     pub detail: String,
+    /// Marked for copying (Space).
+    pub marked: bool,
+}
+
+/// The preview of the selected photo.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Preview {
+    pub node: usize,
+    pub name: String,
+    pub size: String,
+    pub loading: bool,
+    /// The PNG; `None` while loading or when it could not be made.
+    pub png: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -123,6 +136,9 @@ pub struct Files {
     /// The output folder was chosen by the user (not the default).
     pub out_chosen: bool,
     pub copied: Option<Copied>,
+    /// Marked rows (tree nodes) to copy together.
+    pub marked: BTreeSet<usize>,
+    pub preview: Option<Preview>,
 }
 
 fn file_name(p: &Path) -> String {
@@ -447,6 +463,8 @@ impl Files {
                     self.expanded.extend(s.tree.roots.iter().copied());
                 }
                 self.current = 0;
+                self.marked.clear();
+                self.preview = None;
                 self.scanned = Some((src, Arc::new(s)));
                 self.reflow();
             }
@@ -581,9 +599,79 @@ impl Files {
                         n.size.map(human::bytes).unwrap_or_default()
                     },
                     detail,
+                    marked: self.marked.contains(&i),
                 }
             })
             .collect()
+    }
+
+    /// Space: mark or unmark row `row` for copying.
+    pub fn mark(&mut self, row: usize) -> bool {
+        let Some(&(i, _)) = self.flat.get(row) else {
+            return false;
+        };
+        if self.busy() {
+            return false;
+        }
+        if !self.marked.remove(&i) {
+            self.marked.insert(i);
+        }
+        true
+    }
+
+    pub fn clear_marks(&mut self) {
+        self.marked.clear();
+    }
+
+    /// "Copy 3 marked" or "Copy selected".
+    pub fn copy_text(&self) -> String {
+        match self.marked.len() {
+            0 => "Copy selected".into(),
+            n => format!("Copy {n} marked"),
+        }
+    }
+
+    /// The photo to preview now: the selected row, an intact photo of a
+    /// disk image.
+    fn preview_node(&self) -> Option<usize> {
+        let (src, s) = self.scanned.as_ref()?;
+        if !matches!(src, Source::Image { .. }) {
+            return None;
+        }
+        let (i, _) = *self.flat.get(self.current)?;
+        let n = s.tree.nodes.get(i)?;
+        (n.is_photo() && matches!(n.state, State::Intact | State::Good)).then_some(i)
+    }
+
+    /// Ask for the selected photo's preview when the selection changed:
+    /// (source, scan, node).
+    pub fn preview_request(&mut self) -> Option<(Source, Arc<Scanned>, usize)> {
+        let Some(i) = self.preview_node() else {
+            self.preview = None;
+            return None;
+        };
+        if self.preview.as_ref().is_some_and(|p| p.node == i) {
+            return None;
+        }
+        let (src, s) = self.scanned.clone()?;
+        let n = &s.tree.nodes[i];
+        self.preview = Some(Preview {
+            node: i,
+            name: n.name.clone(),
+            size: n.size.map(human::bytes).unwrap_or_default(),
+            loading: true,
+            png: None,
+        });
+        Some((src, s, i))
+    }
+
+    /// The preview of node `node` arrived (ignored when the selection moved
+    /// on).
+    pub fn preview_done(&mut self, node: usize, r: Result<Vec<u8>, String>) {
+        if let Some(p) = self.preview.as_mut().filter(|p| p.node == node) {
+            p.loading = false;
+            p.png = r.ok();
+        }
     }
 
     pub fn set_current(&mut self, row: usize) {
@@ -598,6 +686,28 @@ impl Files {
 
     /// "Selected: /DCIM/IMG_0001.JPG (Damaged — parts could not be read)".
     pub fn selection_text(&self) -> String {
+        if !self.marked.is_empty() {
+            let Some(s) = self.tree() else {
+                return String::new();
+            };
+            let folders = self
+                .marked
+                .iter()
+                .filter(|&&i| s.tree.nodes.get(i).is_some_and(|n| n.dir))
+                .count();
+            let files = self.marked.len() - folders;
+            let mut parts = Vec::new();
+            if files > 0 {
+                parts.push(human::plural(files as u64, "file", "files"));
+            }
+            if folders > 0 {
+                parts.push(human::plural(folders as u64, "folder", "folders"));
+            }
+            return format!(
+                "Marked: {} (Space marks or unmarks a row)",
+                parts.join(" and ")
+            );
+        }
         match self.selected() {
             Some(n) if n.state == State::Volume => {
                 format!("Selected: {} (everything on it)", n.name)
@@ -658,6 +768,15 @@ impl Files {
                 .iter()
                 .map(|&r| Pick::of(&s.tree.nodes[r]))
                 .collect()
+        } else if !self.marked.is_empty() {
+            minimal(
+                &self
+                    .marked
+                    .iter()
+                    .filter_map(|&i| s.tree.nodes.get(i))
+                    .map(Pick::of)
+                    .collect::<Vec<_>>(),
+            )
         } else {
             vec![Pick::of(self.selected()?)]
         };
@@ -815,6 +934,45 @@ impl Files {
     }
 }
 
+/// A PNG as RGBA pixels: (width, height, pixels); `None` when it does not
+/// decode or is unreasonably large.
+pub fn png_rgba(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut d = ::png::Decoder::new(std::io::Cursor::new(png));
+    d.set_transformations(::png::Transformations::EXPAND | ::png::Transformations::STRIP_16);
+    let mut r = d.read_info().ok()?;
+    let (w, h) = (r.info().width, r.info().height);
+    if w == 0 || h == 0 || w > 4096 || h > 4096 {
+        return None;
+    }
+    let mut buf = vec![0; r.output_buffer_size()?];
+    let info = r.next_frame(&mut buf).ok()?;
+    let src = &buf[..info.line_size * h as usize];
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for row in src.chunks(info.line_size) {
+        let px = row;
+        match info.color_type {
+            ::png::ColorType::Rgba => out.extend_from_slice(&px[..w as usize * 4]),
+            ::png::ColorType::Rgb => {
+                for c in px[..w as usize * 3].chunks(3) {
+                    out.extend_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+            }
+            ::png::ColorType::GrayscaleAlpha => {
+                for c in px[..w as usize * 2].chunks(2) {
+                    out.extend_from_slice(&[c[0], c[0], c[0], c[1]]);
+                }
+            }
+            ::png::ColorType::Grayscale => {
+                for &g in &px[..w as usize] {
+                    out.extend_from_slice(&[g, g, g, 255]);
+                }
+            }
+            ::png::ColorType::Indexed => return None,
+        }
+    }
+    Some((w, h, out))
+}
+
 /// `2024-05-01T10:11:12Z` → `2024-05-01 10:11`.
 fn mtime(s: &str) -> String {
     s.replace('T', " ").chars().take(16).collect()
@@ -922,6 +1080,82 @@ mod tests {
         assert!(f.out.is_none(), "a new folder next time");
         let (_, _, picks, _) = f.copy(true, "/x".into()).unwrap();
         assert_eq!(picks[0].path, "/");
+    }
+
+    #[test]
+    fn marks_copy_together_and_photos_preview() {
+        let mut f = Files::default();
+        f.set_image("/img/disk.img".into());
+        f.set_detected(Path::new("/img/disk.img"), Detected::Raw, None);
+        let (src, _) = f.scan().unwrap();
+        f.scanned(
+            src,
+            Ok(scan_of(vec![
+                item("/DCIM", true, State::Intact, false),
+                item("/DCIM/a.jpg", false, State::Intact, false),
+                item("/DCIM/b.jpg", false, State::Damaged, false),
+                item("/notes.txt", false, State::Intact, false),
+            ])),
+        );
+        f.toggle(1);
+        // volume, DCIM, a.jpg, b.jpg, notes.txt
+        assert_eq!(f.len(), 5);
+        assert_eq!(f.copy_text(), "Copy selected");
+        // The volume row has no preview.
+        assert!(f.preview_request().is_none());
+        f.set_current(2);
+        let (_, _, node) = f.preview_request().unwrap();
+        assert!(f.preview.as_ref().unwrap().loading);
+        assert!(f.preview_request().is_none(), "asked once");
+        f.preview_done(node, Ok(vec![1, 2, 3]));
+        assert_eq!(
+            f.preview.as_ref().unwrap().png.as_deref(),
+            Some(&[1u8, 2, 3][..])
+        );
+        // A damaged photo and a text file: none.
+        f.set_current(3);
+        assert!(f.preview_request().is_none());
+        assert!(f.preview.is_none());
+        f.preview_done(node, Ok(vec![9]));
+        assert!(f.preview.is_none(), "late answers are dropped");
+        // Mark a.jpg, notes.txt and DCIM: a.jpg is inside DCIM.
+        assert!(f.mark(2));
+        assert!(f.mark(4));
+        assert!(f.mark(1));
+        assert!(!f.mark(99));
+        assert_eq!(f.copy_text(), "Copy 3 marked");
+        assert!(f.rows(0, 5)[2].marked);
+        assert!(!f.rows(0, 5)[3].marked);
+        assert_eq!(
+            f.selection_text(),
+            "Marked: 2 files and 1 folder (Space marks or unmarks a row)"
+        );
+        let (_, _, picks, _) = f.copy(false, "/out".into()).unwrap();
+        let mut paths: Vec<_> = picks.iter().map(|p| p.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, ["/DCIM", "/notes.txt"]);
+        assert!(!f.mark(2), "not while copying");
+        f.copy_done(Ok(Copied::default()));
+        f.mark(1);
+        assert_eq!(f.copy_text(), "Copy 2 marked");
+        f.clear_marks();
+        assert_eq!(f.copy_text(), "Copy selected");
+    }
+
+    #[test]
+    fn png_decodes_to_rgba() {
+        let mut png = Vec::new();
+        {
+            let mut e = ::png::Encoder::new(&mut png, 2, 1);
+            e.set_color(::png::ColorType::Rgb);
+            e.set_depth(::png::BitDepth::Eight);
+            let mut w = e.write_header().unwrap();
+            w.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+        }
+        let (w, h, px) = png_rgba(&png).unwrap();
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(px, [255, 0, 0, 255, 0, 0, 255, 255]);
+        assert!(png_rgba(b"not a png").is_none());
     }
 
     #[test]

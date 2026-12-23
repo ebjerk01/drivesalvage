@@ -55,6 +55,24 @@ export component ReportText {
     }
 }
 
+// Puts `text` on the clipboard with `copy()`: an invisible read-only text
+// input does it (Slint's Rust API has no clipboard).
+export component ClipCopy {
+    in property <string> text;
+    width: 0px;
+    height: 0px;
+    clip := TextInput {
+        text: root.text;
+        read-only: true;
+        visible: false;
+    }
+    public function copy() {
+        clip.select-all();
+        clip.copy();
+        clip.clear-selection();
+    }
+}
+
 export component CheckList {
     in property <[CheckView]> rows;
     in property <string> empty-text;

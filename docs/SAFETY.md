@@ -169,9 +169,12 @@ Restore guarantees (`crates/cli/src/optical/drivestate.rs`):
 - A failed restore prints a WARNING and makes the exit status non-zero.
 - A second Ctrl-C quits without a restore. Both settings are volatile: the drive
   returns to its defaults at power-off, the speed also when the disc is removed.
-- On Linux the kernel's SG_IO filter is expected to refuse these commands on the
-  read-only descriptor for a user without CAP_SYS_RAWIO (unverified); the error
-  says so. The device is never reopened for writing.
+- On Linux the kernel's SG_IO filter refuses these commands on the read-only
+  descriptor for a user without CAP_SYS_RAWIO (EPERM; observed on Linux 7.0
+  with a vhba drive's sg node by a user with read-write access to it). The
+  device is never reopened for writing. Without the capability the commands go
+  through `drivesalvage-helper` (next section); as root they are sent
+  directly, as before.
 
 ### Real-drive checklist (not yet run)
 
@@ -204,6 +207,166 @@ then a DVD; root (or CAP_SYS_RAWIO):
    restored with RDD.
 9. Keep the JSON reports and the identify diffs in the case log; record the
    drive model and firmware in the hardware notes.
+
+## Privileged helper (`drivesalvage-helper`)
+
+drivesalvage never runs as root for drive settings. Without CAP_SYS_RAWIO,
+`optical read --allow-drive-state` and the app start `drivesalvage-helper`
+through polkit (`pkexec`, action `org.drivesalvage.drive-state`:
+`auth_admin_keep` for the active local session, `no` for inactive and remote
+sessions). The helper is the only code of drivesalvage that runs with
+privilege. User documentation: [HELPER.md](HELPER.md).
+
+Design choice: **pkexec**, not a D-Bus-activated system service. The helper
+lives exactly as long as one client session, its channel is the stdin/stdout
+pair pkexec passes through (pkexec closes every other descriptor), the
+client's death closes that channel and so triggers the restore, and there is
+no system bus name, bus policy or resident daemon to attack. The polkit
+dialog shows `$(command_line)`, which names the drive.
+
+What the helper does (`crates/helper`, `#![forbid(unsafe_code)]`):
+
+- **Binds drives at start**, from its command line only: a path that is
+  lexically inside `/dev/` (absolute, no `.` or `..`), whose symlinks are
+  followed one name at a time, only while each target stays inside `/dev`
+  and only through directories owned by root and writable by no one else
+  (so `/dev/cdrom` works, `/dev/shm` and `/dev/mqueue` are never entered,
+  and nobody but root can swap a link while the helper, still root at this
+  point, follows it; it never looks outside `/dev`, and every failure gives
+  the same message, so it reveals nothing about other files); it must end at
+  `/dev/srN` or `/dev/sgN` (an `srN` is mapped to its `sgN` through sysfs),
+  opened read-only and non-blocking; a character device of the SCSI generic major
+  (21); SCSI peripheral type 04h or 05h in sysfs **and** in INQUIRY; INQUIRY
+  vendor and product equal to the `--model` the client gave. Block disks
+  (`sd*`, `nvme*` and other disk names, or type 00h/07h/0Eh), tape drives
+  (type 01h, not yet) and everything else are refused before any command;
+  the type is checked from stat and sysfs before the open and again from the
+  opened descriptor. One drive is bound once: a second `--device` with the
+  same sg node, sysfs device or vendor, product and serial number (an `srN`
+  and its `sgN`, say) is refused, so there is never more than one record of
+  what to restore. The identity kept: sg node, sysfs device path, type,
+  vendor, product and unit serial number (VPD 80h).
+- **Accepts four requests** (framed, strictly decoded, at most 128 bytes):
+  Hello (protocol version), SET CD SPEED / SET STREAMING (a CDB and at most
+  64 bytes of data), a Read Retry Count, Restore. A malformed frame ends the
+  session (after the restore).
+- **Checks each request itself**, in this order, before any I/O: Hello came
+  first; the device number is bound and not disabled; the session's policy
+  (from the command line) **and** the request's policy are drive-state; the
+  opcode is SET CD SPEED or SET STREAMING and the allow-list validates the
+  whole CDB and parameter list under that policy
+  (`drivesalvage_transport::helper::validate_drive_state`, the validator the
+  client's transport uses); for a Read Retry Count, the MODE SELECT policy
+  check. Then the identity is observed again (fstat of the open descriptor,
+  `/sys/dev/char/21:N`, INQUIRY, VPD 80h); any difference disables the drive
+  for the rest of the session. Only then the command goes through the sealed
+  `Transport`, which checks the allow-list again.
+- **Never forwards MODE SELECT.** For a Read Retry Count the transport in the
+  helper reads page 01h and its changeable mask itself and builds the only
+  MODE SELECT the allow-list permits (the current page with byte 3 changed,
+  SP = 0).
+- **Restores** what it changed: it keeps page 01h from before its first
+  change and notes a non-default speed; when the channel closes (client
+  finished, crashed or was killed), on SIGTERM, on a protocol violation, or
+  when asked, it returns the speed to the drive's default and the Read Retry
+  Count to the original, verifies page 01h (the primitives of `optical
+  read`'s restore, `crates/transport/src/drivestate.rs`), but only after the
+  identity check passes: a swapped drive gets nothing. With nothing changed it
+  exits after an idle timeout (default 5 minutes). A panic while serving is
+  caught and the restore still runs (exit status 1).
+- **Cannot be starved** by its client: stdin and stdout must be two pipes
+  or sockets; at most two requests are read ahead (the reader, and so the
+  client, waits when the queue is full); SIGTERM is a flag checked before
+  every request; stdout is non-blocking and a reply the client has not
+  taken within 15 seconds counts as the client being gone, and the session
+  ends with the restore. The log sockets are non-blocking too (an entry a
+  flooded journal cannot take goes to stderr). The helper is built with
+  unwinding (a `panic = "abort"` build does not compile), and a panic while
+  restoring one drive does not skip the others.
+- **Logs** every command sent (name, CDB and data bytes, result), every
+  refusal and every restore to the journal, syslog identifier
+  `drivesalvage-helper`, facility authpriv, with the polkit subject's uid
+  (`PKEXEC_UID`, for the log only). An entry equal to the one before is
+  counted instead of repeated, and routine entries (commands, refusals,
+  restores the client asked for that worked) are limited to 60 per 30
+  seconds with the number held back logged, so a flood cannot trip
+  journald's rate limit; failed restores, the end-of-session restores and
+  the session's last entry are always written.
+- **Hardening**, applied after the drives are opened and before the first
+  request is read: the environment cleared and PATH fixed (it never executes
+  anything); umask 077; a new session with the terminal signals blocked (a
+  Ctrl-C in the client's terminal cannot kill it before the restore; only
+  SIGTERM ends it, after the restore); every capability dropped except
+  CAP_SYS_RAWIO (bounding, permitted, effective, inheritable, ambient);
+  no_new_privs; Landlock (only `/sys` may be read; no writes, no other
+  reads, no execution, no TCP); a seccomp filter (an allow-list of system
+  calls: `open`/`openat` only read-only and without O_CREAT, O_TRUNC,
+  O_APPEND or O_TMPFILE, `sendto` only without an address, which leaves only
+  the log socket connected at start, `tgkill` only within the helper,
+  `ioctl` only with SG_IO; no `socket`, `connect`, `sendmsg`, `execve` or
+  `kill`; everything else EPERM rather than a kill, so a missed system call
+  cannot prevent the restore). The two layers overlap: seccomp alone already
+  rules out writes, new connections and execution; Landlock limits what a
+  read-only open can reach. The helper refuses to start when the kernel
+  does not enforce Landlock at all (not built in, or missing from `lsm=`);
+  drive settings then need drivesalvage to run as root, as before the
+  helper. On kernels older than 6.10 Landlock enforces the file rules but
+  not every right of its ABI v5 ruleset: truncate (before 6.2), TCP bind
+  and connect (before 6.7) and device ioctls (before 6.10) are then left to
+  seccomp, which does not permit `truncate`, `socket` or any ioctl but
+  SG_IO. The helper verifies the result in `/proc/self/status` (opened
+  before Landlock) and refuses to serve unless CapEff = CapPrm = CapBnd =
+  CAP_SYS_RAWIO, NoNewPrivs = 1 and Seccomp = 2. It stays uid 0 rather than
+  switching to the user's uid: as the user's uid the user could ptrace it
+  or SIGKILL it before a restore. drivesalvage starts it as
+  `/usr/bin/pkexec` by absolute path; the `DRIVESALVAGE_HELPER` launcher
+  override exists in debug builds only.
+
+### Threat model
+
+A malicious **unprivileged client** (any program running as the user, in the
+active local session, within the polkit `auth_admin_keep` window or after the
+administrator authenticated) **can**:
+
+- start the helper for any optical drive it names correctly, and change that
+  drive's read speed (any value SET CD SPEED / SET STREAMING can express,
+  write speed fields excluded) and its Read Retry Count (within the bits the
+  drive reports as changeable) until the session ends;
+- keep those settings in place while it lives, or kill the helper's client
+  side at any time (which restores them);
+- make the helper send allow-listed reads to the bound drive (INQUIRY, VPD
+  80h, MODE SENSE page 01h, as part of its checks).
+
+It **cannot**, through the helper:
+
+- send any other command, any CDB field outside the allow-list, a MODE SELECT
+  of its own (any other page, SP = 1, other bytes of page 01h), or any write,
+  format, blank, eject, firmware or vendor command;
+- reach a block disk, a tape drive, a USB stick or any non-optical device, or
+  a drive other than the ones bound at start; a drive swapped under the same
+  node is refused and not restored;
+- make the helper open, read or write a file, execute a program, open a
+  network connection, or gain a capability other than CAP_SYS_RAWIO (and that
+  only inside the helper, behind the request checks); or learn through the
+  helper whether a file outside `/dev` exists;
+- bind one drive twice, so that two restores undo each other;
+- keep the helper from restoring by flooding it with requests, by not
+  reading its replies, or by making it panic;
+- show a lookalike authorization prompt through PATH or the environment
+  (pkexec is run by absolute path; release builds ignore
+  `DRIVESALVAGE_HELPER`);
+- change anything persistent: SP = 0 always; both settings are volatile and
+  the drive drops them at power-off (the speed also when the medium is
+  removed).
+
+Residual risks: a drive firmware bug triggered by a valid SET STREAMING /
+SET CD SPEED / MODE SELECT page 01h value (the same exposure as root running
+`optical read --allow-drive-state`); polkit's `auth_admin_keep` lets any
+process of the same session start the helper without a new prompt for a few
+minutes (polkit's design); a root process can still SIGKILL the helper, in
+which case the drive keeps the settings until power-off or medium removal.
+The protocol parsers are covered by round-trip, malformed-input and
+deterministic fuzz tests (`crates/transport/src/helper/tests.rs`).
 
 ## Audio ripping (`audio`)
 

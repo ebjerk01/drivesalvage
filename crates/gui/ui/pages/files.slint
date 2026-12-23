@@ -150,10 +150,12 @@ component CopyPanel inherits Panel {
     HorizontalLayout {
         spacing: Theme.s2;
         Button {
-            text: "Copy selected";
+            text: FilesState.copy-text;
             horizontal-stretch: 1;
             enabled: FilesState.can-copy;
-            hint: FilesState.can-copy ? "Copy the selected file or folder" : FilesState.copy-hint;
+            hint: !FilesState.can-copy ? FilesState.copy-hint
+                : FilesState.marks > 0 ? "Copy the marked files and folders together"
+                : "Copy the selected file or folder (Space marks several)";
             clicked => { FilesState.copy-selected(); }
         }
         Button {
@@ -163,6 +165,12 @@ component CopyPanel inherits Panel {
             hint: FilesState.can-copy ? "Copy every file that was found" : FilesState.copy-hint;
             clicked => { FilesState.copy-all(); }
         }
+    }
+    if FilesState.marks > 0: Button {
+        text: "Clear marks";
+        hint: "Unmark every row";
+        enabled: !FilesState.busy;
+        clicked => { FilesState.clear-marks(); }
     }
     Small {
         text: "Damaged files are copied with what could be read; the parts that could not are zeros. Nothing in the image is changed.";
@@ -275,6 +283,8 @@ component TreePanel inherits Panel {
         total: FilesState.total;
         current <=> FilesState.current;
         empty-text: FilesState.empty-text;
+        markable: FilesState.has-tree;
+        mark(i) => { FilesState.mark(i); }
         window(f, c) => { FilesState.rows-window(f, c); }
         toggle(i) => { FilesState.toggle(i); }
         activate(i) => { FilesState.toggle(i); }
@@ -288,6 +298,38 @@ component TreePanel inherits Panel {
         color: Theme.text-dim;
         accessible-role: AccessibleRole.text;
         accessible-live-region: polite;
+    }
+    if FilesState.has-preview: HorizontalLayout {
+        spacing: Theme.s3;
+        alignment: start;
+        height: 128px;
+        Rectangle {
+            width: 180px;
+            background: Theme.sunken;
+            border-radius: Theme.r-md;
+            border-width: 1px;
+            border-color: Theme.line;
+            Image {
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+                source: FilesState.preview;
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: "Preview of " + FilesState.preview-caption;
+            }
+            if FilesState.preview-loading: Text {
+                text: "Loading…";
+                color: Theme.text-faint;
+                font-size: Theme.t-small;
+            }
+        }
+        Text {
+            text: FilesState.preview-caption;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            color: Theme.text-dim;
+        }
     }
 }
 

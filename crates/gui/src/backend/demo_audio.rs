@@ -84,6 +84,40 @@ pub fn demo_found() -> Found {
     }
 }
 
+/// The made-up lookup with several matches: the CD-TEXT names stay until
+/// one is chosen.
+pub fn demo_found_many() -> Found {
+    Found {
+        status: "needs-a-name".into(),
+        disc_id: "DEMOdiscIDnotReal000000000-".into(),
+        candidates: vec![
+            "The Demo Band: Demo Album (Remastered) · 2026 XW · 8 tracks".into(),
+            "The Demo Band: Demo Album · 1999 XE · 8 tracks".into(),
+            "Various: Demo Hits 1999 · 1999 XE · CD stub".into(),
+        ],
+        ..Found::default()
+    }
+}
+
+/// The made-up match `release` (1 to 3) of [`demo_found_many`].
+pub fn demo_found_release(release: &str) -> Result<Found, String> {
+    let mut f = demo_found();
+    match release {
+        "1" => {}
+        "2" => {
+            f.album = "Demo Album".into();
+            f.detail = "1999, XE".into();
+        }
+        "3" => {
+            f.album = "Demo Hits 1999".into();
+            f.artist = "Various".into();
+            f.detail = "1999, XE, CD stub".into();
+        }
+        r => return Err(format!("no match {r}")),
+    }
+    Ok(f)
+}
+
 /// The track whose middle reads badly in the demo rip.
 const BAD_TRACK: usize = 3;
 

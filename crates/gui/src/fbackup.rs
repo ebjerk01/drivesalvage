@@ -14,7 +14,8 @@
 use std::path::PathBuf;
 
 use drivesalvage_appcore::filebackup::{
-    self as fb, JobRow, NewJob, Policy, Pruned, Ran, Restored, SnapshotRow, Verified,
+    self as fb, Deleted, JobForm, JobRow, NewJob, Policy, Pruned, Ran, Restored, SnapEntry,
+    SnapshotRow, Verified,
 };
 use drivesalvage_appcore::human::bytes as human_bytes;
 
@@ -52,6 +53,8 @@ pub enum Request {
     Restore {
         repo: PathBuf,
         snapshot: String,
+        /// Paths inside the snapshot (empty: all of it).
+        paths: Vec<String>,
         target: PathBuf,
     },
     Check {
@@ -103,6 +106,51 @@ pub fn health_badge(h: &str) -> (&'static str, Tone) {
     }
 }
 
+/// The job form saves a new job or an edited one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Save {
+    New(NewJob),
+    Edit(JobForm),
+}
+
+/// The snapshot browser: one folder of one snapshot.
+#[derive(Debug, Clone, Default)]
+pub struct Browser {
+    /// The snapshot's full id and short id.
+    pub id: String,
+    pub short: String,
+    /// The folder shown ("" is the top).
+    pub path: String,
+    pub entries: Vec<SnapEntry>,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// The chosen entry, if any (else the folder shown is restored).
+    pub current: Option<usize>,
+}
+
+impl Browser {
+    /// What a restore from the browser takes: the chosen entry, else the
+    /// folder shown, else (at the top) the whole snapshot.
+    pub fn restore_paths(&self) -> Vec<String> {
+        match self.current.and_then(|i| self.entries.get(i)) {
+            Some(e) => vec![e.path.clone()],
+            None if !self.path.is_empty() => vec![self.path.clone()],
+            None => Vec::new(),
+        }
+    }
+}
+
+/// The parent of a path inside a snapshot ("" for the top).
+pub fn parent_path(p: &str) -> String {
+    p.trim_matches('/')
+        .rsplit_once('/')
+        .map(|(a, _)| a.to_owned())
+        .unwrap_or_default()
+}
+
+/// A browser listing to read: (repo, snapshot id, folder).
+pub type Listing = (PathBuf, String, String);
+
 #[derive(Debug, Clone, Default)]
 pub struct Fbackup {
     pub loaded: bool,
@@ -119,6 +167,8 @@ pub struct Fbackup {
     pub snaps_problems: Vec<String>,
     pub snaps_error: Option<String>,
     pub snap_current: usize,
+    /// The selected snapshot's browser, when open.
+    pub browser: Option<Browser>,
     // Restore.
     pub target: Option<PathBuf>,
     /// Why the chosen folder cannot take a restore (not empty, a file).
@@ -147,6 +197,15 @@ pub struct Fbackup {
     pub new: NewJob,
     pub new_busy: bool,
     pub new_error: Option<String>,
+    /// The form edits this saved job (its name stays), not a new one.
+    pub editing: Option<String>,
+    /// The exclude patterns, comma-separated.
+    pub new_exclude: String,
+    // Keep rules and delete.
+    pub keep_busy: bool,
+    pub delete_busy: bool,
+    /// The last thing a job change did ("Job 'x' deleted…"), for a toast.
+    pub notice: Option<(String, Tone)>,
 }
 
 impl Fbackup {
@@ -178,6 +237,7 @@ impl Fbackup {
             self.snaps_problems.clear();
             self.snaps_error = None;
             self.snap_current = 0;
+            self.browser = None;
         }
         if self.policy_of != name {
             self.policy = self
@@ -218,6 +278,7 @@ impl Fbackup {
         }
         self.snaps_of = Some(job.to_owned());
         self.snap_current = 0;
+        self.browser = None;
         match r {
             Ok((s, p)) => {
                 self.snaps = s;
@@ -233,9 +294,129 @@ impl Fbackup {
     }
 
     pub fn select_snapshot(&mut self, i: usize) {
-        if i < self.snaps.len() {
+        if i < self.snaps.len() && i != self.snap_current {
             self.snap_current = i;
+            self.browser = None;
         }
+    }
+
+    // ---- the snapshot browser
+
+    /// Open the selected snapshot's browser at its top: the listing to read.
+    pub fn open_browser(&mut self) -> Option<Listing> {
+        let s = self.snapshot()?;
+        self.browser = Some(Browser {
+            id: s.id.clone(),
+            short: s.short_id.clone(),
+            ..Browser::default()
+        });
+        self.browse_to(String::new())
+    }
+
+    pub fn close_browser(&mut self) {
+        self.browser = None;
+    }
+
+    /// Show folder `path` of the open snapshot: the listing to read.
+    pub fn browse_to(&mut self, path: String) -> Option<Listing> {
+        let repo = PathBuf::from(&self.selected()?.repo);
+        let b = self.browser.as_mut()?;
+        if b.loading {
+            return None;
+        }
+        b.loading = true;
+        b.error = None;
+        Some((repo, b.id.clone(), path))
+    }
+
+    /// Open entry `i` when it is a folder.
+    pub fn enter(&mut self, i: usize) -> Option<Listing> {
+        let p = {
+            let e = self.browser.as_ref()?.entries.get(i)?;
+            if !e.dir {
+                return None;
+            }
+            e.path.clone()
+        };
+        self.browse_to(p)
+    }
+
+    /// One folder up (nothing at the top).
+    pub fn up(&mut self) -> Option<Listing> {
+        let b = self.browser.as_ref()?;
+        if b.path.is_empty() {
+            return None;
+        }
+        let p = parent_path(&b.path);
+        self.browse_to(p)
+    }
+
+    /// Folder `path` of snapshot `id` was read.
+    pub fn set_listing(&mut self, id: &str, path: &str, r: Result<Vec<SnapEntry>, String>) {
+        let Some(b) = self.browser.as_mut().filter(|b| b.id == id) else {
+            return;
+        };
+        b.loading = false;
+        match r {
+            Ok(v) => {
+                b.path = path.trim_matches('/').to_owned();
+                b.entries = v;
+                b.current = None;
+                b.error = None;
+            }
+            Err(e) => b.error = Some(e),
+        }
+    }
+
+    /// Choose entry `i` of the browser (to restore it alone).
+    pub fn select_entry(&mut self, i: usize) {
+        if let Some(b) = self.browser.as_mut() {
+            if i < b.entries.len() {
+                b.current = Some(i);
+            }
+        }
+    }
+
+    /// What Restore restores now, in words: "the whole snapshot",
+    /// "'Photos/2024'".
+    pub fn restore_what(&self) -> String {
+        match &self.browser {
+            Some(b) => match b.restore_paths().first() {
+                Some(p) => format!("'{p}'"),
+                None => "the whole snapshot".into(),
+            },
+            None => "the whole snapshot".into(),
+        }
+    }
+
+    /// The browser's rows: (title, subtitle, meta, tone, badge).
+    pub fn entry_row(&self, i: usize) -> Option<(String, String, String, Tone, String)> {
+        let e = self.browser.as_ref()?.entries.get(i)?;
+        let (badge, tone) = if e.unreadable_bytes > 0 || e.error.is_some() {
+            ("DAMAGED", Tone::Warn)
+        } else if e.dir {
+            ("FOLDER", Tone::Neutral)
+        } else {
+            ("", Tone::Neutral)
+        };
+        let mut sub = if e.dir {
+            "folder · Return opens it".to_owned()
+        } else if e.kind == "file" {
+            human_bytes(e.size)
+        } else {
+            e.kind.to_owned()
+        };
+        if e.unreadable_bytes > 0 {
+            sub.push_str(&format!(
+                " · {} could not be read when it was backed up",
+                human_bytes(e.unreadable_bytes)
+            ));
+        }
+        if let Some(err) = &e.error {
+            sub.push_str(&format!(" · {err}"));
+        }
+        let meta = e.mtime.get(..10).unwrap_or(&e.mtime).to_owned();
+        Some((e.name.clone(), sub, meta, tone, badge.into()))
     }
 
     pub fn snapshot(&self) -> Option<&SnapshotRow> {
@@ -339,6 +520,11 @@ impl Fbackup {
             Op::Restore => Request::Restore {
                 repo,
                 snapshot: self.snapshot()?.id.clone(),
+                paths: self
+                    .browser
+                    .as_ref()
+                    .map(Browser::restore_paths)
+                    .unwrap_or_default(),
                 target: self.target.clone()?,
             },
             Op::Check => Request::Check {
@@ -481,9 +667,43 @@ impl Fbackup {
     pub fn open_new(&mut self, open: bool) {
         self.new_open = open;
         self.new_error = None;
-        if !open {
+        if !open || self.editing.is_some() {
             self.new = NewJob::default();
+            self.new_exclude.clear();
+            self.editing = None;
         }
+    }
+
+    /// Edit the selected job in the form (its name stays).
+    pub fn open_edit(&mut self) -> bool {
+        if self.busy() || self.new_busy {
+            return false;
+        }
+        let Some(j) = self.selected().cloned() else {
+            return false;
+        };
+        self.new = NewJob {
+            name: j.name.clone(),
+            repo: PathBuf::from(&j.repo),
+            paths: j.sources.iter().map(PathBuf::from).collect(),
+            exclude: j.exclude.clone(),
+        };
+        self.new_exclude = j.exclude.join(", ");
+        self.editing = Some(j.name.clone());
+        self.new_open = true;
+        self.new_error = None;
+        true
+    }
+
+    pub fn set_new_exclude(&mut self, s: &str) {
+        self.new_exclude = s.to_owned();
+        self.new.exclude = s
+            .split([',', '\n'])
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .collect();
+        self.new_error = None;
     }
 
     pub fn set_new_name(&mut self, s: &str) {
@@ -509,10 +729,26 @@ impl Fbackup {
         self.new.paths.clear();
     }
 
+    /// Remove folder `i` from the form.
+    pub fn remove_new_path(&mut self, i: usize) {
+        if i < self.new.paths.len() {
+            self.new.paths.remove(i);
+        }
+    }
+
     /// Why the new job cannot be saved yet.
     pub fn new_blocker(&self) -> Option<String> {
         if self.new_busy {
             return Some("Saving…".into());
+        }
+        if let Some(name) = &self.editing {
+            if !self.jobs.iter().any(|j| &j.name == name) {
+                return Some(format!("The job '{name}' is not saved any more"));
+            }
+            if self.busy() && self.selected().map(|j| &j.name) == Some(name) {
+                return Some("Wait for the job's work to end".into());
+            }
+            return fb::new_job_problem(&self.new);
         }
         if self.jobs.iter().any(|j| j.name == self.new.name.trim()) {
             return Some(format!("There is a job '{}' already", self.new.name.trim()));
@@ -520,13 +756,26 @@ impl Fbackup {
         fb::new_job_problem(&self.new)
     }
 
-    pub fn start_add(&mut self) -> Option<NewJob> {
+    pub fn start_add(&mut self) -> Option<Save> {
         if self.new_blocker().is_some() {
             return None;
         }
         self.new_busy = true;
         self.new_error = None;
-        Some(self.new.clone())
+        Some(match &self.editing {
+            Some(name) => Save::Edit(JobForm {
+                name: name.clone(),
+                repo: self.new.repo.clone(),
+                paths: self.new.paths.clone(),
+                exclude: self.new.exclude.clone(),
+                keep: self
+                    .jobs
+                    .iter()
+                    .find(|j| &j.name == name)
+                    .and_then(|j| j.keep),
+            }),
+            None => Save::New(self.new.clone()),
+        })
     }
 
     /// The new job was saved (its row) or not.
@@ -535,7 +784,15 @@ impl Fbackup {
         match r {
             Ok(row) => {
                 let name = row.name.clone();
-                if !self.jobs.iter().any(|j| j.name == name) {
+                if let Some(j) = self.jobs.iter_mut().find(|j| j.name == name) {
+                    // An edit: the new repository has its own snapshots.
+                    let repo_changed = j.repo != row.repo;
+                    *j = row;
+                    if repo_changed && self.selected().map(|j| &j.name) == Some(&name) {
+                        self.job_changed_snapshots();
+                    }
+                    self.notice = Some((format!("Job '{name}' saved"), Tone::Good));
+                } else {
                     self.jobs.push(row);
                     self.jobs.sort_by(|a, b| a.name.cmp(&b.name));
                 }
@@ -546,6 +803,117 @@ impl Fbackup {
                 self.open_new(false);
             }
             Err(e) => self.new_error = Some(e),
+        }
+    }
+
+    fn job_changed_snapshots(&mut self) {
+        self.snaps.clear();
+        self.snaps_of = None;
+        self.snaps_problems.clear();
+        self.snaps_error = None;
+        self.snap_current = 0;
+        self.browser = None;
+    }
+
+    // ---- keep rules stored with the job
+
+    /// The rules on the page differ from the job's stored ones.
+    pub fn keep_changed(&self) -> bool {
+        let stored = self
+            .selected()
+            .and_then(|j| j.keep)
+            .filter(|p| !p.is_empty());
+        stored != Some(self.policy).filter(|p| !p.is_empty())
+    }
+
+    /// Why the rules cannot be stored with the job now, or `None`.
+    pub fn keep_blocker(&self) -> Option<String> {
+        if self.keep_busy {
+            return Some("Saving…".into());
+        }
+        if self.selected().is_none() {
+            return Some("Choose a job".into());
+        }
+        if !self.keep_changed() {
+            return Some("These are the job's rules already".into());
+        }
+        None
+    }
+
+    /// Store the rules shown with the selected job: (job, policy).
+    pub fn start_save_keep(&mut self) -> Option<(String, Option<Policy>)> {
+        if self.keep_blocker().is_some() {
+            return None;
+        }
+        self.keep_busy = true;
+        let p = Some(self.policy).filter(|p| !p.is_empty());
+        Some((self.selected()?.name.clone(), p))
+    }
+
+    /// The rules were stored (the job's new row) or not.
+    pub fn keep_saved(&mut self, job: &str, r: Result<JobRow, String>) {
+        self.keep_busy = false;
+        match r {
+            Ok(row) => {
+                if let Some(j) = self.jobs.iter_mut().find(|j| j.name == job) {
+                    *j = row;
+                }
+                self.notice = Some((
+                    format!(
+                        "Job '{job}' keeps {} from now on, applied after each run",
+                        self.selected()
+                            .and_then(|j| j.keep)
+                            .map(|p| fb::policy_words(&p))
+                            .unwrap_or_else(|| "every snapshot".into())
+                    ),
+                    Tone::Good,
+                ));
+            }
+            Err(e) => self.notice = Some((e, Tone::Bad)),
+        }
+    }
+
+    // ---- delete a job (never its repository)
+
+    pub fn delete_blocker(&self) -> Option<String> {
+        if self.delete_busy {
+            return Some("Deleting…".into());
+        }
+        let j = self.selected()?;
+        if j.health == "running" || self.busy() {
+            return Some("Wait for the job's work to end".into());
+        }
+        None
+    }
+
+    /// The question before a delete: (job, repository).
+    pub fn delete_question(&self) -> Option<(String, String)> {
+        if self.delete_blocker().is_some() {
+            return None;
+        }
+        let j = self.selected()?;
+        Some((j.name.clone(), j.repo.clone()))
+    }
+
+    pub fn start_delete(&mut self) -> Option<String> {
+        let (name, _) = self.delete_question()?;
+        self.delete_busy = true;
+        Some(name)
+    }
+
+    pub fn deleted(&mut self, r: Result<Deleted, String>) {
+        self.delete_busy = false;
+        match r {
+            Ok(d) => {
+                self.jobs.retain(|j| j.name != d.job);
+                if self.editing.as_deref() == Some(d.job.as_str()) {
+                    self.open_new(false);
+                }
+                self.current = self.current.min(self.jobs.len().saturating_sub(1));
+                self.job_changed();
+                self.notice = Some((d.verdict(), Tone::Good));
+            }
+            Err(e) => self.notice = Some((e, Tone::Bad)),
         }
     }
 
@@ -841,6 +1209,20 @@ mod tests {
             bytes: 0,
             schedule_installed: false,
             keep: None,
+            exclude: Vec::new(),
+        }
+    }
+
+    fn entry(path: &str, dir: bool) -> SnapEntry {
+        SnapEntry {
+            path: path.into(),
+            name: path.rsplit('/').next().unwrap().into(),
+            dir,
+            kind: if dir { "dir" } else { "file" },
+            size: 5,
+            mtime: "2026-12-20T10:00:00Z".into(),
+            unreadable_bytes: 0,
+            error: None,
         }
     }
 
@@ -892,6 +1274,7 @@ mod tests {
             Request::Restore {
                 repo: "/media/b/repo".into(),
                 snapshot: "012300000000".into(),
+                paths: vec![],
                 target: "/new".into()
             }
         );
@@ -1015,10 +1398,113 @@ mod tests {
         f.set_new_repo("/media/b/repo2".into());
         f.add_new_paths(vec!["/home/u/Docs".into(), "/home/u/Docs".into()]);
         assert_eq!(f.new.paths.len(), 1);
-        let n = f.start_add().unwrap();
+        let Some(Save::New(n)) = f.start_add() else {
+            panic!("a new job");
+        };
         assert_eq!(n.name, "docs");
         f.added(Ok(job("docs", "never")));
         assert!(!f.new_open);
         assert_eq!(f.selected().unwrap().name, "docs");
+    }
+
+    #[test]
+    fn browse_and_restore_one_item() {
+        let mut f = Fbackup::default();
+        f.set_jobs(vec![job("photos", "ok")]);
+        f.want_snapshots();
+        f.set_snapshots("photos", Ok((vec![snap("abcd", true)], vec![])));
+        assert_eq!(f.restore_what(), "the whole snapshot");
+        let (repo, id, path) = f.open_browser().unwrap();
+        assert_eq!(
+            (repo.to_str().unwrap(), path.as_str()),
+            ("/media/b/repo", "")
+        );
+        assert!(f.open_browser().is_some(), "reopens at the top");
+        f.set_listing(&id, "", Ok(vec![entry("Photos", true)]));
+        assert!(f.up().is_none(), "the top has no parent");
+        let (_, _, p) = f.enter(0).unwrap();
+        assert_eq!(p, "Photos");
+        assert!(f.enter(0).is_none(), "one listing at a time");
+        f.set_listing(
+            &id,
+            "Photos",
+            Ok(vec![
+                entry("Photos/2024", true),
+                entry("Photos/a.jpg", false),
+            ]),
+        );
+        assert!(f.enter(1).is_none(), "a file is not opened");
+        assert_eq!(f.restore_what(), "'Photos'");
+        f.select_entry(1);
+        assert_eq!(f.restore_what(), "'Photos/a.jpg'");
+        assert_eq!(f.entry_row(0).unwrap().4, "FOLDER");
+        f.set_target("/new".into(), None);
+        let Some(Request::Restore { paths, .. }) = f.start(Op::Restore) else {
+            panic!("no restore");
+        };
+        assert_eq!(paths, vec!["Photos/a.jpg".to_owned()]);
+        f.finish(Err("x".into()));
+        assert_eq!(f.up().unwrap().2, "");
+        assert_eq!(parent_path("a/b/c"), "a/b");
+        // Another snapshot closes the browser.
+        f.snaps.push(snap("ef01", true));
+        f.select_snapshot(1);
+        assert!(f.browser.is_none());
+    }
+
+    #[test]
+    fn edit_keep_and_delete() {
+        let mut f = Fbackup::default();
+        let mut j = job("photos", "ok");
+        j.exclude = vec!["*.tmp".into()];
+        f.set_jobs(vec![j, job("music", "ok")]);
+        assert!(f.open_edit());
+        assert_eq!(f.editing.as_deref(), Some("photos"));
+        assert_eq!(f.new_exclude, "*.tmp");
+        // The name of the job edited is not "already there".
+        assert!(f.new_blocker().is_none(), "{:?}", f.new_blocker());
+        f.set_new_exclude("*.tmp, cache/");
+        f.add_new_paths(vec!["/home/u/More".into()]);
+        f.remove_new_path(0);
+        let Some(Save::Edit(form)) = f.start_add() else {
+            panic!("no edit");
+        };
+        assert_eq!(form.name, "photos");
+        assert_eq!(form.paths, vec![PathBuf::from("/home/u/More")]);
+        assert_eq!(form.exclude, ["*.tmp", "cache/"]);
+        let mut row = job("photos", "ok");
+        row.repo = "/other".into();
+        f.added(Ok(row));
+        assert!(f.editing.is_none() && !f.new_open);
+        assert!(f.notice.take().unwrap().0.contains("saved"));
+        // Keep rules: the defaults differ from "none stored".
+        assert!(f.keep_changed());
+        let (job, p) = f.start_save_keep().unwrap();
+        assert_eq!((job.as_str(), p), ("photos", Some(default_policy())));
+        assert!(f.start_save_keep().is_none(), "busy");
+        let mut row = job_row_with_keep("photos", default_policy());
+        row.repo = "/other".into();
+        f.keep_saved("photos", Ok(row));
+        assert!(!f.keep_changed());
+        assert!(f.keep_blocker().unwrap().contains("already"));
+        assert!(f.notice.take().unwrap().0.contains("7 daily"));
+        // Delete: the repository is named and kept.
+        let (name, repo) = f.delete_question().unwrap();
+        assert_eq!((name.as_str(), repo.as_str()), ("photos", "/other"));
+        assert_eq!(f.start_delete().unwrap(), "photos");
+        f.deleted(Ok(Deleted {
+            job: "photos".into(),
+            repo: "/other".into(),
+            timer_removed: false,
+        }));
+        assert_eq!(f.jobs.len(), 1);
+        assert_eq!(f.selected().unwrap().name, "music");
+        assert!(f.notice.unwrap().0.contains("are kept"));
+    }
+
+    fn job_row_with_keep(name: &str, p: Policy) -> JobRow {
+        let mut j = job(name, "ok");
+        j.keep = Some(p);
+        j
     }
 }

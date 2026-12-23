@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  drivesalvage-helper: the only privileged part of drivesalvage. It sends the
+  opt-in drive-state commands (read speed, read retry count) to the optical
+  drives named on its command line, nothing else, and restores them when
+  drivesalvage finishes or goes away. See docs/HELPER.md and docs/SAFETY.md.
+
+  Installed to /usr/share/polkit-1/actions/. pkexec picks this action for
+  /usr/libexec/drivesalvage/drivesalvage-helper; $(command_line) shows the
+  drive (path and name) in the authentication dialog.
+-->
+<policyconfig>
+  <vendor>drivesalvage</vendor>
+  <icon_name>org.drivesalvage.Backup</icon_name>
+  <action id="org.drivesalvage.drive-state">
+    <description>Change the read speed and read retry count of an optical drive</description>
+    <message>drivesalvage wants to change the read speed and read retry count of an optical drive for this recovery. The settings are temporary and are restored when it finishes. Command: $(command_line)</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/drivesalvage/drivesalvage-helper</annotate>
+  </action>
+</policyconfig>

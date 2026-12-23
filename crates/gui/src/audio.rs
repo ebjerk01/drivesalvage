@@ -66,6 +66,9 @@ pub struct Audio {
     pub found: Option<Found>,
     pub names_error: Option<String>,
     pub naming: bool,
+    /// Several releases matched: one line each, and the one chosen.
+    pub candidates: Vec<String>,
+    pub release: Option<usize>,
     /// Index into [`MODES`].
     pub mode: usize,
     /// The drive database's read offset (else `manual`).
@@ -195,6 +198,8 @@ impl Audio {
         self.found = None;
         self.names_error = None;
         self.naming = false;
+        self.candidates.clear();
+        self.release = None;
         self.reading = false;
         self.track = 0;
         if !self.busy() {
@@ -287,13 +292,34 @@ impl Audio {
         self.node()
     }
 
+    /// Choose match `i` of several (from 0): its drive and its number for
+    /// the lookup.
+    pub fn ask_release(&mut self, i: usize) -> Option<(PathBuf, String)> {
+        if self.naming || i >= self.candidates.len() || self.busy() {
+            return None;
+        }
+        self.naming = true;
+        self.names_error = None;
+        self.release = Some(i);
+        Some((self.node()?, (i + 1).to_string()))
+    }
+
     pub fn set_names(&mut self, node: &Path, r: Result<Found, String>) -> bool {
         if !self.naming || self.node().as_deref() != Some(node) {
             return false;
         }
         self.naming = false;
         match r {
-            Ok(f) => {
+            Ok(mut f) => {
+                if f.candidates.is_empty() {
+                    // A chosen match: the others stay offered.
+                    f.candidates = self.candidates.clone();
+                } else {
+                    self.candidates = f.candidates.clone();
+                    if f.status != "named" {
+                        self.release = None;
+                    }
+                }
                 if !self.name_edited && f.status == "named" {
                     self.name =
                         drivesalvage_appcore::safe_label(&format!("{} - {}", f.artist, f.album));
@@ -490,6 +516,19 @@ impl Audio {
     pub fn names_text(&self) -> String {
         if self.naming {
             return "Asking MusicBrainz…".into();
+        }
+        if let Some(f) = self.found.as_ref().filter(|f| f.status == "needs-a-name") {
+            if self.names_error.is_none() {
+                return format!(
+                    "MusicBrainz: {} releases match this disc; choose one below (the CD-TEXT names are kept until then)",
+                    f.candidates.len()
+                );
+            }
+        }
+        if let (Some(f), Some(_)) = (&self.found, self.release) {
+            if f.status == "named" && self.names_error.is_none() {
+                return format!("{} · one of {} matches", f.text(), self.candidates.len());
+            }
         }
         if let Some(e) = &self.names_error {
             return format!("MusicBrainz lookup failed: {e}");
@@ -1070,5 +1109,35 @@ mod tests {
         assert_eq!(a.rows()[1].title, "Song 2");
         assert_eq!(a.album().0, "Real Album");
         assert_eq!(a.name, "Real_Band_-_Real_Album");
+    }
+
+    #[test]
+    fn a_chooser_for_several_matches() {
+        use crate::backend::demo_audio::{demo_found_many, demo_found_release};
+        let mut a = Audio::new(true, Some("/rips".into()));
+        a.set_drives(vec![device("/dev/sr1")]);
+        a.set_disc(Path::new("/dev/sr1"), Ok(disc(true)));
+        let cd_text_name = a.name.clone();
+        a.musicbrainz = true;
+        a.ask_names().unwrap();
+        assert!(a.ask_release(0).is_none(), "nothing to choose yet");
+        a.set_names(Path::new("/dev/sr1"), Ok(demo_found_many()));
+        assert_eq!(a.candidates.len(), 3);
+        assert_eq!(a.name, cd_text_name, "CD-TEXT names stay until a choice");
+        assert!(a.names_text().contains("3 releases"), "{}", a.names_text());
+        let (node, n) = a.ask_release(1).unwrap();
+        assert_eq!((node.to_str().unwrap(), n.as_str()), ("/dev/sr1", "2"));
+        assert!(a.ask_release(0).is_none(), "one lookup at a time");
+        a.set_names(Path::new("/dev/sr1"), demo_found_release(&n));
+        assert_eq!(a.album().0, "Demo Album");
+        assert_eq!(a.name, "The_Demo_Band_-_Demo_Album");
+        assert_eq!(a.candidates.len(), 3, "the other matches stay offered");
+        assert!(a.names_text().contains("one of 3 matches"));
+        // Another choice; a name the user typed stays.
+        a.set_name("my rip");
+        a.ask_release(0).unwrap();
+        a.set_names(Path::new("/dev/sr1"), demo_found_release("1"));
+        assert_eq!(a.album().0, "Demo Album (Remastered)");
+        assert_eq!(a.name, "my rip");
     }
 }

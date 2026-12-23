@@ -338,7 +338,11 @@ pub fn render(app: &App) {
     let (h, ht) = st.headline();
     s.set_headline(ss(h));
     s.set_headline_tone(tone(ht));
-    s.set_fraction(-1.0);
+    s.set_fraction(if busy {
+        st.fraction.map_or(-1.0, |f| f as f32)
+    } else {
+        -1.0
+    });
     s.set_events(log_lines(&st.log));
     s.set_made(path(&st.made));
 }

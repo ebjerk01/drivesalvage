@@ -982,6 +982,38 @@ fn android_copy(
     )
 }
 
+/// Longest side of a photo preview on the Files page, in pixels.
+pub const PREVIEW_SIDE: u32 = 240;
+
+/// A PNG preview (longest side `side`) of the photo at node `node` of a
+/// scan of `src`. Only intact photos (or deleted ones whose space is still
+/// free) of a disk image have one; the image is only read.
+pub fn photo_preview(src: &Source, s: &Scanned, node: usize, side: u32) -> Result<Vec<u8>> {
+    if !matches!(src, Source::Image { .. }) {
+        return Err("Previews show photos of disk images only".into());
+    }
+    let n = s.tree.nodes.get(node).ok_or("No such file")?;
+    if !n.is_photo() || !matches!(n.state, State::Intact | State::Good) {
+        return Err(format!("{} has no preview: only intact photos do", n.name));
+    }
+    let r = n.entry.ok_or("No such file")?;
+    let e = diskfiles::entry(&s.volumes, r).ok_or("No such file")?;
+    let v = s.volumes.get(r.volume).ok_or("No such volume")?;
+    let data = diskfiles::preview(&s.image, s.map.as_deref(), v, e)?;
+    drivesalvage_salvage::analyze(
+        &n.name,
+        &data,
+        &[],
+        &drivesalvage_salvage::AnalyzeOptions {
+            preview: true,
+            preview_side: side.clamp(16, 1024),
+            partial: false,
+        },
+    )
+    .preview
+    .ok_or_else(|| format!("{} could not be decoded", n.name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1103,6 +1135,37 @@ mod tests {
         assert!(zfs_pool(&[], None).is_err());
         assert!(usable_out(&dir.join("new")));
         assert!(!usable_out(&dir));
+        let s = Scanned {
+            image: f.clone(),
+            map: None,
+            table: "none".into(),
+            volumes: Vec::new(),
+            tree: tree_of(vec![(
+                "Volume 1".into(),
+                String::new(),
+                vec![
+                    item("/a.jpg", false, false),
+                    item("/notes.txt", false, false),
+                ],
+            )]),
+            summary: String::new(),
+            notes: Vec::new(),
+            empty: false,
+            searched: false,
+        };
+        let img = Source::Image {
+            image: f.clone(),
+            map: None,
+        };
+        let zfs = Source::Zfs(ZfsTarget::default());
+        let at = |p: &str| s.tree.nodes.iter().position(|n| n.path == p).unwrap();
+        assert!(photo_preview(&zfs, &s, at("/a.jpg"), 64).is_err());
+        assert!(photo_preview(&img, &s, at("/notes.txt"), 64)
+            .unwrap_err()
+            .contains("no preview"));
+        assert!(photo_preview(&img, &s, 9999, 64).is_err());
+        // No entry behind the made-up tree: an error, not a panic.
+        assert!(photo_preview(&img, &s, at("/a.jpg"), 64).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -80,6 +80,14 @@ pub trait PagesB: Send + Sync {
         stop: &AtomicBool,
         ev: &mut dyn FnMut(JobEvent),
     ) -> Result<Copied, String>;
+    /// A PNG preview of the photo at tree node `node` (intact photos of a
+    /// disk image only).
+    fn files_preview(
+        &self,
+        src: &Source,
+        scanned: &Scanned,
+        node: usize,
+    ) -> Result<Vec<u8>, String>;
 
     /// Open a disc image: layout, map, file report.
     fn image_open(&self, p: &Path) -> Result<Opened, String>;

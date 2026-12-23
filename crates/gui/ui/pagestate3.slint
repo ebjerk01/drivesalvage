@@ -251,6 +251,8 @@ export global TapeState {
     callback open-scene();
     callback rows-window(int, int);
     callback select-row(int);
+    // The commands were put on the clipboard.
+    callback copied();
 }
 // ==== tape (end) ====
 
@@ -489,6 +491,35 @@ export global FbackupState {
     in-out property <bool> can-add;
     in-out property <string> add-hint;
     in-out property <bool> new-busy;
+    // Edit and delete a job (never its repository).
+    in-out property <bool> editing;
+    in-out property <string> new-exclude;
+    in-out property <bool> can-edit;
+    in-out property <bool> can-delete;
+    in-out property <string> delete-hint;
+    // Keep rules stored with the job.
+    in-out property <bool> can-save-keep;
+    in-out property <string> keep-note;
+    // The snapshot browser.
+    in-out property <bool> browsing;
+    in-out property <[ListRow]> entries;
+    in-out property <int> entry-total;
+    in-out property <int> entry-current: -1;
+    in-out property <string> browse-path;
+    in-out property <bool> browse-top: true;
+    in-out property <string> browse-note;
+    in-out property <string> restore-text: "Restore snapshot";
+    in-out property <string> restore-what;
+    callback open-edit();
+    callback set-new-exclude(string);
+    callback delete-job();
+    callback save-keep();
+    callback open-browser();
+    callback close-browser();
+    callback browse-up();
+    callback entries-window(int, int);
+    callback select-entry(int);
+    callback enter-entry(int);
     callback jobs-window(int, int);
     callback select-job(int);
     callback run();

@@ -18,13 +18,17 @@ use super::kit_b::{self, choose, Pick};
 use super::{background, list_row, open_path, rows_in, ss, stats, tone, window};
 use crate::app::{update_model, App};
 use crate::backend::pages_c::JobEvent;
-use crate::fbackup::{health_badge, Op, Outcome, Phase, Request};
+use crate::backup::Notice;
+use crate::fbackup::{health_badge, Listing, Op, Outcome, Phase, Request, Save};
+use crate::human::plural;
 use crate::ui::{AppWindow, FbackupState, ListRow, PagePhase};
 
 /// The page's dialogs use ids 110 to 119 ([`answer`]): stop the job?
 pub const ASK_STOP: u32 = 110;
 /// Prune for real (after a dry run)?
 pub const ASK_PRUNE: u32 = 111;
+/// Delete the job (never its repository)?
+pub const ASK_DELETE: u32 = 112;
 
 #[derive(Default)]
 pub struct View {
@@ -33,6 +37,8 @@ pub struct View {
     snaps: Rc<VecModel<ListRow>>,
     results: Rc<VecModel<ListRow>>,
     decisions: Rc<VecModel<ListRow>>,
+    entries: Rc<VecModel<ListRow>>,
+    win_entries: Cell<(usize, usize)>,
     win_jobs: Cell<(usize, usize)>,
     win_snaps: Cell<(usize, usize)>,
     win_results: Cell<(usize, usize)>,
@@ -88,6 +94,38 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
     s.set_snapshots(ModelRc::from(v.snaps.clone()));
     s.set_results(ModelRc::from(v.results.clone()));
     s.set_decisions(ModelRc::from(v.decisions.clone()));
+    s.set_entries(ModelRc::from(v.entries.clone()));
+    s.on_entries_window(with_win(app, |v| &v.win_entries));
+    s.on_open_browser(with(app, |app| {
+        let l = app.pages.fbackup.state.borrow_mut().open_browser();
+        list(app, l);
+    }));
+    s.on_close_browser(with(app, |app| {
+        app.pages.fbackup.state.borrow_mut().close_browser();
+        render(app);
+    }));
+    s.on_browse_up(with(app, |app| {
+        let l = app.pages.fbackup.state.borrow_mut().up();
+        list(app, l);
+    }));
+    s.on_select_entry(with_i(app, |app, i| {
+        app.pages.fbackup.state.borrow_mut().select_entry(i);
+        render(app);
+    }));
+    s.on_enter_entry(with_i(app, enter_entry));
+    s.on_open_edit(with(app, |app| {
+        app.pages.fbackup.state.borrow_mut().open_edit();
+        render(app);
+    }));
+    let w = Rc::downgrade(app);
+    s.on_set_new_exclude(move |t| {
+        if let Some(app) = w.upgrade() {
+            app.pages.fbackup.state.borrow_mut().set_new_exclude(&t);
+            render(&app);
+        }
+    });
+    s.on_save_keep(with(app, save_keep));
+    s.on_delete_job(with(app, ask_delete));
     s.on_jobs_window(with_win(app, |v| &v.win_jobs));
     s.on_snapshots_window(with_win(app, |v| &v.win_snaps));
     s.on_results_window(with_win(app, |v| &v.win_results));
@@ -254,6 +292,117 @@ pub fn set_target(app: &App, p: PathBuf) {
     render(app);
 }
 
+/// Read a folder of the open snapshot.
+fn list(app: &App, l: Option<Listing>) {
+    let Some((repo, id, path)) = l else {
+        render(app);
+        return;
+    };
+    let b = app.backend.clone();
+    background(
+        app,
+        "fbackup-ls",
+        move || {
+            let r = b.fb_ls(&repo, &id, &path);
+            (id, path, r)
+        },
+        |app, (id, path, r)| {
+            app.pages
+                .fbackup
+                .state
+                .borrow_mut()
+                .set_listing(&id, &path, r);
+            app.pages.fbackup.win_entries.set((0, 0));
+            render(app);
+        },
+    );
+    render(app);
+}
+
+/// Return on a browser row: open a folder (a file is chosen).
+pub fn enter_entry(app: &App, i: usize) {
+    let l = {
+        let mut st = app.pages.fbackup.state.borrow_mut();
+        st.select_entry(i);
+        st.enter(i)
+    };
+    if l.is_some() {
+        list(app, l);
+    } else {
+        render(app);
+    }
+}
+
+/// Show the page's last job change as a toast.
+fn notice(app: &App) {
+    let n = app.pages.fbackup.state.borrow_mut().notice.take();
+    if let Some((text, tone)) = n {
+        app.toast(&Notice { text, tone });
+    }
+}
+
+/// Store the rules on the Retention tab with the selected job.
+pub fn save_keep(app: &App) {
+    let Some((job, keep)) = app.pages.fbackup.state.borrow_mut().start_save_keep() else {
+        render(app);
+        return;
+    };
+    let b = app.backend.clone();
+    background(
+        app,
+        "fbackup-keep",
+        move || {
+            let r = b.fb_set_keep(&job, keep);
+            (job, r)
+        },
+        |app, (job, r)| {
+            app.pages.fbackup.state.borrow_mut().keep_saved(&job, r);
+            notice(app);
+            render(app);
+        },
+    );
+    render(app);
+}
+
+/// Delete: asks first, and says the repository is kept.
+pub fn ask_delete(app: &App) {
+    let Some((job, repo)) = app.pages.fbackup.state.borrow().delete_question() else {
+        render(app);
+        return;
+    };
+    app.show_dialog(
+        crate::app::DialogAction::Page(ASK_DELETE),
+        &format!("Delete the job '{job}'?"),
+        &format!(
+            "The job's settings, its status and its schedule are removed. The repository {repo} and every snapshot in it are NOT deleted: they stay on the backup disk and can still be restored (add a job with the same repository, or use `drivesalvage backup`). Delete that folder yourself if you no longer need it."
+        ),
+        crate::backup::Tone::Warn,
+        "Delete job",
+        "Keep the job",
+        true,
+    );
+}
+
+fn delete(app: &App) {
+    let Some(job) = app.pages.fbackup.state.borrow_mut().start_delete() else {
+        render(app);
+        return;
+    };
+    let b = app.backend.clone();
+    background(
+        app,
+        "fbackup-delete",
+        move || b.fb_delete_job(&job),
+        |app, r| {
+            app.pages.fbackup.state.borrow_mut().deleted(r);
+            notice(app);
+            load_snapshots(app);
+            render(app);
+        },
+    );
+    render(app);
+}
+
 /// The new job's repository.
 pub fn set_new_repo(app: &App, p: PathBuf) {
     app.pages.fbackup.state.borrow_mut().set_new_repo(p);
@@ -275,9 +424,13 @@ fn add_job(app: &App) {
     background(
         app,
         "fbackup-add",
-        move || b.fb_add_job(&n),
+        move || match n {
+            Save::New(n) => b.fb_add_job(&n),
+            Save::Edit(f) => b.fb_edit_job(&f),
+        },
         |app, r| {
             app.pages.fbackup.state.borrow_mut().added(r);
+            notice(app);
             load_snapshots(app);
             render(app);
         },
@@ -327,9 +480,10 @@ fn run(app: &App, op: Op) {
             Request::Restore {
                 repo,
                 snapshot,
+                paths,
                 target,
             } => b
-                .fb_restore(&repo, &snapshot, &target, &stop, ev)
+                .fb_restore(&repo, &snapshot, &paths, &target, &stop, ev)
                 .map(Outcome::Restored),
             Request::Check { repo, full, repair } => b
                 .fb_check(&repo, full, repair, &stop, ev)
@@ -423,10 +577,11 @@ pub fn ask_prune(app: &App) {
     };
     let job = st.selected().map(|j| j.name.clone()).unwrap_or_default();
     let body = format!(
-        "The dry run marked {} snapshot(s) of '{job}' for removal and keeps {}. Removed snapshots cannot be restored any more; data no snapshot uses is deleted from the repository.",
-        p.removed, p.kept
+        "The dry run marked {} of '{job}' for removal and keeps {}. Removed snapshots cannot be restored any more; data no snapshot uses is deleted from the repository.",
+        plural(p.removed, "snapshot", "snapshots"),
+        p.kept
     );
-    let title = format!("Remove {} snapshot(s)?", p.removed);
+    let title = format!("Remove {}?", plural(p.removed, "snapshot", "snapshots"));
     drop(st);
     super::ask(app, ASK_PRUNE, &title, &body, "Remove snapshots", true);
 }
@@ -436,6 +591,7 @@ pub fn answer(app: &App, id: u32) {
     match id {
         ASK_STOP => stop(app),
         ASK_PRUNE => run(app, Op::Prune),
+        ASK_DELETE => delete(app),
         _ => {}
     }
 }
@@ -461,11 +617,16 @@ fn render_rows(app: &App) {
     let decisions = rows_in(v.win_decisions.get(), st.decisions().len(), |i| {
         row(i, st.decision_row(i), false)
     });
+    let n_entries = st.browser.as_ref().map_or(0, |b| b.entries.len());
+    let entries = rows_in(v.win_entries.get(), n_entries, |i| {
+        row(i, st.entry_row(i), false)
+    });
     drop(st);
     update_model(&v.jobs, jobs);
     update_model(&v.snaps, snaps);
     update_model(&v.results, results);
     update_model(&v.decisions, decisions);
+    update_model(&v.entries, entries);
 }
 
 pub fn render(app: &App) {
@@ -547,8 +708,8 @@ pub fn render(app: &App) {
         st.snaps_problems.join("\n")
     } else if let (Some(j), false) = (job, st.snaps.is_empty()) {
         format!(
-            "{} snapshot(s) of '{}' in {}, newest first",
-            st.snaps.len(),
+            "{} of '{}' in {}, newest first",
+            plural(st.snaps.len() as u64, "snapshot", "snapshots"),
             j.name,
             j.repo
         )
@@ -604,6 +765,45 @@ pub fn render(app: &App) {
     s.set_can_add(b.is_none());
     s.set_add_hint(ss(st.new_error.clone().or(b).unwrap_or_default()));
     s.set_new_busy(st.new_busy);
+    s.set_editing(st.editing.is_some());
+    s.set_new_exclude(ss(&st.new_exclude));
+    s.set_can_edit(job.is_some() && !st.new_busy && !busy);
+    let db = st.delete_blocker();
+    s.set_can_delete(job.is_some() && db.is_none());
+    s.set_delete_hint(ss(db.unwrap_or_default()));
+    // Keep rules stored with the job.
+    let kb = st.keep_blocker();
+    s.set_can_save_keep(kb.is_none() && !busy);
+    s.set_keep_note(ss(match job.and_then(|j| j.keep).filter(|p| !p.is_empty()) {
+        Some(p) if st.keep_changed() => format!(
+            "Stored with the job: {}. Save these rules to apply them after each run.",
+            fb::policy_words(&p)
+        ),
+        Some(p) => format!("The job keeps {} after each run.", fb::policy_words(&p)),
+        None => "The job keeps every snapshot (no rules stored). Save these rules to apply them after each run.".into(),
+    }));
+    // The snapshot browser.
+    let br = st.browser.as_ref();
+    s.set_browsing(br.is_some());
+    s.set_entry_total(br.map_or(0, |b| b.entries.len()) as i32);
+    s.set_entry_current(br.and_then(|b| b.current).map_or(-1, |i| i as i32));
+    s.set_browse_path(ss(br
+        .map(|b| format!("{} : /{}", b.short, b.path))
+        .unwrap_or_default()));
+    s.set_browse_top(br.is_none_or(|b| b.path.is_empty()));
+    s.set_browse_note(ss(match br {
+        Some(b) if b.loading => "Reading the folder…".to_owned(),
+        Some(b) => b.error.clone().unwrap_or_default(),
+        None => String::new(),
+    }));
+    s.set_restore_text(ss(match br {
+        Some(b) if !b.restore_paths().is_empty() => {
+            let p = &b.restore_paths()[0];
+            format!("Restore {}", p.rsplit('/').next().unwrap_or(p))
+        }
+        _ => "Restore snapshot".to_owned(),
+    }));
+    s.set_restore_what(ss(st.restore_what()));
     drop(st);
     render_rows(app);
 }

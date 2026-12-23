@@ -57,6 +57,12 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
         )
     }));
     s.on_next(with(app, next));
+    s.on_copied(with(app, |app| {
+        app.toast(&crate::backup::Notice {
+            text: "Report copied".into(),
+            tone: crate::backup::Tone::Neutral,
+        })
+    }));
     s.on_refresh(with(app, load));
     render(app);
 }

@@ -227,9 +227,23 @@ fn audio_cd_rip_from_the_keyboard() {
     assert!(!s.get_musicbrainz());
     press(&ui, " ");
     assert!(s.get_musicbrainz());
+    // Two editions and a compilation match the demo disc: a chooser,
+    // reachable from the keyboard; the CD-TEXT names stay until a choice.
+    wait(&ui, "the matches", |ui| {
+        ui.global::<AudioState>().get_candidates().row_count() == 4
+    });
+    assert_ne!(s.get_album(), "Demo Album (Remastered)");
+    tab_to(&ui, "MusicBrainz release");
+    s.invoke_choose_release(1);
     wait(&ui, "the names", |ui| {
         ui.global::<AudioState>().get_album() == "Demo Album (Remastered)"
     });
+    assert_eq!(s.get_release(), 1);
+    assert!(
+        s.get_names_text().contains("one of 3 matches"),
+        "{}",
+        s.get_names_text()
+    );
     // Start rip; the demo disc has one unconfirmed position.
     tab_to(&ui, "Start rip");
     press(&ui, Key::Return);
@@ -433,5 +447,175 @@ fn disc_library_stop_asks_first() {
     assert!(s.get_headline().contains("stopped"), "{}", s.get_headline());
     // The batch settings can be changed again.
     assert!(s.get_options_enabled());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn library_ready(tag: &str) -> (AppWindow, Rc<App>, std::path::PathBuf) {
+    let (ui, app) = setup("library");
+    wait(&ui, "the drives", |ui| {
+        ui.global::<LibraryState>().get_drives().row_count() >= 2
+    });
+    let dir = temp_dir(tag);
+    drivesalvage_gui::pages::library::set_folder(&app, dir.clone());
+    wait(&ui, "the catalogue", |ui| {
+        ui.global::<LibraryState>().get_entry_total() > 0
+    });
+    (ui, app, dir)
+}
+
+/// Presets saved (a name in use asks first) and deleted, a disc's notes,
+/// the HTML export (never into a folder with files) and a rebuild, from
+/// the keyboard. The demo backend writes nothing.
+#[test]
+fn disc_library_presets_notes_export_and_rebuild() {
+    let (ui, _app, dir) = library_ready("library-more");
+    let s = ui.global::<LibraryState>();
+    let a = ui.global::<AppState>();
+    // Presets.
+    assert!(!s.get_can_save_preset());
+    tab_to(&ui, "Save these settings as a preset");
+    for c in "Box set".chars() {
+        press(&ui, c.to_string());
+    }
+    assert!(s.get_can_save_preset());
+    assert_eq!(s.get_save_preset_text(), "Save as preset");
+    tab_to(&ui, "Save as preset");
+    press(&ui, Key::Return);
+    wait(&ui, "the saved preset", |ui| {
+        ui.global::<AppState>().get_toast_text().contains("saved")
+    });
+    let first = s.get_presets().row_data(1).unwrap().to_string();
+    s.invoke_set_preset_name(first.clone().into());
+    assert_eq!(s.get_save_preset_text(), "Replace preset…");
+    s.invoke_save_preset();
+    assert!(a.get_dialog_shown(), "a name in use asks first");
+    assert_eq!(a.get_dialog_confirm(), "Replace preset");
+    a.invoke_dialog_cancelled();
+    // Delete the chosen preset: asks first.
+    assert!(!s.get_can_delete_preset());
+    s.invoke_set_preset(1);
+    assert!(s.get_can_delete_preset());
+    tab_to(&ui, "Delete preset");
+    press(&ui, Key::Return);
+    assert_eq!(a.get_dialog_confirm(), "Delete preset");
+    a.invoke_dialog_confirmed();
+    wait(&ui, "the deleted preset", |ui| {
+        ui.global::<AppState>().get_toast_text().contains("deleted")
+    });
+    assert_eq!(s.get_preset(), 0);
+    // Notes of the selected disc.
+    s.set_tab(1);
+    s.invoke_select_entry(0);
+    tab_to(&ui, "Edit notes");
+    press(&ui, Key::Return);
+    assert!(s.get_note_open());
+    assert_eq!(s.get_note_title(), "Wedding, June 2019");
+    tab_to(&ui, "Notes");
+    for c in "Box 3".chars() {
+        press(&ui, c.to_string());
+    }
+    press(&ui, Key::Return);
+    wait(&ui, "the saved notes", |ui| {
+        !ui.global::<LibraryState>().get_note_open()
+    });
+    assert_eq!(s.get_entry_notes(), "Box 3");
+    // Export: a folder with files is refused, a new one is fine.
+    std::fs::write(dir.join("keep.txt"), b"mine").unwrap();
+    drivesalvage_gui::pages::library::export_html(&_app, dir.clone());
+    wait(&ui, "the refused export", |ui| {
+        !ui.global::<LibraryState>().get_chore_result().is_empty()
+    });
+    assert!(
+        s.get_chore_result().contains("not empty"),
+        "{}",
+        s.get_chore_result()
+    );
+    assert!(!s.get_has_export());
+    drivesalvage_gui::pages::library::export_html(&_app, dir.join("page"));
+    wait(&ui, "the export", |ui| {
+        ui.global::<LibraryState>().get_has_export()
+    });
+    assert!(s.get_chore_result().contains("Catalogue page written"));
+    assert!(!dir.join("page").exists(), "the demo writes nothing");
+    // Rebuild from the keyboard.
+    tab_to(&ui, "Rebuild catalogue");
+    press(&ui, Key::Return);
+    wait(&ui, "the rebuild", |ui| {
+        let s = ui.global::<LibraryState>();
+        !s.get_chore_running() && s.get_chore_result().contains("rebuilt")
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The retry batch takes only the discs that need another pass; a
+/// one-drive batch shows its live sector map; the background service's
+/// controls (the demo service is put in place by the test).
+#[test]
+fn disc_library_retry_map_and_service() {
+    let (ui, app, dir) = library_ready("library-retry");
+    let s = ui.global::<LibraryState>();
+    let a = ui.global::<AppState>();
+    assert!(s.get_can_retry(), "{}", s.get_retry_hint());
+    assert!(
+        s.get_retry_text().starts_with("Retry "),
+        "{}",
+        s.get_retry_text()
+    );
+    // One drive: the live map.
+    s.invoke_toggle_drive(1, false);
+    tab_to(&ui, "Retry ");
+    press(&ui, Key::Return);
+    assert!(s.get_busy());
+    assert!(
+        s.get_headline().starts_with("Retry batch"),
+        "{}",
+        s.get_headline()
+    );
+    wait(&ui, "the batch", |ui| {
+        !ui.global::<LibraryState>().get_busy()
+    });
+    assert!(s.get_has_map());
+    assert!(!s.get_map_summary().is_empty());
+    // The service (the demo backend has none: the test puts one in place,
+    // again after each answer, whose status poll finds no service).
+    assert!(!s.get_service_on());
+    let with_service = || {
+        app.pages.library.state.borrow_mut().service =
+            Some(drivesalvage_gui::backend::demo_library::demo_service());
+        drivesalvage_gui::pages::library::render(&app);
+    };
+    with_service();
+    assert!(s.get_service_on());
+    assert!(s.get_service_batch());
+    assert_eq!(s.get_service_drives().row_count(), 2);
+    assert!(!s.get_can_service_start(), "{}", s.get_service_start_hint());
+    tab_to(&ui, "Pause intake");
+    press(&ui, Key::Return);
+    wait(&ui, "the paused intake", |ui| {
+        let s = ui.global::<LibraryState>();
+        ui.global::<AppState>()
+            .get_toast_text()
+            .contains("Intake paused")
+            && !s.get_service_on()
+    });
+    with_service();
+    tab_to(&ui, "Stop service batch");
+    press(&ui, Key::Return);
+    assert_eq!(a.get_dialog_confirm(), "Stop batch");
+    a.invoke_dialog_confirmed();
+    wait(&ui, "the stopped service batch", |ui| {
+        let s = ui.global::<LibraryState>();
+        ui.global::<AppState>()
+            .get_toast_text()
+            .contains("current step")
+            && !s.get_service_on()
+    });
+    with_service();
+    s.invoke_service_eject(1);
+    wait(&ui, "the eject", |ui| {
+        ui.global::<AppState>()
+            .get_toast_text()
+            .contains("/dev/sr2 ejected")
+    });
     let _ = std::fs::remove_dir_all(dir);
 }

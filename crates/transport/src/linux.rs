@@ -251,6 +251,12 @@ impl LinuxDevice {
         self.timeout_ms = ms;
     }
 
+    /// The opened node's metadata (fstat of the descriptor, not of the path):
+    /// what `drivesalvage-helper` binds a drive by.
+    pub fn metadata(&self) -> io::Result<std::fs::Metadata> {
+        self.file.metadata()
+    }
+
     /// For an NVMe namespace block device, the namespace ID the kernel maps it to.
     /// `None` for controller character devices and non-NVMe devices.
     pub fn nvme_namespace_id(&self) -> Option<u32> {

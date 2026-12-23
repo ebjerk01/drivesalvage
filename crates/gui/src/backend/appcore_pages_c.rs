@@ -297,11 +297,12 @@ impl PagesC for AppcoreBackend {
         &self,
         repo: &Path,
         snapshot: &str,
+        paths: &[String],
         target: &Path,
         stop: &AtomicBool,
         ev: &mut dyn FnMut(JobEvent),
     ) -> Result<fb::Restored, String> {
-        fb::restore(repo, snapshot, &[], target, stop, &mut feed(ev))
+        fb::restore(repo, snapshot, paths, target, stop, &mut feed(ev))
     }
 
     fn fb_check(
@@ -338,6 +339,24 @@ impl PagesC for AppcoreBackend {
             .into_iter()
             .find(|r| r.name == n.name.trim())
             .ok_or_else(|| format!("The job '{}' was saved but cannot be read back", n.name))
+    }
+
+    fn fb_ls(&self, repo: &Path, snapshot: &str, path: &str) -> Result<Vec<fb::SnapEntry>, String> {
+        fb::snapshot_ls(repo, snapshot, path)
+    }
+
+    fn fb_edit_job(&self, f: &fb::JobForm) -> Result<fb::JobRow, String> {
+        fb::save_job_form(f)?;
+        fb_row(&f.name)
+    }
+
+    fn fb_set_keep(&self, job: &str, keep: Option<fb::Policy>) -> Result<fb::JobRow, String> {
+        fb::set_keep(job, keep)?;
+        fb_row(job)
+    }
+
+    fn fb_delete_job(&self, job: &str) -> Result<fb::Deleted, String> {
+        fb::delete_job(job)
     }
 
     // ==== fbackup (end) ====
@@ -526,3 +545,11 @@ fn tape_update(ev: &mut dyn FnMut(crate::tape::TapeEvent), u: drivesalvage_appco
 use drivesalvage_appcore::filebackup as fb;
 
 // ==== fbackup helpers (end) ====
+
+/// A job's row after a change.
+fn fb_row(job: &str) -> Result<fb::JobRow, String> {
+    fb::rows()
+        .into_iter()
+        .find(|r| r.name == job)
+        .ok_or_else(|| format!("The job '{job}' was saved but cannot be read back"))
+}

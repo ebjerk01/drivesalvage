@@ -252,6 +252,43 @@ fn item(p: &str, size: u64, state: State, deleted: bool) -> Item {
 }
 
 /// The made-up files of a source.
+/// A made-up photo (sky, sea and sand) as a PNG, 240 × 160.
+pub fn demo_photo_png(seed: u32) -> Vec<u8> {
+    let (w, h) = (240u32, 160u32);
+    let mut px = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let t = y as f32 / h as f32;
+            let wave = ((x as f32 / 9.0 + seed as f32).sin() * 3.0) as i32;
+            let (r, g, b) = if (y as i32) < 78 + wave / 2 {
+                (90.0 + 120.0 * t, 150.0 + 80.0 * t, 235.0 - 20.0 * t)
+            } else if (y as i32) < 112 + wave {
+                (30.0, 110.0 + 60.0 * t, 170.0)
+            } else {
+                (225.0 - 30.0 * t, 200.0 - 30.0 * t, 150.0 - 20.0 * t)
+            };
+            let sun = {
+                let (dx, dy) = (x as f32 - 180.0, y as f32 - 34.0);
+                dx * dx + dy * dy < 280.0
+            };
+            if sun {
+                px.extend_from_slice(&[255, 236, 150]);
+            } else {
+                px.extend_from_slice(&[r as u8, g as u8, b as u8]);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut wr = enc.write_header().expect("png header");
+        wr.write_image_data(&px).expect("png data");
+    }
+    out
+}
+
 pub fn demo_scan(src: &Source) -> Scanned {
     let (table, vols, summary, notes) = match src {
         Source::Zfs(t) => (
@@ -810,6 +847,23 @@ impl PagesB for DemoBackend {
         }
         r.verdict = diskfiles::copied_verdict(&r);
         Ok(r)
+    }
+
+    fn files_preview(
+        &self,
+        src: &Source,
+        scanned: &Scanned,
+        node: usize,
+    ) -> Result<Vec<u8>, String> {
+        std::thread::sleep(self.delay);
+        if !matches!(src, Source::Image { .. }) {
+            return Err("Previews show photos of disk images only".into());
+        }
+        let n = scanned.tree.nodes.get(node).ok_or("No such file")?;
+        if !n.is_photo() || !matches!(n.state, State::Intact | State::Good) {
+            return Err(format!("{} has no preview: only intact photos do", n.name));
+        }
+        Ok(demo_photo_png(n.name.len() as u32))
     }
 
     fn image_open(&self, p: &Path) -> Result<Opened, String> {

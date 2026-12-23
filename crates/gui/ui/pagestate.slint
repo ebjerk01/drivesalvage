@@ -167,6 +167,10 @@ export global AudioState {
     callback set-format(int);
     callback set-accuraterip(bool);
     callback set-musicbrainz(bool);
+    // Several MusicBrainz matches: the first entry is "choose…".
+    in-out property <[string]> candidates;
+    in-out property <int> release;
+    callback choose-release(int);
     callback lookup-names();
     callback choose-folder();
     callback set-name(string);
@@ -289,4 +293,65 @@ export global LibraryState {
     callback set-create-ecc(bool);
     callback start-check();
     callback stop-check();
+    // Presets.
+    in-out property <string> preset-name;
+    in-out property <bool> can-save-preset;
+    in-out property <string> save-preset-text: "Save as preset";
+    in-out property <bool> can-delete-preset;
+    callback set-preset-name(string);
+    callback save-preset();
+    callback delete-preset();
+    // The selected disc's title and notes.
+    in-out property <bool> note-open;
+    in-out property <string> note-title;
+    in-out property <string> note-text;
+    in-out property <bool> note-busy;
+    in-out property <string> entry-notes;
+    callback open-note(bool);
+    callback set-note-title(string);
+    callback set-note-text(string);
+    callback save-note();
+    // Export and rebuild the catalogue.
+    in-out property <bool> can-chore;
+    in-out property <string> chore-hint;
+    in-out property <bool> chore-running;
+    in-out property <string> chore-word;
+    in-out property <string> chore-result;
+    in-out property <Tone> chore-tone;
+    in-out property <bool> has-export;
+    callback export-html();
+    callback open-export();
+    callback rebuild();
+    callback stop-rebuild();
+    // The retry batch.
+    in-out property <bool> can-retry;
+    in-out property <string> retry-text: "Retry discs…";
+    in-out property <string> retry-hint;
+    callback retry();
+    // The background service's controls.
+    in-out property <bool> service-on;
+    in-out property <bool> service-busy;
+    in-out property <bool> service-paused;
+    in-out property <bool> service-batch;
+    in-out property <bool> can-service-start;
+    in-out property <string> service-start-hint;
+    in-out property <[ListRow]> service-drives;
+    callback service-start();
+    callback service-intake(bool);
+    callback service-stop();
+    callback service-stop-drive(int);
+    callback service-eject(int);
+    // The live sector map of a one-drive batch.
+    in-out property <[CellState]> map-cells;
+    in-out property <[LegendItem]> map-legend;
+    in-out property <int> map-reading: -1;
+    in-out property <string> map-scale;
+    in-out property <string> map-summary;
+    in-out property <bool> map-live;
+    in-out property <bool> has-map;
+    callback map-geometry(int, int);
+    pure callback map-describe(int) -> string;
+    callback map-zoom-in(int);
+    callback map-zoom-out();
+    callback map-zoom-reset();
 }

@@ -17,14 +17,21 @@ use drivesalvage_appcore::Update;
 use jiff::Timestamp;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
+use super::kit_b::MapPane;
 use super::{background, list_row, open_path, rows_in, ss, stats, tone, window};
 use crate::app::{update_model, App};
 use crate::backup::{Notice, Tone};
-use crate::library::{card_look, outcome_look, Library, Phase, DUPLICATES};
+use crate::library::{card_look, outcome_look, Chore, Library, Phase, ServiceCtl, DUPLICATES};
 use crate::ui::{AppWindow, CardView, DriveChoice, LibraryState, ListRow, PagePhase};
 
 /// The page's dialog: stop the batch?
 pub const ASK_STOP: u32 = 2;
+/// Its other dialogs (120 to 129, [`answer`]): replace a preset?
+pub const ASK_REPLACE_PRESET: u32 = 120;
+/// Delete the chosen preset?
+pub const ASK_DELETE_PRESET: u32 = 121;
+/// Stop the background service's batch?
+pub const ASK_SERVICE_STOP: u32 = 122;
 
 #[derive(Default)]
 pub struct View {
@@ -37,7 +44,9 @@ pub struct View {
     reports_win: Cell<(usize, usize)>,
     stop: RefCell<Option<Arc<AtomicBool>>>,
     check_stop: RefCell<Option<Arc<AtomicBool>>>,
+    chore_stop: RefCell<Option<Arc<AtomicBool>>>,
     drives_loaded: Cell<bool>,
+    map: MapPane,
 }
 
 fn now() -> Timestamp {
@@ -206,6 +215,7 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
         }
     });
     s.on_start_check(on(start_check));
+    install_more(app, &s);
     s.on_stop_check(on(|app| {
         if app.pages.library.state.borrow_mut().stop_check() {
             if let Some(s) = app.pages.library.check_stop.borrow().as_ref() {
@@ -215,6 +225,379 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
         render(app);
     }));
     render(app);
+}
+
+fn install_more(app: &Rc<App>, s: &LibraryState) {
+    let on = |f: fn(&App)| {
+        let w = Rc::downgrade(app);
+        move || {
+            if let Some(app) = w.upgrade() {
+                f(&app)
+            }
+        }
+    };
+    let text = |f: fn(&mut Library, &str)| {
+        let w = Rc::downgrade(app);
+        move |t: slint::SharedString| {
+            if let Some(app) = w.upgrade() {
+                f(&mut app.pages.library.state.borrow_mut(), &t);
+                render(&app);
+            }
+        }
+    };
+    s.set_map_cells(ModelRc::from(app.pages.library.map.cells.clone()));
+    s.on_set_preset_name(text(|l, t| l.preset_name = t.chars().take(64).collect()));
+    s.on_save_preset(on(ask_save_preset));
+    s.on_delete_preset(on(ask_delete_preset));
+    let w = Rc::downgrade(app);
+    s.on_open_note(move |v| {
+        if let Some(app) = w.upgrade() {
+            app.pages.library.state.borrow_mut().open_note(v);
+            render(&app);
+        }
+    });
+    s.on_set_note_title(text(|l, t| l.note_title = t.chars().take(200).collect()));
+    s.on_set_note_text(text(|l, t| l.note_text = t.chars().take(4000).collect()));
+    s.on_save_note(on(save_note));
+    s.on_export_html(on(|app| {
+        app.pick_folder(
+            "Choose a new or empty folder for the catalogue page",
+            export_html,
+        )
+    }));
+    s.on_open_export(on(|app| {
+        let p = app.pages.library.state.borrow().exported.clone();
+        if let Some(p) = p {
+            open_path(app, &p);
+        }
+    }));
+    s.on_rebuild(on(|app| chore(app, Chore::Rebuild)));
+    s.on_stop_rebuild(on(|app| {
+        if app.pages.library.state.borrow_mut().stop_chore() {
+            if let Some(s) = app.pages.library.chore_stop.borrow().as_ref() {
+                s.store(true, Ordering::Relaxed);
+            }
+        }
+        render(app);
+    }));
+    s.on_retry(on(start_retry));
+    s.on_service_start(on(service_start));
+    let w = Rc::downgrade(app);
+    s.on_service_intake(move |paused| {
+        if let Some(app) = w.upgrade() {
+            service_ctl(&app, ServiceCtl::Intake(paused));
+        }
+    });
+    s.on_service_stop(on(ask_service_stop));
+    let w = Rc::downgrade(app);
+    s.on_service_stop_drive(move |i| {
+        if let Some(app) = w.upgrade() {
+            let d = app.pages.library.state.borrow().service_drives();
+            if let Some((p, _, _)) = d.get(i.max(0) as usize) {
+                service_ctl(&app, ServiceCtl::StopDrive(p.clone()));
+            }
+        }
+    });
+    let w = Rc::downgrade(app);
+    s.on_service_eject(move |i| {
+        if let Some(app) = w.upgrade() {
+            let d = app.pages.library.state.borrow().service_drives();
+            if let Some((p, _, _)) = d.get(i.max(0) as usize) {
+                service_ctl(&app, ServiceCtl::Eject(p.clone()));
+            }
+        }
+    });
+    let w = Rc::downgrade(app);
+    s.on_map_geometry(move |c, r| {
+        if let Some(app) = w.upgrade() {
+            if app.pages.library.map.geometry(c, r) {
+                render_map(&app);
+            }
+        }
+    });
+    let w = Rc::downgrade(app);
+    s.on_map_describe(move |i| {
+        w.upgrade()
+            .map(|app| {
+                let st = app.pages.library.state.borrow();
+                app.pages.library.map.describe(st.map.as_ref(), i)
+            })
+            .unwrap_or_default()
+    });
+    let w = Rc::downgrade(app);
+    s.on_map_zoom_in(move |i| {
+        if let Some(app) = w.upgrade() {
+            let z = {
+                let st = app.pages.library.state.borrow();
+                app.pages.library.map.zoom_in(st.map.as_ref(), i)
+            };
+            if z {
+                render_map(&app);
+            }
+        }
+    });
+    s.on_map_zoom_out(on(|app| {
+        let z = {
+            let st = app.pages.library.state.borrow();
+            app.pages.library.map.zoom_out(st.map.as_ref())
+        };
+        if z {
+            render_map(app);
+        }
+    }));
+    s.on_map_zoom_reset(on(|app| {
+        if app.pages.library.map.zoom_reset() {
+            render_map(app);
+        }
+    }));
+}
+
+/// Show the page's last message as a toast.
+fn notice(app: &App) {
+    let n = app.pages.library.state.borrow_mut().notice.take();
+    if let Some((text, tone)) = n {
+        app.toast(&Notice { text, tone });
+    }
+}
+
+/// Save the settings as a preset; a name in use asks first.
+pub fn ask_save_preset(app: &App) {
+    let (exists, name) = {
+        let st = app.pages.library.state.borrow();
+        if st.preset_blocker().is_some() {
+            drop(st);
+            render(app);
+            return;
+        }
+        (st.preset_exists(), st.preset_name.trim().to_owned())
+    };
+    if exists {
+        super::ask(
+            app,
+            ASK_REPLACE_PRESET,
+            &format!("Replace the preset “{name}”?"),
+            "A preset of that name is in the library. Its settings are replaced by the ones on this page.",
+            "Replace preset",
+            true,
+        );
+    } else {
+        save_preset(app);
+    }
+}
+
+fn save_preset(app: &App) {
+    let Some((o, name, replace)) = app.pages.library.state.borrow_mut().start_save_preset() else {
+        render(app);
+        return;
+    };
+    let b = app.backend.clone();
+    background(
+        app,
+        "library preset",
+        move || b.library_save_preset(&o, &name, replace),
+        |app, r| {
+            app.pages.library.state.borrow_mut().preset_saved(r);
+            notice(app);
+            load(app);
+        },
+    );
+    render(app);
+}
+
+/// Delete the chosen preset (asks first).
+pub fn ask_delete_preset(app: &App) {
+    let Some((_, name)) = app.pages.library.state.borrow().delete_preset_question() else {
+        return;
+    };
+    super::ask(
+        app,
+        ASK_DELETE_PRESET,
+        &format!("Delete the preset “{name}”?"),
+        "The preset is removed from the library. Discs and batch reports made with it stay as they are.",
+        "Delete preset",
+        true,
+    );
+}
+
+fn delete_preset(app: &App) {
+    let Some((root, name)) = app.pages.library.state.borrow_mut().start_delete_preset() else {
+        return;
+    };
+    let b = app.backend.clone();
+    background(
+        app,
+        "library preset",
+        move || b.library_delete_preset(&root, &name),
+        |app, r| {
+            app.pages.library.state.borrow_mut().preset_deleted(r);
+            notice(app);
+            load(app);
+        },
+    );
+    render(app);
+}
+
+/// Save the selected disc's title and notes.
+pub fn save_note(app: &App) {
+    let Some((root, id, title, notes)) = app.pages.library.state.borrow_mut().start_save_note()
+    else {
+        return;
+    };
+    let b = app.backend.clone();
+    background(
+        app,
+        "library note",
+        move || b.library_save_note(&root, &id, &title, &notes),
+        |app, r| {
+            app.pages.library.state.borrow_mut().note_saved(r);
+            notice(app);
+            render(app);
+        },
+    );
+    render(app);
+}
+
+/// Write the HTML catalogue into `dir` (a new or empty folder).
+pub fn export_html(app: &App, dir: PathBuf) {
+    chore(app, Chore::Export(dir));
+}
+
+fn chore(app: &App, c: Chore) {
+    let Some(root) = app.pages.library.state.borrow_mut().start_chore(c.clone()) else {
+        render(app);
+        return;
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    *app.pages.library.chore_stop.borrow_mut() = Some(stop.clone());
+    let b = app.backend.clone();
+    background(
+        app,
+        "library chore",
+        move || match c {
+            Chore::Export(dir) => b.library_export(&root, &dir),
+            Chore::Rebuild => b.library_rebuild(&root, &stop),
+        },
+        |app, r| {
+            app.pages.library.chore_stop.borrow_mut().take();
+            let rebuilt = app.pages.library.state.borrow().chore == Some(Chore::Rebuild);
+            app.pages.library.state.borrow_mut().chore_done(r);
+            if rebuilt {
+                load(app);
+            }
+            render(app);
+        },
+    );
+    render(app);
+}
+
+/// The retry batch: only the discs that need another pass.
+pub fn start_retry(app: &App) {
+    let Some(o) = app.pages.library.state.borrow_mut().start_retry() else {
+        render(app);
+        return;
+    };
+    run_batch(app, o);
+}
+
+/// Hand the batch to the background service.
+pub fn service_start(app: &App) {
+    let Some(o) = app.pages.library.state.borrow_mut().start_in_service() else {
+        render(app);
+        return;
+    };
+    let b = app.backend.clone();
+    background(
+        app,
+        "service start",
+        move || b.service_start(&o),
+        |app, r| {
+            app.pages.library.state.borrow_mut().service_done(r);
+            notice(app);
+            service(app);
+        },
+    );
+    render(app);
+}
+
+fn service_ctl(app: &App, c: ServiceCtl) {
+    let Some(c) = app.pages.library.state.borrow_mut().service_ctl(c) else {
+        render(app);
+        return;
+    };
+    let b = app.backend.clone();
+    background(
+        app,
+        "service control",
+        move || b.service_control(&c),
+        |app, r| {
+            app.pages.library.state.borrow_mut().service_done(r);
+            notice(app);
+            service(app);
+        },
+    );
+    render(app);
+}
+
+/// Stop the service's batch (asks first).
+pub fn ask_service_stop(app: &App) {
+    if !app
+        .pages
+        .library
+        .state
+        .borrow()
+        .service
+        .as_ref()
+        .is_some_and(|s| s.batch.as_ref().is_some_and(|b| !b.stopping))
+    {
+        return;
+    }
+    super::ask(
+        app,
+        ASK_SERVICE_STOP,
+        "Stop the service's batch?",
+        "Each drive stops after its current step. Finished discs stay in the library; a disc being read is kept as interrupted and goes on at its next pass.",
+        "Stop batch",
+        true,
+    );
+}
+
+/// A dialog of this page (120 to 129) was confirmed.
+pub fn answer(app: &App, id: u32) {
+    match id {
+        ASK_REPLACE_PRESET => save_preset(app),
+        ASK_DELETE_PRESET => delete_preset(app),
+        ASK_SERVICE_STOP => {
+            let job = app
+                .pages
+                .library
+                .state
+                .borrow()
+                .service
+                .as_ref()
+                .and_then(|s| s.batch.as_ref().map(|b| b.job.clone()));
+            if let Some(job) = job {
+                service_ctl(app, ServiceCtl::StopBatch(job));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn render_map(app: &App) {
+    let Some(ui) = app.ui() else {
+        return;
+    };
+    let s = ui.global::<LibraryState>();
+    let st = app.pages.library.state.borrow();
+    let out = app.pages.library.map.render(st.map.as_ref());
+    s.set_has_map(out.is_some());
+    if let Some(o) = out {
+        s.set_map_reading(if st.busy() { o.reading } else { -1 });
+        s.set_map_scale(o.scale);
+        s.set_map_legend(o.legend);
+        s.set_map_summary(o.summary);
+        s.set_map_live(st.busy() && o.live);
+    }
 }
 
 /// The library folder (also kept in the settings).
@@ -322,15 +705,31 @@ pub fn start(app: &App) {
         render(app);
         return;
     };
+    run_batch(app, o);
+}
+
+fn run_batch(app: &App, o: drivesalvage_appcore::library::BatchOptions) {
+    app.pages.library.map.reset();
     let stop = Arc::new(AtomicBool::new(false));
     *app.pages.library.stop.borrow_mut() = Some(stop.clone());
     let b = app.backend.clone();
     let mail = app.mail.clone();
+    let map_mail = app.mail.clone();
     let spawned = std::thread::Builder::new()
         .name("library batch".into())
         .spawn(move || {
+            let mut map = move |e: crate::backend::pages_b::JobEvent| {
+                map_mail.post(move |app| {
+                    let reset = matches!(e, crate::backend::pages_b::JobEvent::MapReset(_));
+                    app.pages.library.state.borrow_mut().map_event(e);
+                    if reset {
+                        app.pages.library.map.reset();
+                    }
+                    render_map(app);
+                });
+            };
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                b.library_batch(&o, &stop, &mut |d, e| {
+                b.library_batch(&o, &stop, &mut map, &mut |d, e| {
                     let e = e.clone();
                     mail.post(move |app| {
                         let fx = app.pages.library.state.borrow_mut().event(d, &e);
@@ -665,6 +1064,86 @@ pub fn render(app: &App) {
             s.set_check_details(ss(""));
         }
     }
+    // Presets, notes, export and rebuild, retry, the service.
+    if s.get_preset_name().as_str() != st.preset_name {
+        s.set_preset_name(ss(&st.preset_name));
+    }
+    let pb = st.preset_blocker();
+    s.set_can_save_preset(pb.is_none() && !st.busy());
+    s.set_save_preset_text(ss(if st.preset_exists() {
+        "Replace preset…"
+    } else {
+        "Save as preset"
+    }));
+    s.set_can_delete_preset(st.delete_preset_question().is_some());
+    s.set_note_open(st.note_open);
+    if s.get_note_title().as_str() != st.note_title {
+        s.set_note_title(ss(&st.note_title));
+    }
+    if s.get_note_text().as_str() != st.note_text {
+        s.set_note_text(ss(&st.note_text));
+    }
+    s.set_note_busy(st.note_busy);
+    s.set_entry_notes(ss(st
+        .entry()
+        .and_then(|e| e.record.notes.clone())
+        .unwrap_or_default()));
+    let cb = st.chore_blocker();
+    s.set_can_chore(cb.is_none());
+    s.set_chore_hint(ss(cb.unwrap_or_default()));
+    s.set_chore_running(st.chore.is_some());
+    s.set_chore_word(ss(match (&st.chore, st.chore_stopping) {
+        (Some(Chore::Export(_)), _) => "Writing the catalogue page…",
+        (Some(Chore::Rebuild), false) => "Rebuilding the catalogue from the disc folders…",
+        (Some(Chore::Rebuild), true) => "Stopping the rebuild…",
+        (None, _) => "",
+    }));
+    match &st.chore_result {
+        Some((ok, t)) => {
+            s.set_chore_result(ss(t));
+            s.set_chore_tone(tone(if *ok { Tone::Good } else { Tone::Bad }));
+        }
+        None => s.set_chore_result(ss("")),
+    }
+    s.set_has_export(st.exported.is_some() && st.chore.is_none());
+    let n = st.retry_count();
+    let rb = st.retry_blocker();
+    s.set_can_retry(rb.is_none());
+    s.set_retry_text(ss(match n {
+        0 => "Retry discs…".to_owned(),
+        n => format!("Retry {}", crate::human::plural(n as u64, "disc", "discs")),
+    }));
+    s.set_retry_hint(ss(rb.unwrap_or_else(|| {
+        "Put in discs from the “needs another pass” list: each is read again where it failed; other discs are ejected unread".into()
+    })));
+    let svc = st.service.as_ref();
+    s.set_service_on(svc.is_some());
+    s.set_service_busy(st.service_busy);
+    s.set_service_paused(svc.is_some_and(|s| s.intake_paused));
+    s.set_service_batch(svc.is_some_and(|s| s.batch.as_ref().is_some_and(|b| !b.stopping)));
+    let sb = st.service_start_blocker();
+    s.set_can_service_start(sb.is_none() && !st.service_busy);
+    s.set_service_start_hint(ss(sb.unwrap_or_default()));
+    s.set_service_drives(ModelRc::new(VecModel::from(
+        st.service_drives()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (p, line, busy))| {
+                let t = if busy { Tone::Accent } else { Tone::Neutral };
+                list_row(
+                    i,
+                    &p.display().to_string(),
+                    &line,
+                    "",
+                    t,
+                    if busy { "IN BATCH" } else { "" },
+                    t,
+                    busy,
+                )
+            })
+            .collect::<Vec<_>>(),
+    )));
     drop(st);
     render_lists(app);
+    render_map(app);
 }

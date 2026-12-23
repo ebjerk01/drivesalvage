@@ -14,7 +14,7 @@ import { TapeState } from "../pagestate3.slint";
 import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel, Overline } from "../components/controls.slint";
 import { StatGrid } from "../components/statgrid.slint";
 import { LogConsole } from "../components/logconsole.slint";
-import { ReportText } from "../components/checklist.slint";
+import { ReportText, ClipCopy } from "../components/checklist.slint";
 import { PageTitle, ListPane, PageTab, Chooser } from "../components/pagekit.slint";
 
 component Small inherits Text {
@@ -80,6 +80,19 @@ component CameraPanel inherits Panel {
         spacing: Theme.s2;
         Small { text: "Run these commands in a terminal (they ask for your password), then log out and in again:"; }
         ReportText { height: 176px; label: "Commands that give this account the camera"; text: TapeState.fix; }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Copy commands";
+                compact: true;
+                hint: "Put the commands on the clipboard, to paste into a terminal";
+                clicked => {
+                    fixclip.copy();
+                    TapeState.copied();
+                }
+            }
+            fixclip := ClipCopy { text: TapeState.fix; }
+        }
     }
     if TapeState.sim-note != "": Small { text: TapeState.sim-note; font-size: Theme.t-caption; color: Theme.text-faint; }
     HorizontalLayout {

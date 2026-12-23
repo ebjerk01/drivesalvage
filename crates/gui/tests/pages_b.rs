@@ -247,6 +247,62 @@ fn files_from_the_keyboard() {
 }
 
 #[test]
+fn files_marks_copy_together_and_photos_preview() {
+    let (ui, app) = setup("files");
+    let s = ui.global::<FilesState>();
+    pages::files::open_image(&app, PathBuf::from(DEMO_RESCUE).join("disk.img"));
+    wait(&ui, "what the image is", |ui| {
+        ui.global::<FilesState>().get_has_map()
+    });
+    ctrl(&ui, Key::Return);
+    wait(&ui, "the files", |ui| {
+        let s = ui.global::<FilesState>();
+        !s.get_busy() && s.get_has_tree()
+    });
+    assert_eq!(s.get_copy_text(), "Copy selected");
+    // A photo shows its preview.
+    s.invoke_set_query("IMG_1001".into());
+    assert_eq!(s.get_total(), 1);
+    tab_to(&ui, "Partitions and files");
+    wait(&ui, "the preview", |ui| {
+        let s = ui.global::<FilesState>();
+        s.get_has_preview() && !s.get_preview_loading()
+    });
+    assert!(s.get_preview_caption().contains("IMG_1001.JPG"));
+    assert_eq!(s.get_preview().size().width, 240);
+    // Space marks it; a second photo is marked from another search.
+    press(&ui, " ");
+    assert_eq!(s.get_marks(), 1);
+    s.invoke_set_query("IMG_2001".into());
+    tab_to(&ui, "Partitions and files");
+    press(&ui, " ");
+    assert_eq!(s.get_marks(), 2);
+    assert!(s.get_selection().starts_with("Marked: 2 files"));
+    // Space again unmarks; once more marks.
+    press(&ui, " ");
+    assert_eq!(s.get_marks(), 1);
+    press(&ui, " ");
+    s.invoke_set_query("".into());
+    // A folder row has no preview.
+    wait(&ui, "no preview", |ui| {
+        !ui.global::<FilesState>().get_has_preview()
+    });
+    pages::files::set_out(&app, PathBuf::from(DEMO_RESCUE).join("marked"));
+    tab_to(&ui, "Copy 2 marked");
+    press(&ui, Key::Return);
+    wait(&ui, "the copy", |ui| {
+        let s = ui.global::<FilesState>();
+        !s.get_busy() && s.get_has_copy()
+    });
+    let copied = s.get_copy_stats().row_data(0).unwrap();
+    assert_eq!(copied.value, "2");
+    tab_to(&ui, "Clear marks");
+    press(&ui, Key::Return);
+    assert_eq!(s.get_marks(), 0);
+    assert_eq!(s.get_copy_text(), "Copy selected");
+}
+
+#[test]
 fn files_zfs_pool_and_android_entry_points() {
     let (ui, app) = setup("files");
     let s = ui.global::<FilesState>();
@@ -392,6 +448,24 @@ fn diagnose_from_the_keyboard_and_on_to_rescue() {
     assert!(s.get_findings().row_count() > 0);
     assert!(!s.get_report().is_empty());
     assert!(!s.get_next_label().is_empty());
+    // Copy report puts the whole report on the clipboard: paste it into
+    // the Files search field to see.
+    tab_to(&ui, "Copy report");
+    press(&ui, Key::Return);
+    assert_eq!(ui.global::<AppState>().get_toast_text(), "Report copied");
+    ui.global::<AppState>().invoke_navigate("files".into());
+    tab_to(&ui, "Search the files");
+    ctrl(&ui, "v");
+    let pasted = ui.global::<FilesState>().get_query().to_string();
+    let report = s.get_report().to_string();
+    // A one-line field: the report's line breaks become spaces.
+    let head: String = pasted.chars().take(40).collect();
+    assert!(
+        head.chars().count() == 40 && report.replace('\n', " ").starts_with(&head),
+        "pasted {pasted:?}"
+    );
+    ui.global::<FilesState>().invoke_set_query("".into());
+    ui.global::<AppState>().invoke_navigate("diagnose".into());
     // The next step opens Disk rescue with the disk chosen.
     tab_to(&ui, &s.get_next_label());
     press(&ui, Key::Return);

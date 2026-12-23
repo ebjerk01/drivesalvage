@@ -1674,21 +1674,38 @@ fn render_drive_state(o: &mut String, d: &DriveStateReport) {
 
 #[cfg(target_os = "linux")]
 fn read_device(a: &ReadArgs) -> Done {
+    use drivesalvage_transport::helper::HelperTransport;
     use drivesalvage_transport::linux::{catch_sigint, sigint_received};
-    let mut d = match open_device(&a.device, a.timeout_s) {
+    let d = match open_device(&a.device, a.timeout_s) {
+        Ok(d) => d,
+        Err(e) => return Done::fail(e),
+    };
+    let max = d.max_transfer_bytes();
+    // Without CAP_SYS_RAWIO the drive-state commands go through
+    // drivesalvage-helper (polkit); reads stay on this process's descriptor.
+    let wants = a.drive_state.allow && a.drive_state.wants_changes();
+    let mut d = match HelperTransport::auto(d, &a.device, wants) {
         Ok(d) => d,
         Err(e) => return Done::fail(e),
     };
     if let Err(e) = catch_sigint() {
         return Done::fail(format!("cannot install the Ctrl-C handler: {e}"));
     }
-    let max = d.max_transfer_bytes();
     if a.drive_state.wants_changes() {
-        eprintln!(
-            "drive settings are changed for this run and restored at its end; Ctrl-C stops \
-             the read and restores them, a second Ctrl-C quits without restoring (the drive \
-             then keeps them until power-off)"
-        );
+        if let Some(h) = d.helper_device() {
+            eprintln!(
+                "drive settings are changed through drivesalvage-helper ({} {} at {}) for this \
+                 run and restored at its end; Ctrl-C stops the read and restores them; if \
+                 drivesalvage quits early, the helper restores them",
+                h.vendor, h.product, h.node
+            );
+        } else {
+            eprintln!(
+                "drive settings are changed for this run and restored at its end; Ctrl-C stops \
+                 the read and restores them, a second Ctrl-C quits without restoring (the \
+                 drive then keeps them until power-off)"
+            );
+        }
     }
     match a.strategy.progress {
         crate::args::ProgressMode::Jsonl => {

@@ -195,6 +195,16 @@ impl PagesB for AppcoreBackend {
         sources::copy(src, scanned, picks, deleted, out, stop, &mut feed(ev))
     }
 
+    fn files_preview(
+        &self,
+        src: &Source,
+        scanned: &Scanned,
+        node: usize,
+    ) -> Result<Vec<u8>, String> {
+        source_images(src)?;
+        sources::photo_preview(src, scanned, node, sources::PREVIEW_SIDE)
+    }
+
     fn image_open(&self, p: &Path) -> Result<Opened, String> {
         image_only(p)?;
         images::open(p)

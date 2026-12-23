@@ -28,6 +28,29 @@ use jiff::Timestamp;
 
 use crate::backup::Tone;
 use crate::drives::{Device, Kind};
+use crate::map::SectorMap;
+
+/// What the page asks of the background service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceCtl {
+    /// Pause (true) or resume intake: no new disc is taken in.
+    Intake(bool),
+    /// Stop the service's running batch after its current step.
+    StopBatch(String),
+    /// Stop one drive of the service's batch; the others go on.
+    StopDrive(PathBuf),
+    /// Open a drive's tray.
+    Eject(PathBuf),
+}
+
+/// A catalogue chore on a worker thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chore {
+    /// Write the offline HTML catalogue into a new or empty folder.
+    Export(PathBuf),
+    /// Rebuild the catalogue from the disc folders.
+    Rebuild,
+}
 
 /// What a library holds, read on a worker thread.
 #[derive(Debug, Clone, Default)]
@@ -132,6 +155,30 @@ pub struct Library {
     pub check_result: Option<Result<(bool, String, String), String>>,
     // The background service (None: not running).
     pub service: Option<Status>,
+    /// A service request is under way.
+    pub service_busy: bool,
+    // Presets: the name to save the settings under.
+    pub preset_name: String,
+    pub preset_busy: bool,
+    // The selected disc's title and notes.
+    pub note_open: bool,
+    pub note_title: String,
+    pub note_text: String,
+    pub note_busy: bool,
+    // Export and rebuild.
+    pub chore: Option<Chore>,
+    pub chore_stopping: bool,
+    /// The last chore's verdict (ok, text) and the exported page.
+    pub chore_result: Option<(bool, String)>,
+    pub exported: Option<PathBuf>,
+    /// The batch reads only the discs that need another pass.
+    pub retry: bool,
+    /// The live sector map of a one-drive batch.
+    pub map: Option<SectorMap>,
+    /// A message for a toast, taken by the glue.
+    pub notice: Option<(String, Tone)>,
+    /// Choose this preset when the library is read again.
+    pub want_preset: Option<String>,
 }
 
 impl Library {
@@ -183,6 +230,11 @@ impl Library {
                 self.error = None;
                 if self.preset > d.presets.len() {
                     self.preset = 0;
+                }
+                if let Some(n) = self.want_preset.take() {
+                    if let Some(i) = d.presets.iter().position(|p| p.name == n) {
+                        self.preset = i + 1;
+                    }
                 }
                 self.data = Some(d);
                 self.filter();
@@ -405,6 +457,9 @@ impl Library {
         if self.checking {
             return Some("A library check is running".into());
         }
+        if self.chore.is_some() {
+            return Some("Wait for the catalogue work to end".into());
+        }
         if self.root.is_none() {
             return Some("Choose the library folder".into());
         }
@@ -465,7 +520,330 @@ impl Library {
         self.phase = Phase::Running;
         self.result = None;
         self.queue_sel = None;
+        self.retry = false;
+        self.map = None;
         Some(o)
+    }
+
+    /// The discs on the "needs another pass" list.
+    pub fn retry_count(&self) -> usize {
+        self.entries()
+            .iter()
+            .filter(|e| e.record.state.needs_pass())
+            .count()
+    }
+
+    /// Why the retry batch cannot start, or `None`.
+    pub fn retry_blocker(&self) -> Option<String> {
+        if let Some(b) = self.blocker() {
+            return Some(b);
+        }
+        if self.retry_count() == 0 {
+            return Some("No disc needs another pass".into());
+        }
+        None
+    }
+
+    /// A batch that reads only the discs needing another pass: they are
+    /// read again where they failed, other discs are ejected unread.
+    pub fn start_retry(&mut self) -> Option<BatchOptions> {
+        if self.retry_blocker().is_some() {
+            return None;
+        }
+        let mut o = self.start()?;
+        o.retry = true;
+        self.retry = true;
+        Some(o)
+    }
+
+    /// The live map of a one-drive batch.
+    pub fn map_event(&mut self, e: crate::backend::pages_b::JobEvent) {
+        use crate::backend::pages_b::JobEvent;
+        if !self.busy() {
+            return;
+        }
+        match e {
+            JobEvent::MapReset(m) => self.map = Some(m),
+            JobEvent::Map(v) => {
+                if let Some(m) = self.map.as_mut() {
+                    for (r, c) in v {
+                        m.position = Some(r.end);
+                        m.set(r, c);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---- presets
+
+    /// Why the settings cannot be saved as a preset now, or `None`.
+    pub fn preset_blocker(&self) -> Option<String> {
+        if self.preset_busy {
+            return Some("Saving…".into());
+        }
+        if self.root.is_none() || self.data.is_none() {
+            return Some("Choose and read the library first".into());
+        }
+        let n = self.preset_name.trim();
+        if n.is_empty() {
+            return Some("Give the preset a name".into());
+        }
+        if n.chars().count() > 64 || n.contains(['/', '\\']) {
+            return Some("A preset name is at most 64 characters, without / or \\".into());
+        }
+        None
+    }
+
+    /// The preset of that name exists (saving replaces it, after a question).
+    pub fn preset_exists(&self) -> bool {
+        let n = self.preset_name.trim();
+        self.presets()
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(n))
+    }
+
+    /// Save the batch settings as a preset: (options, name, replace).
+    pub fn start_save_preset(&mut self) -> Option<(BatchOptions, String, bool)> {
+        if self.preset_blocker().is_some() {
+            return None;
+        }
+        // The drives do not matter to a preset; any will do.
+        let mut o = BatchOptions::new(self.root.clone()?, Vec::new());
+        o.on_duplicate = DUPLICATES[self.duplicate.min(2)].1;
+        o.protection = if self.refuse_protected {
+            ProtectionPolicy::Skip
+        } else {
+            ProtectionPolicy::CopyAsIs
+        };
+        o.max_discs = (self.max_discs > 0).then_some(self.max_discs);
+        o.max_failures = (self.max_failures > 0).then_some(self.max_failures);
+        self.preset_busy = true;
+        Some((o, self.preset_name.trim().to_owned(), self.preset_exists()))
+    }
+
+    /// The preset was saved (its name) or not. The glue reads the library
+    /// again; the saved preset is chosen then.
+    pub fn preset_saved(&mut self, r: Result<String, String>) {
+        self.preset_busy = false;
+        match r {
+            Ok(name) => {
+                self.notice = Some((format!("Preset “{name}” saved"), Tone::Good));
+                self.preset_name.clear();
+                self.want_preset = Some(name);
+            }
+            Err(e) => self.notice = Some((e, Tone::Bad)),
+        }
+    }
+
+    /// The chosen preset, to delete: (library, name).
+    pub fn delete_preset_question(&self) -> Option<(PathBuf, String)> {
+        if self.preset_busy || self.busy() {
+            return None;
+        }
+        let p = self
+            .preset
+            .checked_sub(1)
+            .and_then(|i| self.presets().get(i))?;
+        Some((self.root.clone()?, p.name.clone()))
+    }
+
+    pub fn start_delete_preset(&mut self) -> Option<(PathBuf, String)> {
+        let q = self.delete_preset_question()?;
+        self.preset_busy = true;
+        Some(q)
+    }
+
+    pub fn preset_deleted(&mut self, r: Result<String, String>) {
+        self.preset_busy = false;
+        match r {
+            Ok(name) => {
+                self.preset = 0;
+                self.notice = Some((format!("Preset “{name}” deleted"), Tone::Good));
+            }
+            Err(e) => self.notice = Some((e, Tone::Bad)),
+        }
+    }
+
+    // ---- the selected disc's title and notes
+
+    pub fn open_note(&mut self, open: bool) {
+        if !open {
+            self.note_open = false;
+            return;
+        }
+        let Some((title, notes)) = self
+            .entry()
+            .map(|e| (e.record.title.clone(), e.record.notes.clone()))
+        else {
+            return;
+        };
+        self.note_title = title.unwrap_or_default();
+        self.note_text = notes.unwrap_or_default();
+        self.note_open = true;
+    }
+
+    /// Save the title and notes: (library, disc id, title, notes).
+    pub fn start_save_note(&mut self) -> Option<(PathBuf, String, String, String)> {
+        if self.note_busy || !self.note_open {
+            return None;
+        }
+        let id = self.entry()?.record.id.clone();
+        self.note_busy = true;
+        Some((
+            self.root.clone()?,
+            id,
+            self.note_title.clone(),
+            self.note_text.clone(),
+        ))
+    }
+
+    /// The disc's new entry, or why not.
+    pub fn note_saved(&mut self, r: Result<Entry, String>) {
+        self.note_busy = false;
+        match r {
+            Ok(e) => {
+                if let Some(d) = self.data.as_mut() {
+                    if let Some(old) = d.entries.iter_mut().find(|o| o.record.id == e.record.id) {
+                        *old = e;
+                    }
+                }
+                self.filter();
+                self.note_open = false;
+                self.notice = Some(("Title and notes saved".into(), Tone::Good));
+            }
+            Err(e) => self.notice = Some((e, Tone::Bad)),
+        }
+    }
+
+    // ---- export and rebuild
+
+    pub fn chore_blocker(&self) -> Option<String> {
+        if self.chore.is_some() {
+            return Some("Catalogue work is running".into());
+        }
+        if self.busy() || self.checking {
+            return Some("Wait for the batch or the check to end".into());
+        }
+        match (&self.root, &self.data) {
+            (None, _) => Some("Choose the library folder".into()),
+            (Some(_), None) => Some("Reading the library…".into()),
+            (Some(_), Some(d)) if d.entries.is_empty() => {
+                Some("The library has no disc yet".into())
+            }
+            _ => None,
+        }
+    }
+
+    /// Start a chore: the library folder.
+    pub fn start_chore(&mut self, c: Chore) -> Option<PathBuf> {
+        if self.chore_blocker().is_some() {
+            return None;
+        }
+        self.chore = Some(c);
+        self.chore_stopping = false;
+        self.chore_result = None;
+        self.root.clone()
+    }
+
+    pub fn stop_chore(&mut self) -> bool {
+        if self.chore != Some(Chore::Rebuild) || self.chore_stopping {
+            return false;
+        }
+        self.chore_stopping = true;
+        true
+    }
+
+    /// The chore ended: its verdict, or why not.
+    pub fn chore_done(&mut self, r: Result<String, String>) {
+        let c = self.chore.take();
+        self.chore_stopping = false;
+        match (&c, &r) {
+            (Some(Chore::Export(dir)), Ok(_)) => self.exported = Some(dir.join("index.html")),
+            (Some(Chore::Export(_)), Err(_)) => self.exported = None,
+            _ => {}
+        }
+        self.chore_result = Some(match r {
+            Ok(t) => (true, t),
+            Err(e) => (false, e),
+        });
+    }
+
+    // ---- the background service
+
+    /// The service runs and takes requests.
+    pub fn service_on(&self) -> bool {
+        self.service.is_some()
+    }
+
+    /// Why the batch cannot be handed to the service, or `None`.
+    pub fn service_start_blocker(&self) -> Option<String> {
+        if self.service.is_none() {
+            return Some("The background service is not running".into());
+        }
+        self.blocker()
+    }
+
+    /// Hand the batch to the service (it runs without the app).
+    pub fn start_in_service(&mut self) -> Option<BatchOptions> {
+        if self.service_busy || self.service_start_blocker().is_some() {
+            return None;
+        }
+        let o = self.options()?;
+        self.service_busy = true;
+        Some(o)
+    }
+
+    /// A control for the service, when it makes sense now.
+    pub fn service_ctl(&mut self, c: ServiceCtl) -> Option<ServiceCtl> {
+        let s = self.service.as_ref()?;
+        if self.service_busy {
+            return None;
+        }
+        let ok = match &c {
+            ServiceCtl::Intake(p) => s.intake_paused != *p,
+            ServiceCtl::StopBatch(_) => s.batch.as_ref().is_some_and(|b| !b.stopping),
+            ServiceCtl::StopDrive(d) => s.batch.as_ref().is_some_and(|b| b.drives.contains(d)),
+            ServiceCtl::Eject(d) => {
+                s.drives.contains(d) && !s.batch.as_ref().is_some_and(|b| b.drives.contains(d))
+            }
+        };
+        if !ok {
+            return None;
+        }
+        self.service_busy = true;
+        Some(c)
+    }
+
+    /// The service answered (a line for a toast) or not.
+    pub fn service_done(&mut self, r: Result<String, String>) {
+        self.service_busy = false;
+        self.notice = Some(match r {
+            Ok(t) => (t, Tone::Good),
+            Err(e) => (e, Tone::Bad),
+        });
+    }
+
+    /// The service's drives with what each does: (path, card line, busy in
+    /// its batch).
+    pub fn service_drives(&self) -> Vec<(PathBuf, String, bool)> {
+        let Some(s) = &self.service else {
+            return Vec::new();
+        };
+        s.drives
+            .iter()
+            .map(|d| {
+                let line = s
+                    .cards
+                    .iter()
+                    .find(|c| &c.path == d)
+                    .map(|c| format!("{} · {}", c.title(), c.status()))
+                    .unwrap_or_else(|| "idle".into());
+                let busy = s.batch.as_ref().is_some_and(|b| b.drives.contains(d));
+                (d.clone(), line, busy)
+            })
+            .collect()
     }
 
     pub fn stop(&mut self) -> bool {
@@ -527,10 +905,11 @@ impl Library {
             .unwrap_or_default();
         match self.phase {
             Phase::Running => (
-                if totals.is_empty() {
-                    "The batch is running: put a disc in a drive".into()
-                } else {
-                    format!("Running · {totals}")
+                match (totals.is_empty(), self.retry) {
+                    (true, false) => "The batch is running: put a disc in a drive".into(),
+                    (true, true) => "Retry batch: put in a disc that needs another pass; other discs are ejected unread".into(),
+                    (false, false) => format!("Running · {totals}"),
+                    (false, true) => format!("Retry batch · {totals}"),
                 },
                 Tone::Accent,
             ),
@@ -652,6 +1031,7 @@ impl Library {
 mod tests {
     use super::*;
     use crate::backend::demo_library::{demo_batch_events, demo_library};
+    use crate::map::Cell;
 
     fn device(n: &str) -> Device {
         Device {
@@ -690,6 +1070,120 @@ mod tests {
         let s = l.check_summary(now);
         assert_eq!(s.problems, 1);
         assert!(s.due > 0);
+    }
+
+    #[test]
+    fn presets_notes_chores_retry_and_service() {
+        use crate::backend::demo_library::{demo_batch_map, demo_service};
+        let mut l = Library::new(Some("/lib".into()));
+        l.set_data(Path::new("/lib"), Ok(demo_library()));
+        l.set_drives(vec![device("/dev/sr1")]);
+        // Presets: a name first; an existing name is replaced after a question.
+        assert!(l.preset_blocker().unwrap().contains("name"));
+        l.preset_name = "Quick".into();
+        assert!(l.preset_blocker().is_none());
+        let existing = l.presets()[0].name.clone();
+        l.preset_name = existing.to_uppercase();
+        assert!(l.preset_exists());
+        l.preset_name = "Box set".into();
+        let (o, name, replace) = l.start_save_preset().unwrap();
+        assert_eq!((name.as_str(), replace), ("Box set", false));
+        assert_eq!(o.library, PathBuf::from("/lib"));
+        assert!(l.start_save_preset().is_none(), "busy");
+        l.preset_saved(Ok("Box set".into()));
+        assert!(l.notice.take().unwrap().0.contains("saved"));
+        let mut d = demo_library();
+        d.presets.push(drivesalvage_archive::preset::Preset {
+            name: "Box set".into(),
+            ..d.presets[0].clone()
+        });
+        let n = d.presets.len();
+        l.set_data(Path::new("/lib"), Ok(d));
+        assert_eq!(l.preset, n, "the saved preset is chosen");
+        let (_, del) = l.start_delete_preset().unwrap();
+        assert_eq!(del, "Box set");
+        l.preset_deleted(Ok(del));
+        assert_eq!(l.preset, 0);
+        // Notes.
+        l.select(0);
+        l.open_note(true);
+        assert_eq!(l.note_title, "Wedding, June 2019");
+        l.note_text = "Box 3, top shelf".into();
+        let (_, id, title, notes) = l.start_save_note().unwrap();
+        assert_eq!(
+            (id.as_str(), title.as_str(), notes.as_str()),
+            ("d0001", "Wedding, June 2019", "Box 3, top shelf")
+        );
+        let mut e = l.entry().unwrap().clone();
+        e.record.notes = Some(notes);
+        l.note_saved(Ok(e));
+        assert!(!l.note_open);
+        assert_eq!(
+            l.entry().unwrap().record.notes.as_deref(),
+            Some("Box 3, top shelf")
+        );
+        // Export and rebuild: one at a time, and no batch meanwhile.
+        assert!(l.start_chore(Chore::Export("/out".into())).is_some());
+        assert!(l.start_chore(Chore::Rebuild).is_none());
+        assert!(l.blocker().unwrap().contains("catalogue"));
+        l.chore_done(Ok("8 discs".into()));
+        assert_eq!(l.exported, Some(PathBuf::from("/out/index.html")));
+        l.start_chore(Chore::Rebuild).unwrap();
+        assert!(l.stop_chore());
+        l.chore_done(Err("stopped".into()));
+        assert!(!l.chore_result.as_ref().unwrap().0);
+        // Retry: only the discs that need another pass.
+        assert!(l.retry_count() > 0);
+        let o = l.start_retry().unwrap();
+        assert!(o.retry);
+        assert!(l.headline().0.starts_with("Retry batch"));
+        // The live map of a one-drive batch.
+        for e in demo_batch_map() {
+            l.map_event(e);
+        }
+        let m = l.map.as_ref().unwrap();
+        assert!(m.counts()[Cell::Bad.index()] > 0);
+        l.finish(Ok("done".into()));
+        // The service: controls that make sense now only.
+        assert!(
+            l.service_ctl(ServiceCtl::Intake(true)).is_none(),
+            "no service"
+        );
+        l.service = Some(demo_service());
+        assert!(
+            l.service_ctl(ServiceCtl::Intake(false)).is_none(),
+            "already on"
+        );
+        assert_eq!(
+            l.service_ctl(ServiceCtl::Intake(true)),
+            Some(ServiceCtl::Intake(true))
+        );
+        assert!(
+            l.service_ctl(ServiceCtl::Eject("/dev/sr2".into()))
+                .is_none(),
+            "busy"
+        );
+        l.service_done(Ok("Intake paused".into()));
+        assert!(
+            l.service_ctl(ServiceCtl::Eject("/dev/sr1".into()))
+                .is_none(),
+            "in its batch"
+        );
+        assert!(l
+            .service_ctl(ServiceCtl::Eject("/dev/sr2".into()))
+            .is_some());
+        l.service_done(Ok("ok".into()));
+        assert!(l
+            .service_ctl(ServiceCtl::StopDrive("/dev/sr1".into()))
+            .is_some());
+        l.service_done(Ok("ok".into()));
+        assert!(l
+            .service_start_blocker()
+            .unwrap()
+            .contains("service is running a batch"));
+        let drives = l.service_drives();
+        assert_eq!(drives.len(), 2);
+        assert!(drives[0].2 && !drives[1].2);
     }
 
     #[test]

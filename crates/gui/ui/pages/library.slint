@@ -13,6 +13,75 @@ import { LibraryState, PagePhase, CardView, DriveChoice } from "../pagestate.sli
 import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Overline, Panel } from "../components/controls.slint";
 import { StatGrid } from "../components/statgrid.slint";
 import { PageTitle, Banner, Segmented, Chooser, PageTab, ListPane, SearchField, PropList } from "../components/pagekit.slint";
+import { SectorMap } from "../components/sectormap.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+// The background service's controls: intake, its batch, each drive.
+component ServiceControls {
+    VerticalLayout {
+        spacing: Theme.s2;
+        HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            Button {
+                text: LibraryState.service-paused ? "Resume intake" : "Pause intake";
+                compact: true;
+                enabled: !LibraryState.service-busy;
+                hint: LibraryState.service-paused ? "Let the service take new discs again" : "The service takes no new disc; discs being read finish";
+                clicked => { LibraryState.service-intake(!LibraryState.service-paused); }
+            }
+            if LibraryState.service-batch: Button {
+                text: "Stop service batch…";
+                kind: ButtonKind.danger;
+                compact: true;
+                enabled: !LibraryState.service-busy;
+                hint: "Stop the service's batch after each drive's current step (asks first)";
+                clicked => { LibraryState.service-stop(); }
+            }
+        }
+        for d[i] in LibraryState.service-drives: HorizontalLayout {
+            spacing: Theme.s2;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: d.title + (d.badge != "" ? "  ·  " + d.badge : "");
+                    font-family: Theme.font-mono;
+                    font-size: Theme.t-small;
+                    color: d.active ? Theme.accent : Theme.text;
+                    overflow: elide;
+                }
+                Small { text: d.subtitle; overflow: elide; wrap: no-wrap; }
+            }
+            if d.active: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Stop drive";
+                    compact: true;
+                    enabled: !LibraryState.service-busy;
+                    hint: "Stop this drive after its current step; the other drives go on";
+                    clicked => { LibraryState.service-stop-drive(i); }
+                }
+            }
+            if !d.active: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Eject";
+                    compact: true;
+                    enabled: !LibraryState.service-busy;
+                    hint: "Open this drive's tray";
+                    clicked => { LibraryState.service-eject(i); }
+                }
+            }
+        }
+    }
+}
 
 component FolderPanel inherits Panel {
     title: "LIBRARY";
@@ -31,6 +100,7 @@ component FolderPanel inherits Panel {
     }
     if LibraryState.error != "": Banner { text: LibraryState.error; tone: Tone.bad; }
     if LibraryState.service != "": Banner { text: LibraryState.service; tone: Tone.accent; }
+    if LibraryState.service-on: ServiceControls { }
 }
 
 component BatchPanel inherits Panel {
@@ -61,6 +131,39 @@ component BatchPanel inherits Panel {
         font-family: Theme.font-sans;
         font-size: Theme.t-small;
         color: Theme.text-dim;
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Field {
+            horizontal-stretch: 1;
+            label: "Save these settings as a preset";
+            placeholder: "Preset name";
+            text: LibraryState.preset-name;
+            enabled: LibraryState.options-enabled;
+            edited(t) => { LibraryState.set-preset-name(t); }
+            accepted(t) => { LibraryState.save-preset(); }
+        }
+        VerticalLayout {
+            alignment: end;
+            Button {
+                text: LibraryState.save-preset-text;
+                compact: true;
+                enabled: LibraryState.can-save-preset;
+                hint: "Store the duplicates, copy-protection and limit choices and the app's read settings under this name";
+                clicked => { LibraryState.save-preset(); }
+            }
+        }
+    }
+    if LibraryState.can-delete-preset: HorizontalLayout {
+        alignment: end;
+        Button {
+            text: "Delete preset…";
+            kind: ButtonKind.danger;
+            compact: true;
+            enabled: LibraryState.options-enabled;
+            hint: "Delete the chosen preset from the library (asks first)";
+            clicked => { LibraryState.delete-preset(); }
+        }
     }
     Overline { text: "A DISC ALREADY IN THE LIBRARY"; }
     Segmented {
@@ -123,6 +226,18 @@ component BatchPanel inherits Panel {
 component BatchButtons {
     HorizontalLayout {
         spacing: Theme.s2;
+        if !LibraryState.busy && LibraryState.service-on: Button {
+            text: "Run in service";
+            enabled: LibraryState.can-service-start;
+            hint: LibraryState.can-service-start ? "Hand the batch to the background service: it goes on when the app is closed" : LibraryState.service-start-hint;
+            clicked => { LibraryState.service-start(); }
+        }
+        if !LibraryState.busy: Button {
+            text: LibraryState.retry-text;
+            enabled: LibraryState.can-retry;
+            hint: LibraryState.retry-hint;
+            clicked => { LibraryState.retry(); }
+        }
         if !LibraryState.busy: Button {
             text: "Start batch";
             kind: ButtonKind.primary;
@@ -237,6 +352,21 @@ component ConsoleView {
             color: Theme.text-faint;
         }
         for c in LibraryState.cards: DriveCardRow { c: c; }
+        if LibraryState.has-map: SectorMap {
+            min-height: 150px;
+            vertical-stretch: 1;
+            cells: LibraryState.map-cells;
+            legend: LibraryState.map-legend;
+            reading: LibraryState.map-reading;
+            scale-text: LibraryState.map-scale;
+            summary: LibraryState.map-summary;
+            live: LibraryState.map-live;
+            geometry(c, r) => { LibraryState.map-geometry(c, r); }
+            describe(i) => { return LibraryState.map-describe(i); }
+            zoom-in(i) => { LibraryState.map-zoom-in(i); }
+            zoom-out => { LibraryState.map-zoom-out(); }
+            zoom-reset => { LibraryState.map-zoom-reset(); }
+        }
         Overline { text: "QUEUE · " + LibraryState.queue-total + (LibraryState.queue-total == 1 ? " DISC" : " DISCS"); }
         ListPane {
             vertical-stretch: 1;
@@ -284,15 +414,76 @@ component EntryDetails {
             }
         }
         if LibraryState.has-entry: PropList { items: LibraryState.entry-props; key-width: 90px; }
-        if LibraryState.has-entry: HorizontalLayout {
+        if LibraryState.has-entry && !LibraryState.note-open && LibraryState.entry-notes != "": Small { text: "Notes: " + LibraryState.entry-notes; }
+        if LibraryState.has-entry && LibraryState.note-open: Field {
+            label: "Title";
+            placeholder: "What is on the disc";
+            text: LibraryState.note-title;
+            enabled: !LibraryState.note-busy;
+            edited(t) => { LibraryState.set-note-title(t); }
+        }
+        if LibraryState.has-entry && LibraryState.note-open: Field {
+            label: "Notes (where it is kept, what it is)";
+            placeholder: "Box 3, top shelf";
+            text: LibraryState.note-text;
+            enabled: !LibraryState.note-busy;
+            edited(t) => { LibraryState.set-note-text(t); }
+            accepted(t) => { LibraryState.save-note(); }
+        }
+        if LibraryState.has-entry && LibraryState.note-open: HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: end;
+            Button {
+                text: "Cancel";
+                compact: true;
+                enabled: !LibraryState.note-busy;
+                clicked => { LibraryState.open-note(false); }
+            }
+            Button {
+                text: LibraryState.note-busy ? "Saving…" : "Save notes";
+                kind: ButtonKind.primary;
+                compact: true;
+                enabled: !LibraryState.note-busy;
+                hint: "Save the title and notes in the disc's record and the catalogue";
+                clicked => { LibraryState.save-note(); }
+            }
+        }
+        if LibraryState.has-entry && !LibraryState.note-open: HorizontalLayout {
+            spacing: Theme.s2;
             alignment: start;
             Button {
                 text: "Open folder";
                 hint: "Show the disc's folder: the image, the map, the files and the work log";
                 clicked => { LibraryState.open-entry(); }
             }
+            Button {
+                text: "Edit notes…";
+                hint: "Give the disc a title and notes; search finds them";
+                clicked => { LibraryState.open-note(true); }
+            }
         }
         Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component CatalogueButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: end;
+        Button {
+            text: "Export HTML…";
+            compact: true;
+            enabled: LibraryState.can-chore;
+            hint: LibraryState.can-chore ? "Write the catalogue as web pages into a new or empty folder (inside the library, its file links work)" : LibraryState.chore-hint;
+            clicked => { LibraryState.export-html(); }
+        }
+        Button {
+            text: "Rebuild catalogue";
+            compact: true;
+            enabled: LibraryState.can-chore;
+            hint: LibraryState.can-chore ? "Read every disc folder again and rebuild the catalogue and its index" : LibraryState.chore-hint;
+            clicked => { LibraryState.rebuild(); }
+        }
     }
 }
 
@@ -300,11 +491,41 @@ component CatalogueView {
     in property <bool> narrow;
     VerticalLayout {
         spacing: Theme.s3;
-        SearchField {
-            label: "Search the catalogue";
-            placeholder: "Search: titles, labels, notes, file names";
-            text <=> LibraryState.search;
-            edited(t) => { LibraryState.set-search(t); }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            SearchField {
+                horizontal-stretch: 1;
+                label: "Search the catalogue";
+                placeholder: "Search: titles, labels, notes, file names";
+                text <=> LibraryState.search;
+                edited(t) => { LibraryState.set-search(t); }
+            }
+            if !root.narrow: CatalogueButtons { }
+        }
+        if root.narrow: CatalogueButtons { }
+        if LibraryState.chore-running: HorizontalLayout {
+            spacing: Theme.s2;
+            VerticalLayout { alignment: center; Spinner { size: 14px; } }
+            Small { text: LibraryState.chore-word; horizontal-stretch: 1; accessible-role: AccessibleRole.text; }
+            if LibraryState.chore-word != "" && LibraryState.chore-word != "Writing the catalogue page…": Button {
+                text: "Stop";
+                compact: true;
+                hint: "Stop the rebuild; the catalogue stays as it was";
+                clicked => { LibraryState.stop-rebuild(); }
+            }
+        }
+        if !LibraryState.chore-running && LibraryState.chore-result != "": HorizontalLayout {
+            spacing: Theme.s2;
+            Banner { horizontal-stretch: 1; text: LibraryState.chore-result; tone: LibraryState.chore-tone; }
+            if LibraryState.has-export: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Open page";
+                    compact: true;
+                    hint: "Open the catalogue page";
+                    clicked => { LibraryState.open-export(); }
+                }
+            }
         }
         if !root.narrow: HorizontalLayout {
             spacing: Theme.s3;

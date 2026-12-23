@@ -18,7 +18,7 @@ use super::kit_b::{self, choose, strings, Pick};
 use super::{background, open_path, ss, stats, tone, window};
 use crate::app::{update_model, App};
 use crate::backend::pages_b::JobEvent;
-use crate::files::{Files, Job, Mode, Phase};
+use crate::files::{png_rgba, Files, Job, Mode, Phase};
 use crate::ui::{AppWindow, FilesState, PagePhase, TreeRow};
 
 /// The page's dialog: stop the listing or the copy?
@@ -164,6 +164,11 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
             |app, p| set_out(app, p[0].clone()),
         )
     }));
+    s.on_mark(with_i(app, |app, i| mark(app, i.max(0) as usize)));
+    s.on_clear_marks(with(app, |app| {
+        app.pages.files.state.borrow_mut().clear_marks();
+        render(app);
+    }));
     s.on_copy_selected(with(app, |app| copy(app, false)));
     s.on_copy_all(with(app, |app| copy(app, true)));
     s.on_open_out(with(app, |app| {
@@ -278,6 +283,30 @@ pub fn start(app: &App) {
     scan(app);
 }
 
+/// Space: mark or unmark row `row` for copying.
+pub fn mark(app: &App, row: usize) {
+    if app.pages.files.state.borrow_mut().mark(row) {
+        render(app);
+    }
+}
+
+/// Fetch the selected photo's preview when the selection moved to one.
+fn preview(app: &App) {
+    let Some((src, scanned, node)) = app.pages.files.state.borrow_mut().preview_request() else {
+        return;
+    };
+    let b = app.backend.clone();
+    background(
+        app,
+        "files preview",
+        move || b.files_preview(&src, &scanned, node),
+        move |app, r| {
+            app.pages.files.state.borrow_mut().preview_done(node, r);
+            render(app);
+        },
+    );
+}
+
 /// Copy the selected file or folder (`all`: everything) out.
 pub fn copy(app: &App, all: bool) {
     let out = app.pages.files.state.borrow_mut().out_or(default_out);
@@ -369,6 +398,7 @@ fn render_rows(app: &App) {
             tone: tone(r.tone),
             size: ss(r.size),
             detail: ss(r.detail),
+            marked: r.marked,
         })
         .collect();
     update_model(&v.rows, rows);
@@ -449,6 +479,33 @@ pub fn render(app: &App) {
     s.set_copy_hint(ss(cb.unwrap_or_default()));
     s.set_has_copy(st.copied.is_some());
     s.set_copy_stats(stats(st.copy_stats()));
+    s.set_copy_text(ss(st.copy_text()));
+    s.set_marks(st.marked.len() as i32);
+    match &st.preview {
+        Some(p) => {
+            let img = p.png.as_deref().and_then(png_rgba);
+            let shown = p.loading || img.is_some();
+            s.set_has_preview(shown);
+            s.set_preview_loading(p.loading);
+            s.set_preview_caption(ss(match &img {
+                Some((w, h, _)) => format!("{}\n{} · preview {w} × {h}", p.name, p.size),
+                None => p.name.clone(),
+            }));
+            s.set_preview(match img {
+                Some((w, h, px)) => {
+                    slint::Image::from_rgba8(
+                        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, w, h),
+                    )
+                }
+                None => slint::Image::default(),
+            });
+        }
+        None => {
+            s.set_has_preview(false);
+            s.set_preview_loading(false);
+        }
+    }
     drop(st);
     render_rows(app);
+    preview(app);
 }

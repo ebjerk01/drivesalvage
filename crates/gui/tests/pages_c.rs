@@ -532,6 +532,25 @@ fn tape_without_firewire_cannot_capture() {
     assert!(s.get_can_start());
 }
 
+#[test]
+fn tape_permission_commands_copy() {
+    let (ui, app) = setup("tape");
+    let s = ui.global::<TapeState>();
+    tape_found(&ui);
+    pages::tape::set_camera(
+        &app,
+        drivesalvage_appcore::tape::Camera::NoPermission {
+            hints: vec!["/dev/fw1 belongs to root:root with mode 0600.".into()],
+            udev_rule: "SUBSYSTEM==\"firewire\", GROUP=\"video\", MODE=\"0660\"".into(),
+        },
+        None,
+    );
+    assert!(s.get_fix().contains("usermod"));
+    tab_to(&ui, "Copy commands");
+    press(&ui, Key::Return);
+    assert_eq!(ui.global::<AppState>().get_toast_text(), "Commands copied");
+}
+
 // ==== tape (end) ====
 
 // ==== create (begin) ====
@@ -967,6 +986,159 @@ fn fbackup_schedule_and_new_job() {
     assert_eq!(s.get_job_name(), "letters");
     assert!(!s.get_new_open());
     assert!(!s.get_schedule_on(), "a new job has no schedule");
+}
+
+/// The snapshot browser from the keyboard: open, into a folder, up, one
+/// file chosen and restored alone (the demo writes nothing).
+#[test]
+fn fbackup_browse_and_restore_one_file() {
+    let (ui, app) = fb_ready(Duration::ZERO);
+    let s = ui.global::<FbackupState>();
+    s.invoke_select_job(fb_job("photos"));
+    wait(&ui, "the snapshots", |ui| {
+        ui.global::<FbackupState>().get_snapshot_total() > 0
+    });
+    tab_to(&ui, "Snapshots");
+    press(&ui, Key::DownArrow);
+    tab_to(&ui, "Browse files");
+    press(&ui, Key::Return);
+    wait(&ui, "the top of the snapshot", |ui| {
+        let s = ui.global::<FbackupState>();
+        s.get_browsing() && s.get_entry_total() == 2
+    });
+    s.invoke_entries_window(0, 50);
+    assert_eq!(s.get_entries().row_data(0).unwrap().title, "Pictures");
+    assert!(s.get_browse_top());
+    tab_to(&ui, "Files in the snapshot");
+    press(&ui, Key::DownArrow);
+    press(&ui, Key::UpArrow);
+    press(&ui, Key::Return);
+    wait(&ui, "Pictures", |ui| {
+        ui.global::<FbackupState>()
+            .get_browse_path()
+            .ends_with("/Pictures")
+    });
+    s.invoke_entries_window(0, 50);
+    // Into 2025: the incomplete snapshot's damaged files show.
+    s.invoke_enter_entry(1);
+    wait(&ui, "2025", |ui| {
+        ui.global::<FbackupState>()
+            .get_browse_path()
+            .ends_with("/Pictures/2025")
+    });
+    s.invoke_entries_window(0, 50);
+    let badges: Vec<String> = (0..s.get_entries().row_count())
+        .map(|i| s.get_entries().row_data(i).unwrap().badge.to_string())
+        .collect();
+    assert_eq!(badges.iter().filter(|b| *b == "DAMAGED").count(), 2);
+    // Nothing chosen: the folder shown is what Restore takes.
+    assert_eq!(s.get_restore_text(), "Restore 2025");
+    s.invoke_select_entry(0);
+    assert_eq!(s.get_restore_text(), "Restore beach-01.jpg");
+    let new = std::env::temp_dir().join(format!("ds-fbackup-one-{}", std::process::id()));
+    pages::fbackup::set_target(&app, new.clone());
+    tab_to(&ui, "Restore beach-01.jpg");
+    press(&ui, Key::Return);
+    wait(&ui, "the restore", |ui| {
+        ui.global::<FbackupState>().get_has_restored()
+    });
+    assert_eq!(s.get_word(), "DONE", "{}", s.get_headline());
+    assert!(
+        s.get_headline().contains("Restored 1 files") || s.get_headline().contains("Restored 1 ")
+    );
+    assert!(!new.exists(), "the demo writes nothing");
+    // Up, then back to the list.
+    tab_to(&ui, "Up");
+    press(&ui, Key::Return);
+    wait(&ui, "Pictures again", |ui| {
+        ui.global::<FbackupState>()
+            .get_browse_path()
+            .ends_with("/Pictures")
+    });
+    tab_to(&ui, "Snapshots");
+    press(&ui, Key::Return);
+    assert!(!s.get_browsing());
+    assert_eq!(s.get_restore_text(), "Restore snapshot");
+}
+
+/// Edit a job, store its keep rules, delete it: the question says the
+/// repository stays, and Keep the job changes nothing.
+#[test]
+fn fbackup_edit_keep_rules_and_delete() {
+    let (ui, app) = fb_ready(Duration::ZERO);
+    let s = ui.global::<FbackupState>();
+    let a = ui.global::<AppState>();
+    s.invoke_select_job(fb_job("photos"));
+    tab_to(&ui, "Edit job");
+    press(&ui, Key::Return);
+    assert!(s.get_editing() && s.get_new_open());
+    assert_eq!(s.get_new_exclude(), "*.tmp, .thumbnails/");
+    assert!(s.get_can_add(), "{}", s.get_add_hint());
+    s.invoke_set_new_exclude("*.tmp".into());
+    pages::fbackup::add_new_paths(&app, vec![PathBuf::from("/home/user/Scans")]);
+    tab_to(&ui, "Save changes");
+    press(&ui, Key::Return);
+    wait(&ui, "the saved job", |ui| {
+        !ui.global::<FbackupState>().get_new_open()
+    });
+    assert!(
+        a.get_toast_text().contains("saved"),
+        "{}",
+        a.get_toast_text()
+    );
+    assert_eq!(s.get_job_total(), 7, "an edit adds no job");
+    let details: Vec<String> = s
+        .get_details()
+        .iter()
+        .map(|d| d.value.to_string())
+        .collect();
+    assert!(
+        details.iter().any(|d| d.contains("/home/user/Scans")),
+        "{details:?}"
+    );
+    // Keep rules: photos stores 7 daily, 4 weekly, 12 monthly.
+    s.set_tab(2);
+    assert!(!s.get_can_save_keep());
+    assert!(s.get_keep_note().contains("7 daily"));
+    s.invoke_set_keep(0, 3);
+    assert!(s.get_can_save_keep());
+    tab_to(&ui, "Save as the job's rules");
+    press(&ui, Key::Return);
+    wait(&ui, "the stored rules", |ui| {
+        ui.global::<AppState>()
+            .get_toast_text()
+            .contains("from now on")
+    });
+    assert!(
+        a.get_toast_text().contains("3 last"),
+        "{}",
+        a.get_toast_text()
+    );
+    assert!(!s.get_can_save_keep());
+    // Delete asks first and names the repository that is kept.
+    tab_to(&ui, "Delete job");
+    press(&ui, Key::Return);
+    assert!(a.get_dialog_shown());
+    assert_eq!(a.get_dialog_confirm(), "Delete job");
+    assert!(a.get_dialog_body().contains("NOT deleted"));
+    assert!(a.get_dialog_body().contains("/media/user/Backup/repo"));
+    a.invoke_dialog_cancelled();
+    assert_eq!(s.get_job_total(), 7);
+    s.invoke_delete_job();
+    a.invoke_dialog_confirmed();
+    wait(&ui, "the delete", |ui| {
+        ui.global::<FbackupState>().get_job_total() == 6
+    });
+    assert!(
+        a.get_toast_text().contains("are kept"),
+        "{}",
+        a.get_toast_text()
+    );
+    assert_ne!(s.get_job_name(), "photos");
+    // A running job cannot be deleted.
+    s.invoke_select_job(5);
+    assert_eq!(s.get_job_name(), "videos");
+    assert!(!s.get_can_delete());
 }
 
 // ==== fbackup (end) ====

@@ -42,16 +42,18 @@
 
 use serde::Serialize;
 
-use drivesalvage_core::mmc::{parse_mode_sense10, parse_performance, MediaFamily};
+use drivesalvage_core::mmc::{parse_performance, MediaFamily};
 use drivesalvage_core::Policy;
-use drivesalvage_transport::mmc::{PageControl, StreamingRequest, SPEED_OPTIMAL};
+use drivesalvage_transport::drivestate::{
+    self as shared, with_ua, PageError, RetryRestore, SpeedMethod, SpeedRestore, Ua,
+};
 use drivesalvage_transport::{MmcCommand, Transport, TransportError};
 
 use super::probe::{describe, DriveReport};
 use super::reader::{PhaseHook, ReadPhase, SpeedUsed};
 
 /// The policy drive-state commands are sent under.
-pub const POLICY: Policy = Policy::ReadOnlyWithDriveState;
+pub const POLICY: Policy = shared::POLICY;
 
 /// GET PERFORMANCE descriptors asked for.
 const PERF_DESCRIPTORS: u16 = 8;
@@ -171,6 +173,15 @@ pub enum SpeedCommand {
     SetStreaming,
 }
 
+impl From<SpeedCommand> for SpeedMethod {
+    fn from(c: SpeedCommand) -> SpeedMethod {
+        match c {
+            SpeedCommand::SetCdSpeed => SpeedMethod::SetCdSpeed,
+            SpeedCommand::SetStreaming => SpeedMethod::SetStreaming,
+        }
+    }
+}
+
 /// What the drive-state control set and restored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct DriveStateReport {
@@ -234,43 +245,6 @@ fn explain(e: &TransportError) -> String {
     s
 }
 
-/// Whether a restore may send a command once more: after a UNIT ATTENTION
-/// (a reset or medium change, reported once and consumed by the command it
-/// failed). Only after the read: during it, a unit attention must reach the
-/// reader, which stops on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ua {
-    Fail,
-    RetryOnce,
-}
-
-fn unit_attention(e: &TransportError) -> bool {
-    matches!(e, TransportError::Sense { key: 0x06, .. })
-}
-
-/// NOT READY, MEDIUM NOT PRESENT: the drive has dropped the selected speed
-/// with the medium (MMC-6 6.39.3, 6.41.3.1).
-fn no_medium(e: &TransportError) -> bool {
-    matches!(
-        e,
-        TransportError::Sense {
-            key: 0x02,
-            asc: 0x3a,
-            ..
-        }
-    )
-}
-
-fn with_ua<R>(
-    ua: Ua,
-    mut f: impl FnMut() -> Result<R, TransportError>,
-) -> Result<R, TransportError> {
-    match f() {
-        Err(e) if ua == Ua::RetryOnce && unit_attention(&e) => f(),
-        r => r,
-    }
-}
-
 fn fetch<T: Transport + ?Sized>(
     dev: &mut T,
     cmd: MmcCommand,
@@ -287,19 +261,14 @@ fn fetch<T: Transport + ?Sized>(
 
 /// The current page 01h (MODE SENSE (10)).
 fn read_page_01<T: Transport + ?Sized>(dev: &mut T, ua: Ua) -> Result<Vec<u8>, String> {
-    let b = fetch(
-        dev,
-        MmcCommand::mode_sense10(PageControl::Current, 0x01, 265),
-        265,
-        ua,
-    )
-    .map_err(|e| describe(&e))?;
-    let pages = parse_mode_sense10(&b).map_err(|e| e.to_string())?;
-    pages
-        .into_iter()
-        .find(|p| p.code == 0x01 && p.bytes.len() >= 4)
-        .map(|p| p.bytes)
-        .ok_or_else(|| "the drive returned no page 01h".into())
+    shared::read_page_01(dev, ua).map_err(|e| page_error(&e))
+}
+
+fn page_error(e: &PageError) -> String {
+    match e {
+        PageError::Transport(e) => describe(e),
+        other => other.to_string(),
+    }
 }
 
 /// The nominal read speed the drive reports (GET PERFORMANCE): the highest of
@@ -315,11 +284,6 @@ fn read_speed<T: Transport + ?Sized>(dev: &mut T, ua: Ua) -> Result<Option<u32>,
     .map_err(|e| describe(&e))?;
     let p = parse_performance(&b).map_err(|e| e.to_string())?;
     Ok(p.iter().map(|d| d.start_kbps.max(d.end_kbps)).max())
-}
-
-/// Page 01h equality, ignoring the PS bit (reserved in MODE SELECT).
-fn same_page(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a[0] & 0x3f == b[0] & 0x3f && a[1..] == b[1..]
 }
 
 /// An active drive-state change for one `optical read` run.
@@ -452,33 +416,7 @@ impl Session {
         dev: &mut T,
         kbps: u32,
     ) -> Result<(), TransportError> {
-        match self.command {
-            SpeedCommand::SetCdSpeed => {
-                let v = if kbps == 0 {
-                    SPEED_OPTIMAL
-                } else {
-                    u16::try_from(kbps).unwrap_or(SPEED_OPTIMAL - 1)
-                };
-                dev.mmc_drive_state(POLICY, &MmcCommand::set_cd_speed(v), &[])?;
-            }
-            SpeedCommand::SetStreaming => {
-                let req = if kbps == 0 {
-                    StreamingRequest::RestoreDefaults
-                } else {
-                    StreamingRequest::Read {
-                        start_lba: 0,
-                        end_lba: self.end_lba,
-                        kbps,
-                    }
-                };
-                dev.mmc_drive_state(
-                    POLICY,
-                    &MmcCommand::set_streaming_performance(),
-                    &req.to_bytes(),
-                )?;
-            }
-        }
-        Ok(())
+        shared::send_speed(dev, self.command.into(), kbps, self.end_lba)
     }
 
     /// Undoes every change and verifies it. Runs once; returns whether it ran
@@ -490,8 +428,8 @@ impl Session {
         self.finished = true;
         let mut errors = Vec::new();
         if self.report.speed_changed {
-            match with_ua(Ua::RetryOnce, || self.send_speed(dev, 0)) {
-                Ok(()) => match read_speed(dev, Ua::RetryOnce) {
+            match shared::restore_speed(dev, self.command.into()) {
+                SpeedRestore::Done => match read_speed(dev, Ua::RetryOnce) {
                     Ok(v) => {
                         self.report.speed_after_restore_kbps = v;
                         if let (Some(b), Some(a)) = (self.report.speed_before_kbps, v) {
@@ -509,12 +447,12 @@ impl Session {
                         .notes
                         .push(format!("could not read the speed after the restore: {e}")),
                 },
-                Err(e) if no_medium(&e) => self.report.notes.push(
+                SpeedRestore::NoMedium => self.report.notes.push(
                     "no medium at the restore: the drive dropped the selected speed with the \
                      medium (MMC-6 6.39.3)"
                         .into(),
                 ),
-                Err(e) => errors.push(format!(
+                SpeedRestore::Failed(e) => errors.push(format!(
                     "read speed: could not return the drive to its default speed: {}",
                     explain(&e)
                 )),
@@ -522,20 +460,18 @@ impl Session {
         }
         if self.report.retry_count_changed {
             if let Some(orig) = self.original_page.clone() {
-                let set = with_ua(Ua::RetryOnce, || {
-                    dev.mmc_set_read_retry_count(POLICY, orig[3])
-                });
-                if let Err(e) = set {
+                let RetryRestore { set_error, after } = shared::restore_retry_count(dev, &orig);
+                if let Some(e) = set_error {
                     errors.push(format!(
                         "read retry count: could not set it back to {}: {}",
                         orig[3],
                         explain(&e)
                     ));
                 }
-                match read_page_01(dev, Ua::RetryOnce) {
+                match after {
                     Ok(p) => {
                         self.report.retry_count_after_restore = Some(p[3]);
-                        if !same_page(&p, &orig) {
+                        if !shared::same_page(&p, &orig) {
                             errors.push(format!(
                                 "mode page 01h after the restore ({:02x?}) differs from before \
                                  ({orig:02x?})",
@@ -544,7 +480,8 @@ impl Session {
                         }
                     }
                     Err(e) => errors.push(format!(
-                        "read retry count: could not verify the restore: {e}"
+                        "read retry count: could not verify the restore: {}",
+                        page_error(&e)
                     )),
                 }
             }

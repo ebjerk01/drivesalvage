@@ -85,16 +85,38 @@ component JobPanel inherits Panel {
         enabled: !FbackupState.schedule-busy;
         toggled(v) => { FbackupState.set-schedule(v); }
     }
+    if FbackupState.has-job: HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: end;
+        Button {
+            text: "Edit job…";
+            compact: true;
+            enabled: FbackupState.can-edit;
+            hint: "Change the folders, the repository and what to leave out";
+            clicked => { FbackupState.open-edit(); }
+        }
+        Button {
+            text: "Delete job…";
+            kind: ButtonKind.danger;
+            compact: true;
+            enabled: FbackupState.can-delete;
+            hint: FbackupState.can-delete ? "Delete the job and its schedule (asks first); the repository and its snapshots are kept" : FbackupState.delete-hint;
+            clicked => { FbackupState.delete-job(); }
+        }
+    }
 }
 
 component NewJobPanel inherits Panel {
-    title: "NEW JOB";
-    Field {
+    title: FbackupState.editing ? "EDIT JOB · " + FbackupState.new-name : "NEW JOB";
+    if !FbackupState.editing: Field {
         label: "Name (letters, digits, - _ .)";
         placeholder: "photos";
         text: FbackupState.new-name;
         enabled: !FbackupState.new-busy;
         edited(t) => { FbackupState.set-new-name(t); }
+    }
+    if FbackupState.editing: Small {
+        text: "The name stays: it also names the job's schedule and history. A new repository starts empty; the old one and its snapshots are kept.";
     }
     FilePicker {
         label: "Repository (an existing one, or a new or empty folder)";
@@ -108,6 +130,14 @@ component NewJobPanel inherits Panel {
         button-text: "Add…";
         enabled: !FbackupState.new-busy;
         choose => { FbackupState.add-new-paths(); }
+    }
+    Field {
+        label: "Leave out (patterns, comma-separated)";
+        placeholder: "*.tmp, cache/";
+        mono: true;
+        text: FbackupState.new-exclude;
+        enabled: !FbackupState.new-busy;
+        edited(t) => { FbackupState.set-new-exclude(t); }
     }
     if FbackupState.add-hint != "": Hint { text: FbackupState.add-hint; }
     HorizontalLayout {
@@ -126,11 +156,11 @@ component NewJobPanel inherits Panel {
             clicked => { FbackupState.open-new(false); }
         }
         Button {
-            text: FbackupState.new-busy ? "Saving…" : "Save job";
+            text: FbackupState.new-busy ? "Saving…" : FbackupState.editing ? "Save changes" : "Save job";
             kind: ButtonKind.primary;
             compact: true;
             enabled: FbackupState.can-add;
-            hint: FbackupState.can-add ? "Save the job; its schedule stays off" : FbackupState.add-hint;
+            hint: FbackupState.can-add ? (FbackupState.editing ? "Save the changed job; its schedule and history stay" : "Save the job; its schedule stays off") : FbackupState.add-hint;
             clicked => { FbackupState.add-job(); }
         }
     }
@@ -179,13 +209,68 @@ component StatusPanel inherits Panel {
     }
 }
 
+component RestoreButton {
+    Button {
+        text: FbackupState.restore-text;
+        kind: ButtonKind.primary;
+        enabled: FbackupState.can-restore;
+        hint: FbackupState.can-restore ? "Restore " + FbackupState.restore-what + "; nothing existing is overwritten" : FbackupState.restore-hint;
+        clicked => { FbackupState.restore(); }
+    }
+}
+
+component BrowserBar {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "Snapshots";
+            compact: true;
+            hint: "Back to the list of snapshots";
+            clicked => { FbackupState.close-browser(); }
+        }
+        Button {
+            text: "Up";
+            compact: true;
+            enabled: !FbackupState.browse-top;
+            hint: "One folder up";
+            clicked => { FbackupState.browse-up(); }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: FbackupState.browse-path;
+            vertical-alignment: center;
+            overflow: elide;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-small;
+            color: Theme.text;
+            accessible-role: AccessibleRole.text;
+        }
+    }
+}
+
 component SnapshotsTab {
     in property <bool> narrow;
     VerticalLayout {
         spacing: Theme.s3;
-        if FbackupState.snapshots-note != "" && !FbackupState.snapshots-error: Small { text: FbackupState.snapshots-note; }
-        if FbackupState.snapshots-error: Banner { text: FbackupState.snapshots-note; tone: Tone.bad; }
-        if !FbackupState.snapshots-error: ListPane {
+        if FbackupState.browsing: BrowserBar { }
+        if FbackupState.browsing && FbackupState.browse-note != "": Small { text: FbackupState.browse-note; }
+        if FbackupState.browsing: ListPane {
+            vertical-stretch: 1;
+            min-height: 150px;
+            label: "Files in the snapshot";
+            rows: FbackupState.entries;
+            total: FbackupState.entry-total;
+            current <=> FbackupState.entry-current;
+            row-h: 44px;
+            lights: false;
+            empty-text: "This folder is empty.";
+            window(f, c) => { FbackupState.entries-window(f, c); }
+            select(i) => { FbackupState.select-entry(i); }
+            activate(i) => { FbackupState.enter-entry(i); }
+        }
+        if !FbackupState.browsing && FbackupState.snapshots-note != "" && !FbackupState.snapshots-error: Small { text: FbackupState.snapshots-note; }
+        if !FbackupState.browsing && FbackupState.snapshots-error: Banner { text: FbackupState.snapshots-note; tone: Tone.bad; }
+        if !FbackupState.browsing && !FbackupState.snapshots-error: ListPane {
             vertical-stretch: 1;
             min-height: 150px;
             label: "Snapshots";
@@ -196,25 +281,29 @@ component SnapshotsTab {
             empty-text: FbackupState.has-job ? "No snapshots of this job yet: Run now makes the first." : "Choose a job.";
             window(f, c) => { FbackupState.snapshots-window(f, c); }
             select(i) => { FbackupState.select-snapshot(i); }
+            activate(i) => { FbackupState.select-snapshot(i); FbackupState.open-browser(); }
+        }
+        if !FbackupState.browsing && !FbackupState.snapshots-error && FbackupState.snapshot-total > 0: HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Browse files…";
+                compact: true;
+                hint: "Look inside the selected snapshot to restore one file or folder";
+                clicked => { FbackupState.open-browser(); }
+            }
         }
         if !root.narrow && !FbackupState.snapshots-error: HorizontalLayout {
             spacing: Theme.s3;
             FilePicker {
                 horizontal-stretch: 1;
-                label: "Folder to restore the selected snapshot into (new or empty)";
+                label: "Folder to restore " + FbackupState.restore-what + " into (new or empty)";
                 path: FbackupState.target;
                 enabled: !FbackupState.busy && FbackupState.snapshot-total > 0;
                 choose => { FbackupState.choose-target(); }
             }
             VerticalLayout {
                 alignment: end;
-                Button {
-                    text: "Restore snapshot";
-                    kind: ButtonKind.primary;
-                    enabled: FbackupState.can-restore;
-                    hint: FbackupState.can-restore ? "Restore every file of the snapshot; nothing existing is overwritten" : FbackupState.restore-hint;
-                    clicked => { FbackupState.restore(); }
-                }
+                RestoreButton { }
             }
         }
         if root.narrow && !FbackupState.snapshots-error: FilePicker {
@@ -225,13 +314,7 @@ component SnapshotsTab {
         }
         if root.narrow && !FbackupState.snapshots-error: HorizontalLayout {
             alignment: end;
-            Button {
-                text: "Restore snapshot";
-                kind: ButtonKind.primary;
-                enabled: FbackupState.can-restore;
-                hint: FbackupState.can-restore ? "Restore every file of the snapshot; nothing existing is overwritten" : FbackupState.restore-hint;
-                clicked => { FbackupState.restore(); }
-            }
+            RestoreButton { }
         }
         if !FbackupState.can-restore && FbackupState.target != "" && FbackupState.restore-hint != "" && !FbackupState.busy: Hint { text: FbackupState.restore-hint; }
     }
@@ -304,6 +387,23 @@ component PruneButtons {
     }
 }
 
+component KeepStore {
+    VerticalLayout {
+        spacing: Theme.s2;
+        Small { text: FbackupState.keep-note; }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: "Save as the job's rules";
+                compact: true;
+                enabled: FbackupState.can-save-keep;
+                hint: "Store these rules with the job: they are applied after each run";
+                clicked => { FbackupState.save-keep(); }
+            }
+        }
+    }
+}
+
 component DecisionList inherits ListPane {
     label: "What retention keeps and removes";
     rows: FbackupState.decisions;
@@ -325,6 +425,7 @@ component RetentionTab {
             Small { text: "Keep the newest snapshot of each of the last N days, weeks, months and years (" + FbackupState.policy-text + ")."; }
             KeepRules { }
             PruneButtons { }
+            KeepStore { }
         }
         DecisionList { horizontal-stretch: 1; }
     }
@@ -333,6 +434,7 @@ component RetentionTab {
         Small { text: "Keep: " + FbackupState.policy-text + "."; }
         KeepRules { }
         PruneButtons { }
+        KeepStore { }
         DecisionList { height: 260px; }
     }
 }

@@ -1,0 +1,36 @@
+[package]
+name = "drivesalvage-helper"
+description = "Privileged helper for drivesalvage, started through polkit: sends only allow-listed drive-state commands (read speed, read retry count) to optical drives the user chose"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "drivesalvage-helper"
+path = "src/main.rs"
+
+[dependencies]
+drivesalvage-core = { path = "../core" }
+drivesalvage-transport = { path = "../transport" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# MIT: safe wrappers for setsid, the signal mask, sigwait, no_new_privs, umask.
+nix = { version = "0.32", default-features = false, features = ["signal", "process", "user", "fs", "poll"] }
+# MIT OR Apache-2.0: dropping every capability but CAP_SYS_RAWIO.
+caps = "0.5"
+# MIT OR Apache-2.0: Landlock, file system access limited to reading /sys.
+landlock = "0.4"
+# Apache-2.0 OR BSD-3-Clause: the seccomp system call filter.
+seccompiler = "0.5"
+# MIT OR Apache-2.0: system call numbers and errno values for the filter.
+libc = "0.2"
+
+[dev-dependencies]
+drivesalvage-vdrive = { path = "../vdrive" }
+# The live test's DSTEST drive (vhba).
+drivesalvage-vhba = { path = "../vhba" }
+
+[lints]
+workspace = true

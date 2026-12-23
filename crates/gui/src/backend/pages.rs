@@ -36,8 +36,9 @@ pub trait Pages: Send + Sync {
     /// read offset (read-only commands).
     fn audio_info(&self, device: &Path) -> Result<Disc, String>;
     /// Album and track names from MusicBrainz (online: sends the disc ID
-    /// and track offsets). Only called when the user asks.
-    fn audio_names(&self, device: &Path) -> Result<Found, String>;
+    /// and track offsets). Only called when the user asks; `release`
+    /// chooses one of several matches (its number, from 1).
+    fn audio_names(&self, device: &Path, release: Option<&str>) -> Result<Found, String>;
     /// A secure rip, as a job with a work log; `stop` ends it (nothing is
     /// kept).
     fn audio_rip(
@@ -56,13 +57,41 @@ pub trait Pages: Send + Sync {
     /// One batch report of the library.
     fn library_report(&self, root: &Path, id: &str) -> Result<ReportView, String>;
     /// A batch on the options' drives until `stop`, its limits or the end;
-    /// `events` gets its events. Returns why it ended.
+    /// `map` gets the live sector map of a one-drive batch, `events` its
+    /// events. Returns why it ended.
     fn library_batch(
         &self,
         o: &BatchOptions,
         stop: &AtomicBool,
+        map: &mut dyn FnMut(super::pages_b::JobEvent),
         events: &mut dyn FnMut(Option<usize>, &BatchEvent),
     ) -> Result<String, String>;
+    /// Save the batch settings as a preset of the library (`replace` one of
+    /// that name); its name.
+    fn library_save_preset(
+        &self,
+        o: &BatchOptions,
+        name: &str,
+        replace: bool,
+    ) -> Result<String, String>;
+    /// Delete a preset of the library; its name.
+    fn library_delete_preset(&self, root: &Path, name: &str) -> Result<String, String>;
+    /// A disc's title and notes (empty clears them); its new entry.
+    fn library_save_note(
+        &self,
+        root: &Path,
+        id: &str,
+        title: &str,
+        notes: &str,
+    ) -> Result<drivesalvage_archive::Entry, String>;
+    /// The offline HTML catalogue into a new or empty folder; a verdict.
+    fn library_export(&self, root: &Path, dir: &Path) -> Result<String, String>;
+    /// Rebuild the catalogue from the disc folders; a verdict.
+    fn library_rebuild(&self, root: &Path, stop: &AtomicBool) -> Result<String, String>;
+    /// Hand a batch to the background service; a verdict.
+    fn service_start(&self, o: &BatchOptions) -> Result<String, String>;
+    /// Pause intake, stop the batch or a drive, eject a drive; a verdict.
+    fn service_control(&self, c: &crate::library::ServiceCtl) -> Result<String, String>;
     /// The library check (bit rot): (all good, verdict, details).
     fn library_check(
         &self,

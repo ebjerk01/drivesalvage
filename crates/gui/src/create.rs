@@ -75,6 +75,8 @@ pub struct Create {
     pub generation: u64,
     pub phase: Phase,
     pub progress: String,
+    /// How far the image is written (0..1), when the tool says.
+    pub fraction: Option<f64>,
     pub log: Vec<(String, String)>,
     pub result: Option<Report>,
     /// The image the last run made.
@@ -106,6 +108,7 @@ impl Default for Create {
             generation: 0,
             phase: Phase::Idle,
             progress: String::new(),
+            fraction: None,
             log: Vec::new(),
             result: None,
             made: None,
@@ -376,6 +379,7 @@ impl Create {
         let o = self.options()?;
         self.phase = Phase::Working;
         self.progress = "Writing the image…".into();
+        self.fraction = None;
         self.log.clear();
         self.log
             .push((time.to_owned(), format!("Write {}", o.output.display())));
@@ -394,7 +398,16 @@ impl Create {
 
     pub fn event(&mut self, time: &str, e: JobEvent) {
         match e {
-            JobEvent::Step(s) | JobEvent::Fraction(_, s) if !s.is_empty() => {
+            JobEvent::Fraction(f, s) => {
+                if let Some(f) = f.filter(|f| f.is_finite()) {
+                    self.fraction = Some(f.clamp(0.0, 1.0));
+                }
+                if !s.is_empty() && s != self.progress {
+                    self.log.push((time.to_owned(), s.clone()));
+                    self.progress = s;
+                }
+            }
+            JobEvent::Step(s) if !s.is_empty() => {
                 self.log.push((time.to_owned(), s.clone()));
                 self.progress = s;
             }
@@ -406,6 +419,7 @@ impl Create {
     /// name.
     pub fn finish(&mut self, time: &str, r: Result<Report, String>) {
         let stopping = self.phase == Phase::Stopping;
+        self.fraction = None;
         match r {
             Ok(rep) => {
                 self.phase = Phase::Done;
@@ -428,7 +442,13 @@ impl Create {
 
     pub fn headline(&self) -> (String, Tone) {
         match self.phase {
-            Phase::Working => (self.progress.clone(), Tone::Accent),
+            Phase::Working => (
+                match self.fraction {
+                    Some(f) => format!("{} · {:.0} %", self.progress, f * 100.0),
+                    None => self.progress.clone(),
+                },
+                Tone::Accent,
+            ),
             Phase::Stopping => ("Stopping…".into(), Tone::Warn),
             Phase::Done => (
                 self.result
@@ -551,6 +571,16 @@ mod tests {
         let o = c.start("t").unwrap();
         assert_eq!(o.output, PathBuf::from("/home/user/Photos.iso"));
         c.event("t", JobEvent::Step("Write image".into()));
+        c.event(
+            "t",
+            JobEvent::Fraction(Some(0.25), "Writing the file data".into()),
+        );
+        c.event(
+            "t",
+            JobEvent::Fraction(Some(0.5), "Writing the file data".into()),
+        );
+        assert_eq!(c.headline().0, "Writing the file data · 50 %");
+        assert_eq!(c.log.len(), 3, "one line per step, not per update");
         c.finish(
             "t",
             Ok(Report {

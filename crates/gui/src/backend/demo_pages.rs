@@ -25,7 +25,7 @@ use drivesalvage_appcore::Update;
 use super::demo_library::{demo_batch, demo_check, demo_library, demo_report};
 
 use super::demo::DemoBackend;
-use super::demo_audio::{demo_audio_disc, demo_found, demo_rip, DEMO_EMPTY_DRIVE};
+use super::demo_audio::{demo_audio_disc, demo_rip, DEMO_EMPTY_DRIVE};
 use super::pages::Pages;
 use crate::drives::{Details, Device, Kind};
 
@@ -428,11 +428,15 @@ impl Pages for DemoBackend {
         Ok(demo_audio_disc())
     }
 
-    fn audio_names(&self, _device: &Path) -> Result<Found, String> {
+    fn audio_names(&self, _device: &Path, release: Option<&str>) -> Result<Found, String> {
         if !self.delay.is_zero() {
             std::thread::sleep(self.delay * 20);
         }
-        Ok(demo_found())
+        // Two editions match the demo disc: the page offers the choice.
+        match release {
+            None => Ok(super::demo_audio::demo_found_many()),
+            Some(r) => super::demo_audio::demo_found_release(r),
+        }
     }
 
     fn audio_rip(
@@ -464,9 +468,99 @@ impl Pages for DemoBackend {
         &self,
         o: &BatchOptions,
         stop: &AtomicBool,
+        map: &mut dyn FnMut(super::pages_b::JobEvent),
         events: &mut dyn FnMut(Option<usize>, &BatchEvent),
     ) -> Result<String, String> {
+        if o.drives.len() == 1 {
+            for e in super::demo_library::demo_batch_map() {
+                map(e);
+            }
+        }
         demo_batch(&o.drives, stop, self.delay * 5, events)
+    }
+
+    fn library_save_preset(
+        &self,
+        _o: &BatchOptions,
+        name: &str,
+        _replace: bool,
+    ) -> Result<String, String> {
+        // Made up: nothing is written.
+        std::thread::sleep(self.delay);
+        Ok(name.trim().to_owned())
+    }
+
+    fn library_delete_preset(&self, _root: &Path, name: &str) -> Result<String, String> {
+        std::thread::sleep(self.delay);
+        Ok(name.to_owned())
+    }
+
+    fn library_save_note(
+        &self,
+        _root: &Path,
+        id: &str,
+        title: &str,
+        notes: &str,
+    ) -> Result<drivesalvage_archive::Entry, String> {
+        std::thread::sleep(self.delay);
+        let mut e = demo_library()
+            .entries
+            .into_iter()
+            .find(|e| e.record.id == id)
+            .ok_or_else(|| format!("no disc {id} in the library"))?;
+        e.record.title = (!title.trim().is_empty()).then(|| title.trim().to_owned());
+        e.record.notes = (!notes.trim().is_empty()).then(|| notes.trim_end().to_owned());
+        Ok(e)
+    }
+
+    fn library_export(&self, _root: &Path, dir: &Path) -> Result<String, String> {
+        std::thread::sleep(self.delay);
+        // Made up: nothing is written; a folder with files in it is refused
+        // as the real export refuses it.
+        if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) {
+            return Err(format!(
+                "{} is not empty: the catalogue page goes into a new or empty folder",
+                dir.display()
+            ));
+        }
+        Ok(format!(
+            "Catalogue page written: {} discs in {}",
+            demo_library().entries.len(),
+            dir.display()
+        ))
+    }
+
+    fn library_rebuild(&self, _root: &Path, stop: &AtomicBool) -> Result<String, String> {
+        for _ in 0..4 {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("The rebuild stopped; the catalogue is as it was".into());
+            }
+            std::thread::sleep(self.delay * 3);
+        }
+        let d = demo_library();
+        Ok(super::appcore_pages::rebuilt_line(
+            d.entries.len(),
+            d.entries.iter().map(|e| e.file_count).sum(),
+            0,
+        ))
+    }
+
+    fn service_start(&self, _o: &BatchOptions) -> Result<String, String> {
+        std::thread::sleep(self.delay);
+        Ok("Batch started in the background service: it goes on when the app is closed".into())
+    }
+
+    fn service_control(&self, c: &crate::library::ServiceCtl) -> Result<String, String> {
+        use crate::library::ServiceCtl;
+        std::thread::sleep(self.delay);
+        // Made up: no drive is touched.
+        Ok(match c {
+            ServiceCtl::Intake(true) => "Intake paused: the service takes no new disc".into(),
+            ServiceCtl::Intake(false) => "Intake resumed".into(),
+            ServiceCtl::StopBatch(_) => "The service's batch stops after its current step".into(),
+            ServiceCtl::StopDrive(d) => format!("{} stops after its current step", d.display()),
+            ServiceCtl::Eject(d) => format!("{} ejected", d.display()),
+        })
     }
 
     fn library_check(

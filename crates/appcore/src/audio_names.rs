@@ -137,6 +137,28 @@ pub fn lookup(device: &Path) -> Result<Found> {
     ]))
 }
 
+/// Look the disc in `device` up and take match `release` (its number in
+/// the list of candidates, from 1, or its MusicBrainz release ID).
+pub fn lookup_release(device: &Path, release: &str) -> Result<Found> {
+    let release = release.trim();
+    if release.is_empty()
+        || release.len() > 64
+        || !release
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err(format!("'{release}' is not a release number or ID"));
+    }
+    checked(drivesalvage::api::run(&[
+        "audio".into(),
+        "names".into(),
+        device.display().to_string(),
+        "--release".into(),
+        release.into(),
+        "--json".into(),
+    ]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +183,8 @@ mod tests {
         assert!(f.tracks.is_empty());
         assert!(f.text().contains("does not know"));
         assert!(parse("[1,2]").is_err());
+        assert!(lookup_release(Path::new("/dev/null"), "1; rm").is_err());
+        assert!(lookup_release(Path::new("/dev/null"), "").is_err());
         assert!(parse("").is_err());
     }
 }

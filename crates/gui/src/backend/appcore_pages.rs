@@ -170,9 +170,12 @@ impl Pages for AppcoreBackend {
         audio::info(device)
     }
 
-    fn audio_names(&self, device: &Path) -> Result<Found, String> {
+    fn audio_names(&self, device: &Path, release: Option<&str>) -> Result<Found, String> {
         self.optical_allowed(device)?;
-        audio_names::lookup(device)
+        match release {
+            Some(r) => audio_names::lookup_release(device, r),
+            None => audio_names::lookup(device),
+        }
     }
 
     fn audio_rip(
@@ -225,26 +228,97 @@ impl Pages for AppcoreBackend {
         &self,
         o: &BatchOptions,
         stop: &AtomicBool,
+        map: &mut dyn FnMut(super::pages_b::JobEvent),
         events: &mut dyn FnMut(Option<usize>, &BatchEvent),
     ) -> Result<String, String> {
         for d in &o.drives {
             self.optical_allowed(d)?;
         }
-        let mut s = self
+        let (o, s) = self.batch_settings(o)?;
+        let mut feed = super::appcore_pages_b::feed(map);
+        let mut update = |u: Update| {
+            if matches!(u, Update::MapReset(_) | Update::Map(_)) {
+                feed(u)
+            }
+        };
+        library::batch(&o, &s, stop, &mut update, events).map(|r| r.ended)
+    }
+
+    fn library_save_preset(
+        &self,
+        o: &BatchOptions,
+        name: &str,
+        replace: bool,
+    ) -> Result<String, String> {
+        let s = self
             .settings
             .as_deref()
             .map(drivesalvage_appcore::Settings::load)
             .unwrap_or_default();
-        let mut o = o.clone();
-        if let Some(name) = o.preset.clone() {
-            let presets = library::presets(&o.library)?;
-            let p = presets
-                .iter()
-                .find(|p| p.name == name)
-                .ok_or_else(|| format!("The preset “{name}” is no longer in the library"))?;
-            library::apply_preset(p, &mut s, &mut o)?;
+        library::save_preset(o, &s, name, "", replace).map(|p| p.name)
+    }
+
+    fn library_delete_preset(&self, root: &Path, name: &str) -> Result<String, String> {
+        library::delete_preset(root, name).map(|p| p.name)
+    }
+
+    fn library_save_note(
+        &self,
+        root: &Path,
+        id: &str,
+        title: &str,
+        notes: &str,
+    ) -> Result<drivesalvage_archive::Entry, String> {
+        library::save_note(root, id, title, notes)
+    }
+
+    fn library_export(&self, root: &Path, dir: &Path) -> Result<String, String> {
+        let n = library::export_html(root, dir, false)?;
+        Ok(format!(
+            "Catalogue page written: {} in {}",
+            crate::human::plural(n as u64, "disc", "discs"),
+            dir.display()
+        ))
+    }
+
+    fn library_rebuild(&self, root: &Path, stop: &AtomicBool) -> Result<String, String> {
+        let r = library::rebuild(root, stop)?;
+        Ok(rebuilt_line(r.discs, r.files, r.removed_entries.len()))
+    }
+
+    fn service_start(&self, o: &BatchOptions) -> Result<String, String> {
+        for d in &o.drives {
+            self.optical_allowed(d)?;
         }
-        library::batch(&o, &s, stop, &mut |_| {}, events).map(|r| r.ended)
+        let (o, s) = self.batch_settings(o)?;
+        let a = library::run_args(&o, &s);
+        let job = format!("app-{}", jiff::Timestamp::now().as_millisecond());
+        service_client::start(&a, &job)?;
+        Ok("Batch started in the background service: it goes on when the app is closed".into())
+    }
+
+    fn service_control(&self, c: &crate::library::ServiceCtl) -> Result<String, String> {
+        use crate::library::ServiceCtl;
+        match c {
+            ServiceCtl::Intake(paused) => service_client::set_intake(*paused).map(|_| {
+                if *paused {
+                    "Intake paused: the service takes no new disc".into()
+                } else {
+                    "Intake resumed".into()
+                }
+            }),
+            ServiceCtl::StopBatch(job) => service_client::stop(Some(job))
+                .map(|_| "The service's batch stops after its current step".into()),
+            ServiceCtl::StopDrive(d) => {
+                self.optical_allowed(d)?;
+                service_client::stop_drive(d)
+                    .map(|_| format!("{} stops after its current step", d.display()))
+            }
+            ServiceCtl::Eject(d) => {
+                self.optical_allowed(d)?;
+                service_client::eject(d).map(|_| format!("{} ejected", d.display()))
+            }
+        }
     }
 
     fn library_check(
@@ -268,7 +342,45 @@ impl Pages for AppcoreBackend {
     }
 }
 
+/// What a rebuild did, in words.
+pub fn rebuilt_line(discs: usize, files: u64, removed: usize) -> String {
+    let mut s = format!(
+        "Catalogue rebuilt: {}, {}",
+        crate::human::plural(discs as u64, "disc", "discs"),
+        crate::human::plural(files, "file", "files")
+    );
+    if removed > 0 {
+        s.push_str(&format!(
+            "; {} of discs whose folder is gone removed",
+            crate::human::plural(removed as u64, "entry", "entries")
+        ));
+    }
+    s
+}
+
 impl AppcoreBackend {
+    /// The app's settings for a batch, with its preset applied.
+    fn batch_settings(
+        &self,
+        o: &BatchOptions,
+    ) -> Result<(BatchOptions, drivesalvage_appcore::Settings), String> {
+        let mut s = self
+            .settings
+            .as_deref()
+            .map(drivesalvage_appcore::Settings::load)
+            .unwrap_or_default();
+        let mut o = o.clone();
+        if let Some(name) = o.preset.clone() {
+            let presets = library::presets(&o.library)?;
+            let p = presets
+                .iter()
+                .find(|p| p.name == name)
+                .ok_or_else(|| format!("The preset “{name}” is no longer in the library"))?;
+            library::apply_preset(p, &mut s, &mut o)?;
+        }
+        Ok((o, s))
+    }
+
     /// Only an optical drive the list (and its filter) offers is opened.
     fn optical_allowed(&self, device: &Path) -> Result<(), String> {
         if sysfs::optical_drives(&self.sys, &self.filter)
