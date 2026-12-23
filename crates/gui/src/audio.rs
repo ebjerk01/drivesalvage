@@ -208,7 +208,9 @@ impl Audio {
             self.ripped = None;
             self.error = None;
             self.note = None;
-            self.verified = None;
+            // `verified` stays: it is about a rip file the user chose
+            // ("Verify a rip…"), not the disc in the drive. A drive list
+            // that arrives after the verdict used to wipe it.
             self.fraction = None;
         }
     }
@@ -494,6 +496,7 @@ impl Audio {
         Some(r.dir.join(format!("{name}.json")))
     }
 
+    /// The verdict of "Verify a rip…" (an earlier rip, any disc).
     pub fn set_verified(&mut self, r: Result<(bool, String), String>) {
         self.verifying = false;
         self.verified = Some(r.unwrap_or_else(|e| (false, e)));
@@ -995,6 +998,24 @@ mod tests {
         assert!(rows[0].status.is_empty() && rows[0].progress < 0.0);
         a.set_name("  ");
         assert_eq!(a.blocker().as_deref(), Some("Enter a name for the rip"));
+    }
+
+    #[test]
+    fn a_verdict_on_an_earlier_rip_outlives_drive_and_disc_changes() {
+        let mut a = Audio::new(false, Some("/rips".into()));
+        a.verifying = true;
+        a.set_verified(Ok((true, "8 of 8 tracks match".into())));
+        // The drive list (it arrives late after opening the page), another
+        // drive, the disc read again: the verdict stays.
+        a.set_drives(vec![device("/dev/sr1"), device("/dev/sr2")]);
+        a.select(1);
+        a.set_disc(Path::new("/dev/sr2"), Ok(disc(true)));
+        a.again();
+        assert_eq!(a.verified, Some((true, "8 of 8 tracks match".into())));
+        // A new rip replaces it.
+        a.set_disc(Path::new("/dev/sr2"), Ok(disc(true)));
+        a.start().unwrap();
+        assert_eq!(a.verified, None);
     }
 
     #[test]
