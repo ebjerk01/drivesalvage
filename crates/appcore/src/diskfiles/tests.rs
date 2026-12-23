@@ -172,6 +172,8 @@ fn picks_choose_what_their_rows_show() {
     assert!(made_up_folder("/LOST.DIR") && made_up_folder("/LOST.DIR.2"));
     assert!(!made_up_folder("/LOST.DIRT") && !made_up_folder("/DCIM"));
     assert!(made_up_folder(drivesalvage::disk::diskfs::ext::LOST_DIR));
+    assert!(made_up_folder("/lost+found-recovered") && made_up_folder("/deleted-unnamed"));
+    assert!(made_up_folder("/subvolumes-unlinked") && !made_up_folder("/lost+found"));
 }
 
 #[test]

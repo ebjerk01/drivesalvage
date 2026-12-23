@@ -121,6 +121,10 @@ pub struct DriveReport {
     pub summary: Capabilities,
     /// Steps that failed; the rest of the report is still valid.
     pub errors: Vec<StepError>,
+    /// USB `vvvv:pppp` of the bridge or enclosure in front of the drive, from
+    /// sysfs (set by the caller that knows the device node).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usb_id: Option<String>,
 }
 
 impl DriveReport {
@@ -293,6 +297,7 @@ pub fn probe<T: Transport + ?Sized>(dev: &mut T) -> Result<DriveReport, String> 
             read_continuous: false,
         },
         errors: Vec::new(),
+        usb_id: None,
     };
     if ready {
         probe_disc(dev, &mut r, &mut errors);

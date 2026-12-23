@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Files: the file systems of a rescued disk or memory card image (FAT,
-//! exFAT, NTFS, ext) as one tree per volume, with each file's state
+//! exFAT, NTFS, ext, btrfs, XFS, HFS+, APFS) as one tree per volume, with each file's state
 //! (intact, damaged, deleted and how likely it comes back), and copying a
 //! selection out into a new folder. The image and its map are only read.
 //!
@@ -168,9 +168,11 @@ impl Node {
 
 /// Top-level folders the readers make up for files found without a folder.
 pub fn made_up_folder(path: &str) -> bool {
-    use drivesalvage::disk::diskfs::ext;
-    path == ext::LOST_DIR
-        || path == ext::UNNAMED_DIR
+    use drivesalvage::disk::diskfs::{btrfs, ext};
+    let top = path.strip_prefix('/').unwrap_or(path);
+    top == ext::LOST_DIR
+        || top == ext::UNNAMED_DIR
+        || top == btrfs::UNLINKED_SUBVOLS
         || path == "/LOST.DIR"
         || path
             .strip_prefix("/LOST.DIR.")

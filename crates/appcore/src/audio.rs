@@ -95,6 +95,7 @@ pub fn parse_info(text: &str) -> Result<Disc> {
         revision: dr["revision"].as_str().unwrap_or_default().into(),
         c2: dr["c2"].as_bool().unwrap_or(false),
         accurate_stream: dr["accurate_stream"].as_bool(),
+        ..Default::default()
     };
     let id = &d["accuraterip"];
     Ok(Disc {
@@ -589,6 +590,16 @@ pub fn rip(
     stop: &AtomicBool,
     update: &mut dyn FnMut(Update),
 ) -> Result<Ripped> {
+    // A damaged disc can keep the system's own probe (udev, blkid) reading
+    // for minutes: say so and wait for it instead of competing with it.
+    let waited = drivesalvage::desktop::wait_for_probe(
+        &o.device,
+        &mut |m| update(Update::Fraction(None, crate::human::capitalised(m))),
+        &|| stop.load(Ordering::Relaxed),
+    );
+    if waited == drivesalvage::desktop::ProbeWaited::Stopped {
+        return Err("Cancelled; nothing was kept".into());
+    }
     rip_job(o, disc, stop, update, |argv, stop, live| {
         drivesalvage::api::audio(argv, stop, live)
     })

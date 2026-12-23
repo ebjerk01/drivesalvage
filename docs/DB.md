@@ -213,6 +213,54 @@ special_firmware:
     sources: [...]
 ```
 
+More optical drive fields:
+
+```yaml
+    c2_unreliable: true         # conceals some errors without C2 flags (rips: "unverified")
+    lead_out_overread: false    # true/false when known: reads into the lead-out
+    enclosures:                 # USB (or other) enclosures that hide the drive's INQUIRY
+      - name: Buffalo BRXL-PT6U2V USB 2.0 enclosure
+        usb_ids: ["0411:028e"]  # matched through sysfs (vvvv:pppp, lowercase hex)
+        vendor: ["BUFFALO"]     # the enclosure's INQUIRY, when the USB id is unknown
+        product: ["Optical Drive"]
+        inquiry_ambiguous: true # other enclosures report the same string: only a guess
+```
+
+A drive is matched by its own INQUIRY first, then by an enclosure's USB
+VID:PID (read from sysfs, `/sys/class/block/srN/device` up to the USB
+device), then by an enclosure's INQUIRY. `identify`, `diagnose` and `audio
+rip` show how it matched; a match by an ambiguous enclosure INQUIRY is a
+guess, and `audio rip --offset auto` and `burn --write-offset auto` do not
+use it.
+
+## usb_bridges
+
+`db/bridges.yaml`: what a USB-to-ATA/ATAPI bridge does to commands behind
+it, shown by `identify`, `diagnose` and `optical special` when the drive's
+USB id matches.
+
+```yaml
+usb_bridges:
+  - id: jmicron-jm20337
+    name: JMicron JM20337
+    usb_ids: ["152d:2338"]
+    chip: JMicron JM20337       # optional
+    usb_speed: USB 2.0          # optional
+    sat: true                   # SCSI/ATA Translation (ATA PASS-THROUGH) works
+    error_hang_seconds: 30      # optional: how long a bad sector can stall it
+    resets_on_timeout: true     # the kernel resets the USB device after that
+    short_transfer_on_error: false
+    c2_single_sector_short: false
+    notes: [plain-language notes]
+    seed: false
+    confidence: medium
+    sources: [...]
+```
+
+A USB id belongs to one bridge entry only. Observations from our own
+hardware tests cite the test write-up (`url: docs/HWTEST.md#...`, `kind:
+observation`) and never carry serial numbers.
+
 `write_offset` follows the DAE Features and EAC convention: the shift, in
 samples, at which an offset-corrected rip finds the audio of a disc this
 drive burned without correction (negative: early). `burn --write-offset

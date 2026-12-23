@@ -65,7 +65,7 @@ Besides the crates, the source contains small pieces of third-party data:
 
 | Licence | Crates |
 |---|---|
-| Apache License 2.0 | 267 |
+| Apache License 2.0 | 268 |
 | MIT License | 124 |
 | Unicode License v3 | 27 |
 | ISC License | 24 |
@@ -115,6 +115,7 @@ Besides the crates, the source contains small pieces of third-party data:
 | bitflags | 2.13.2 | MIT OR Apache-2.0 |
 | bitreader | 0.3.11 | MIT OR Apache-2.0 |
 | bitstream-io | 4.10.0 | MIT OR Apache-2.0 |
+| blake2 | 0.10.6 | MIT OR Apache-2.0 |
 | blake3 | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception |
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 |
 | blocking | 1.7.0 | Apache-2.0 OR MIT |
@@ -6040,6 +6041,7 @@ limitations under the License.
 
 Used by:
 
+- blake2 0.10.6 (https://github.com/RustCrypto/hashes)
 - block-buffer 0.10.4 (https://github.com/RustCrypto/utils)
 - cpufeatures 0.2.17 (https://github.com/RustCrypto/utils)
 - cpufeatures 0.3.2 (https://github.com/RustCrypto/utils)

@@ -38,6 +38,12 @@ pub enum Source {
     F2fs,
     /// EROFS.
     Erofs,
+    /// btrfs.
+    Btrfs,
+    /// XFS.
+    Xfs,
+    /// APFS.
+    Apfs,
 }
 
 impl Source {
@@ -56,6 +62,9 @@ impl Source {
             Source::Ext => "ext2/3/4",
             Source::F2fs => "F2FS",
             Source::Erofs => "EROFS",
+            Source::Btrfs => "btrfs",
+            Source::Xfs => "XFS",
+            Source::Apfs => "APFS",
         }
     }
 }

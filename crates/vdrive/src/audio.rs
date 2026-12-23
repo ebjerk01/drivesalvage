@@ -433,6 +433,10 @@ pub enum FaultKind {
     Flaky,
     /// The first `reads` reads fail with MEDIUM ERROR, UNRECOVERED READ ERROR.
     Unreadable { reads: u32 },
+    /// The first `reads` reads return the same wrong bytes every time,
+    /// without C2 bits (a drive that conceals an error identically); later
+    /// reads are clean. `u32::MAX`: never caught by re-reading.
+    Concealed { reads: u32 },
 }
 
 /// Damage at a drive sector.
@@ -457,6 +461,11 @@ pub struct AudioDrive {
     /// READ CD of up to 100 sectors past the audio session's lead-out is
     /// allowed.
     pub overread_lead_out: bool,
+    /// Only the first READ CD that touches the lead-out reads (a probe
+    /// passes); every later one fails with LOGICAL BLOCK ADDRESS OUT OF
+    /// RANGE. Needs `overread_lead_out` off.
+    pub lead_out_once: bool,
+    lead_out_used: bool,
     /// C2 error pointers are reported.
     pub c2: bool,
     faults: Vec<Fault>,
@@ -472,6 +481,8 @@ impl AudioDrive {
             offset: 0,
             overread_lead_in: false,
             overread_lead_out: false,
+            lead_out_once: false,
+            lead_out_used: false,
             c2: true,
             faults: Vec::new(),
             reads: HashMap::new(),
@@ -593,8 +604,14 @@ impl AudioDrive {
         if count == 0 {
             return Some(Completion::good(0));
         }
-        if lba < readable.start || lba + count > readable.end {
+        let end = readable.end;
+        let once = self.lead_out_once && !self.lead_out_used && !self.overread_lead_out;
+        let hi = if once { end + 100 } else { end };
+        if lba < readable.start || lba + count > hi {
             return Some(Completion::check(Sense::LBA_OUT_OF_RANGE.at(lba), 0));
+        }
+        if once && lba + count > end {
+            self.lead_out_used = true;
         }
         let m = self.inner.medium_mut()?;
         let mut off = 0usize;
@@ -636,6 +653,13 @@ impl AudioDrive {
                             if flag {
                                 c2[i / 8] |= 0x80 >> (i % 8);
                             }
+                        }
+                    }
+                    FaultKind::Concealed { reads } if read_no < reads => {
+                        // The same corruption on every read: no read number.
+                        let h0 = mix((l as u64) ^ 0xC0_C0A1);
+                        for i in bytes.clone() {
+                            main[i] ^= 1 + (mix(h0 ^ i as u64) % 255) as u8;
                         }
                     }
                     FaultKind::Flaky => {

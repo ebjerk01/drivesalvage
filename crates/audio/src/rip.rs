@@ -12,6 +12,19 @@
 //!   reads are combined by a per-byte weighted vote (the merge engine,
 //!   `drivesalvage_merge::Merger`) and the samples the vote is unsure of are
 //!   reported with their positions.
+//! - **verify reads** (`verify_reads`, any mode, off by default): N more full
+//!   reads after the copy pass; a sector whose verify read differs from the
+//!   copy is a suspect (paranoid: it is re-read and voted, the verify reads
+//!   counting as votes). This catches a drive that conceals an error once
+//!   and reads it right (or differently) another time. A drive that returns
+//!   the same wrong samples on every read, without C2 flags, cannot be
+//!   caught by any number of reads on that drive: only AccurateRip or a rip
+//!   on another drive can show it.
+//!
+//! The lead-out: a read never spans the last program-area sector and the
+//! lead-out, and a lead-out sector the drive does not read is silence in
+//! the file (reported as "lead-out not readable"), never an unreadable
+//! sector of the last track.
 //!
 //! Offsets: with a read offset correction of `V` samples, the true sample `t`
 //! is read at drive position `t + V` (drive positions are LBA x 588 + n). The
@@ -99,6 +112,11 @@ pub struct RipOptions {
     /// Sectors read away from a suspect area before each round of re-reads,
     /// to empty the drive's cache.
     pub cache_defeat: u32,
+    /// Extra full reads after the copy pass, each compared with it byte for
+    /// byte (by CRC per sector); sectors that differ are suspects (paranoid:
+    /// re-read and voted). Finds concealment that varies between reads; a
+    /// drive that conceals the same way on every read is not caught.
+    pub verify_reads: u32,
 }
 
 impl Default for RipOptions {
@@ -113,6 +131,7 @@ impl Default for RipOptions {
             trust_c2: false,
             use_c2: true,
             cache_defeat: 1024,
+            verify_reads: 0,
         }
     }
 }
@@ -130,6 +149,9 @@ impl RipOptions {
         }
         if self.retries > 50 {
             return Err("--retries must be at most 50".into());
+        }
+        if self.verify_reads > 8 {
+            return Err("--verify-reads must be 0 to 8".into());
         }
         if self.offset.unsigned_abs() > 588 * 75 {
             return Err("--offset must be within one second (44100 samples)".into());
@@ -200,6 +222,10 @@ pub struct PcmReport {
     pub voted_sectors: u64,
     /// Paranoid: re-read rounds.
     pub rounds: u32,
+    /// `--verify-reads` passes made.
+    pub verify_passes: u32,
+    /// Sectors where a verify read differed from the copy.
+    pub verify_mismatched_sectors: u64,
     /// CRC-32 of each requested bound in the test pass.
     pub test_crcs: Vec<Option<u32>>,
     pub suspects: Vec<Suspect>,
@@ -235,6 +261,19 @@ struct State {
     copy_clean: bool,
     c2: bool,
     failed: bool,
+    /// A verify re-read differed from the copy.
+    verify_diff: bool,
+    /// A lead-out sector the drive did not read (silence, not damage).
+    lead_out: bool,
+}
+
+/// What a pass is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PassKind {
+    Test,
+    Copy,
+    /// `--verify-reads`: another full read, compared with the copy.
+    Verify,
 }
 
 fn sense_of(e: &TransportError) -> Option<(u8, u8, u8)> {
@@ -524,7 +563,8 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
     }
     if rep.padded_end > 0 {
         rep.notes.push(format!(
-            "the drive cannot read past the lead-out: the last {} samples are silence",
+            "lead-out not readable on this drive: the last {} samples rely on the drive's \
+             offset and are silence in the rip",
             rep.padded_end
         ));
     }
@@ -544,14 +584,27 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
     }
     w.pos = Some(total);
 
-    let passes: Vec<(&str, bool)> = match o.mode {
-        RipMode::Burst => vec![("copy", true)],
-        _ => vec![("test", false), ("copy", true)],
+    let mut passes: Vec<(String, PassKind)> = match o.mode {
+        RipMode::Burst => vec![("copy".into(), PassKind::Copy)],
+        _ => vec![
+            ("test".into(), PassKind::Test),
+            ("copy".into(), PassKind::Copy),
+        ],
     };
+    for k in 1..=o.verify_reads {
+        passes.push((format!("verify {k}"), PassKind::Verify));
+    }
     let mut q_frames: BTreeMap<i64, QFrame> = BTreeMap::new();
-    for (name, copy) in passes {
+    // Verify reads that differ from the copy, kept for the paranoid vote.
+    let mut verify_got: HashMap<i64, Vec<Got>> = HashMap::new();
+    for (name, kind) in passes {
+        let copy = kind == PassKind::Copy;
+        let verify = kind == PassKind::Verify;
+        if verify {
+            rep.verify_passes += 1;
+        }
         events(Event::PassStart {
-            pass: name.into(),
+            pass: name.clone(),
             sectors: n.max(0) as u64,
         });
         let mut crcs: Vec<Crc32> = vec![Crc32::new(); bounds.len()];
@@ -563,7 +616,7 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
                 feed_bounds(bounds, crcs, start + (at / 4) as i64, &silence[..r.len()]);
             }
         };
-        if !copy {
+        if kind == PassKind::Test {
             for l in g.sectors.start..readable.start {
                 pad(&mut crcs, l);
             }
@@ -574,15 +627,28 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
                 rep.stopped = true;
                 break;
             }
-            let k = (readable.end - lba).min(i64::from(o.chunk)) as u32;
+            // A read never spans the end of the program area and the
+            // lead-out: a drive that cannot read the lead-out must not fail
+            // the last real sectors with it.
+            let lim = if lba < session_end {
+                session_end.min(readable.end)
+            } else {
+                readable.end
+            };
+            let in_lead_out = lba >= session_end;
+            let k = (lim - lba).min(i64::from(o.chunk)) as u32;
             let got = match rd.read(lba, k) {
                 Ok(v) => v.into_iter().map(Some).collect::<Vec<_>>(),
+                // The lead-out: no retries; what fails there is silence.
+                Err(e) if medium_failure(&e) && in_lead_out => vec![None; k as usize],
                 Err(e) if medium_failure(&e) => {
-                    // One sector at a time, with retries.
+                    // One sector at a time, with retries (verify passes:
+                    // one attempt).
+                    let tries = if verify { 0 } else { o.retries };
                     let mut v = Vec::new();
                     for l in lba..lba + i64::from(k) {
                         let mut one = None;
-                        for _ in 0..=o.retries {
+                        for _ in 0..=tries {
                             match rd.read(l, 1) {
                                 Ok(mut s) => {
                                     one = s.pop();
@@ -590,7 +656,7 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
                                 }
                                 Err(e) if medium_failure(&e) => {
                                     events(Event::ReadFailed {
-                                        pass: name.into(),
+                                        pass: name.clone(),
                                         lba: l,
                                         sense: sense_of(&e),
                                     });
@@ -610,6 +676,20 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
             for (i, s) in got.into_iter().enumerate() {
                 let l = lba + i as i64;
                 let st = &mut state[(l - readable.start) as usize];
+                if verify {
+                    // A verify read only compares with the copy.
+                    if let Some(s) = s {
+                        let crc = crc32(&s.data);
+                        if !st.failed && st.copy.is_some_and(|c| c != crc) {
+                            if !st.verify_diff {
+                                rep.verify_mismatched_sectors += 1;
+                            }
+                            st.verify_diff = true;
+                            verify_got.entry(l).or_default().push(s);
+                        }
+                    }
+                    continue;
+                }
                 let Some(s) = s else {
                     st.failed = true;
                     if !copy {
@@ -649,7 +729,7 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
             }
             lba += i64::from(k);
             events(Event::Progress {
-                pass: name.into(),
+                pass: name.clone(),
                 done: (lba - readable.start) as u64,
                 total: n as u64,
                 lba,
@@ -658,7 +738,7 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
         if rep.stopped {
             break;
         }
-        if !copy {
+        if kind == PassKind::Test {
             for l in readable.end.max(readable.start)..g.sectors.end {
                 pad(&mut crcs, l);
             }
@@ -667,12 +747,50 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
     }
     rep.q = q_frames.into_iter().collect();
 
+    // The lead-out: sectors the drive did not read there are silence in the
+    // file (as when it refuses the lead-out at once), not unreadable audio.
+    let mut lead_out_lost = 0u64;
+    for l in session_end.max(readable.start)..readable.end {
+        let st = &mut state[(l - readable.start) as usize];
+        if !st.failed {
+            continue;
+        }
+        st.lead_out = true;
+        rep.lead_out_read = false;
+        if let Some((at, r)) = g.overlap(l) {
+            let n = (r.len() / 4) as u64;
+            lead_out_lost += n;
+            // The test pass read it but the copy did not: the test CRC of
+            // the tracks it touches no longer describes the file.
+            if st.test.is_some() {
+                let t0 = start + (at / 4) as i64;
+                let t1 = t0 + n as i64;
+                for (b, c) in bounds.iter().zip(rep.test_crcs.iter_mut()) {
+                    if b.start < t1 && t0 < b.end {
+                        *c = None;
+                    }
+                }
+            }
+        }
+    }
+    if lead_out_lost > 0 {
+        rep.padded_end += lead_out_lost;
+        rep.notes.push(format!(
+            "lead-out not readable on this drive: the last {lead_out_lost} samples rely on the \
+             drive's offset and are silence in the rip"
+        ));
+    }
+
     // Findings of the passes.
     let mut suspects: Vec<Suspect> = Vec::new();
     let mut redo: Vec<i64> = Vec::new();
     for (i, st) in state.iter().enumerate() {
         let l = readable.start + i as i64;
-        let mismatch = o.mode != RipMode::Burst && st.test.is_some() && st.test != st.copy;
+        if st.lead_out {
+            continue;
+        }
+        let mismatch =
+            (o.mode != RipMode::Burst && st.test.is_some() && st.test != st.copy) || st.verify_diff;
         rep.c2_sectors += u64::from(st.c2);
         rep.mismatched_sectors += u64::from(mismatch);
         if st.failed || st.c2 || mismatch {
@@ -693,6 +811,8 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
                 "read failed"
             } else if st.test.is_some() && st.test != st.copy {
                 "test and copy differ"
+            } else if st.verify_diff {
+                "a verify re-read differed"
             } else {
                 "C2 errors"
             };
@@ -701,7 +821,7 @@ pub fn rip_pcm<T: Transport + ?Sized, W: Write + Seek>(
         }
     } else {
         // Paranoid: rounds of re-reads.
-        let mut samples: HashMap<i64, Vec<Got>> = HashMap::new();
+        let mut samples: HashMap<i64, Vec<Got>> = verify_got;
         let mut open: Vec<i64> = redo.clone();
         let need = |st: &State, trust: bool| -> usize {
             if trust && !(st.test_clean && st.copy_clean && st.test != st.copy) {

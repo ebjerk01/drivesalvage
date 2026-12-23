@@ -53,8 +53,23 @@ pub struct FirmwareStatus {
     pub chipset: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_offset: Option<i32>,
+    /// How the database entry was found (own INQUIRY, or an enclosure).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_by: Option<String>,
+    /// The entry was matched by an enclosure's generic INQUIRY only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub match_is_guess: bool,
+    /// The drive can return wrong audio without C2 errors.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub c2_unreliable: bool,
+    /// The drive cannot read into the lead-out (`Some(false)`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead_out_overread: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quirks: Vec<String>,
+    /// The USB bridge's database entry (`db/bridges.yaml`), when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usb_bridge: Option<drivesalvage_diag::db::UsbBridge>,
     pub special_firmware: Vec<SpecialStatus>,
 }
 
@@ -62,8 +77,19 @@ pub struct FirmwareStatus {
 pub fn firmware_status(r: &DriveReport) -> FirmwareStatus {
     let o = optical_facts(r);
     let db = Db::builtin();
-    let d = drivesalvage_diag::engine::optical_drive(&o, db);
+    let m = drivesalvage_diag::engine::optical_drive_match(
+        &o.vendor,
+        &o.product,
+        o.usb_id.as_deref(),
+        db,
+    );
+    let d = m.as_ref().map(|m| m.drive);
     FirmwareStatus {
+        matched_by: m.as_ref().map(|m| m.describe()),
+        match_is_guess: m.as_ref().is_some_and(|m| m.is_guess()),
+        c2_unreliable: d.is_some_and(|d| d.c2_unreliable),
+        lead_out_overread: d.and_then(|d| d.lead_out_overread),
+        usb_bridge: o.usb_id.as_deref().and_then(|u| db.usb_bridge(u)).cloned(),
         revision: o.revision.clone(),
         firmware_date: o.firmware_date.clone(),
         db_drive: d.map(|d| d.id.clone()),
@@ -90,6 +116,30 @@ pub fn status_word(s: &SpecialStatus) -> &'static str {
 pub fn render_status(o: &mut String, s: &FirmwareStatus) {
     if let Some(d) = &s.db_drive {
         line(o, "Database entry", d);
+    }
+    if let Some(m) = &s.matched_by {
+        line(o, "Matched", m);
+    }
+    if s.c2_unreliable {
+        line(
+            o,
+            "C2 pointers",
+            "unreliable on this drive: it can return wrong audio without C2 errors; verify \
+             audio rips with AccurateRip or a second drive (audio compare)",
+        );
+    }
+    if s.lead_out_overread == Some(false) {
+        line(o, "Lead-out", "not readable on this drive");
+    }
+    if let Some(b) = &s.usb_bridge {
+        line(
+            o,
+            "USB bridge",
+            format!("{} (USB {})", b.name, b.usb_ids.join(", ")),
+        );
+        for n in &b.notes {
+            line(o, "Bridge note", n);
+        }
     }
     if let Some(c) = &s.chipset {
         line(o, "Chipset", c);

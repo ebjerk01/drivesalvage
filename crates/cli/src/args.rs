@@ -81,7 +81,8 @@ USAGE:
                        [--c2-order msb|lsb] [--c2-shift N] [--read12]
                        [--max-samples N] [--timeout S] [--json]
                        [--allow-drive-state [--read-speed SPEED]
-                        [--retry-speed SPEED] [--drive-retries N]]
+                        [--retry-speed SPEED] [--drive-retries N]
+                        [--sweep-drive-retries N]]
                        [--no-raw-fallback] [--fua-retries] [--vary-retries]
                        [--retry-budget N] [--omnidrive] [--agree N]
                        [--no-skip | --skip-max N] [--gap-time S]
@@ -257,10 +258,10 @@ COMMANDS:
                drivesalvage android --help and docs/ANDROID.md.
     disk parts / files / extract / info
                The partitions (MBR, GPT, none; --search finds lost ones) and
-               files (FAT12/16/32, exFAT, NTFS, ext2/3/4) of a rescued disk
-               image, raw .img, a VHD/VHDX/DMG container or a qcow2, VMDK,
-               VDI or E01 image, with the mapfile (--map, or IMAGE.map next
-               to it): which files are intact or
+               files (FAT12/16/32, exFAT, NTFS, ext2/3/4, btrfs, XFS, HFS,
+               HFS+, APFS) of a rescued disk image, raw .img, a VHD/VHDX/DMG
+               container or a qcow2, VMDK, VDI or E01 image, with the mapfile
+               (--map, or IMAGE.map next to it): which files are intact or
                damaged, deleted files (--deleted) rated good / partial / poor,
                and copying them out (deleted ones to DIR/_deleted/). See
                drivesalvage disk --help and docs/DISKFS.md. A volume file
@@ -688,6 +689,11 @@ RESCUE OPTIONS (image, as in GNU ddrescue; sizes in bytes unless noted):
                    optical read: the drive's Read Retry Count (mode page 01h,
                    0-255) for the run, through MODE SELECT (10) of that one
                    byte (never saved: SP = 0).
+    --sweep-drive-retries N
+                   optical read: the Read Retry Count for the sweep and fill
+                   reads only (0 or 1: bad sectors fail in a fraction of a
+                   second); the retry reads use --drive-retries, or the
+                   drive's own count.
 
 identify and logs send only allow-listed, read-only commands (see
 docs/SAFETY.md); the device is opened read-only and passthrough needs root

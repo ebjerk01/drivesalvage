@@ -133,19 +133,27 @@ pub struct DriveStateArgs {
     pub retry_speed: Option<SpeedArg>,
     /// `--drive-retries`: page 01h Read Retry Count for the run.
     pub drive_retries: Option<u8>,
+    /// `--sweep-drive-retries`: the Read Retry Count for the forward reads
+    /// (sweep and fill) only; the retry reads use `--drive-retries`, or the
+    /// drive's own count.
+    pub sweep_retries: Option<u8>,
 }
 
 impl DriveStateArgs {
     /// Whether any drive setting is to be changed.
     pub fn wants_changes(&self) -> bool {
-        self.read_speed.is_some() || self.retry_speed.is_some() || self.drive_retries.is_some()
+        self.read_speed.is_some()
+            || self.retry_speed.is_some()
+            || self.drive_retries.is_some()
+            || self.sweep_retries.is_some()
     }
 
     /// Refuses drive-setting options without `--allow-drive-state`.
     pub fn check(&self) -> Result<(), String> {
         if self.wants_changes() && !self.allow {
             return Err(
-                "--read-speed, --retry-speed and --drive-retries change drive settings (volatile: \
+                "--read-speed, --retry-speed, --drive-retries and --sweep-drive-retries change \
+                 drive settings (volatile: \
                  not on the disc, gone at power-off); add --allow-drive-state to permit that \
                  (see docs/SAFETY.md)"
                     .into(),
@@ -184,6 +192,12 @@ pub struct DriveStateReport {
     /// The Read Retry Count read back after the change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_count_accepted: Option<u8>,
+    /// `--sweep-drive-retries`: the count for the sweep and fill reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sweep_retry_count: Option<u8>,
+    /// Read Retry Count changes between the forward and the retry reads.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub retry_count_switches: u32,
     /// Whether the speed was changed (and so restored).
     pub speed_changed: bool,
     /// Whether the Read Retry Count was changed (and so restored).
@@ -199,6 +213,10 @@ pub struct DriveStateReport {
     pub restore_errors: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// A transport error, with a hint when the kernel refused the command.
@@ -316,6 +334,10 @@ pub struct Session {
     /// The speed this session last set, and what it reported.
     applied: Option<(u32, SpeedUsed)>,
     original_page: Option<Vec<u8>>,
+    /// Read Retry Count for the forward and the retry reads, and the one set.
+    forward_count: Option<u8>,
+    retry_count: Option<u8>,
+    count_now: Option<u8>,
     finished: bool,
 }
 
@@ -349,6 +371,9 @@ impl Session {
             retry_kbps: None,
             applied: None,
             original_page: None,
+            forward_count: None,
+            retry_count: None,
+            count_now: None,
             finished: false,
         };
         if a.read_speed.is_some() || a.retry_speed.is_some() {
@@ -387,11 +412,16 @@ impl Session {
                 )),
             }
         }
-        if let Some(n) = a.drive_retries {
+        if let Some(n) = a.sweep_retries.or(a.drive_retries) {
             let page = read_page_01(dev, Ua::Fail)
                 .map_err(|e| format!("could not read mode page 01h before the change: {e}"))?;
             s.report.retry_count_before = Some(page[3]);
-            s.report.retry_count_requested = Some(n);
+            s.report.retry_count_requested = a.drive_retries;
+            s.report.sweep_retry_count = a.sweep_retries;
+            // The first reads are forward reads.
+            s.forward_count = Some(n);
+            s.retry_count = Some(a.drive_retries.unwrap_or(page[3]));
+            s.count_now = Some(n);
             s.original_page = Some(page);
             // From here on a restore is attempted, even if the change fails.
             s.report.retry_count_changed = true;
@@ -541,6 +571,17 @@ impl Session {
 
 impl<T: Transport + ?Sized> PhaseHook<T> for Session {
     fn enter(&mut self, dev: &mut T, phase: ReadPhase) -> Result<Option<SpeedUsed>, String> {
+        // With --sweep-drive-retries the Read Retry Count differs per phase.
+        let count = match phase {
+            ReadPhase::Forward => self.forward_count,
+            ReadPhase::Retry => self.retry_count,
+        };
+        if let Some(n) = count.filter(|&n| self.count_now != Some(n)) {
+            dev.mmc_set_read_retry_count(POLICY, n)
+                .map_err(|e| format!("could not set the read retry count: {}", explain(&e)))?;
+            self.count_now = Some(n);
+            self.report.retry_count_switches += 1;
+        }
         let default = self.report.speed_changed.then_some(0);
         let want = match phase {
             ReadPhase::Forward => self.read_kbps.or(default),
@@ -624,6 +665,12 @@ mod tests {
         assert!(a.check().unwrap_err().contains("--allow-drive-state"));
         a.allow = true;
         assert!(a.check().is_ok());
+        let a = DriveStateArgs {
+            sweep_retries: Some(0),
+            ..DriveStateArgs::default()
+        };
+        assert!(a.wants_changes());
+        assert!(a.check().is_err());
     }
 }
 

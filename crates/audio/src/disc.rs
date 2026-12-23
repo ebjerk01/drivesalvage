@@ -39,6 +39,13 @@ pub struct DriveInfo {
     pub c2: bool,
     /// Page 2Ah says the CD-DA stream is accurate (no jitter between reads).
     pub accurate_stream: Option<bool>,
+    /// The drive database says this drive can return wrong audio without C2
+    /// errors (set by the caller from the database; not read from the drive).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub c2_unreliable: bool,
+    /// The drive database entry and how it was matched (set by the caller).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub db_entry: Option<String>,
 }
 
 impl DriveInfo {
@@ -69,8 +76,14 @@ pub struct TrackInfo {
     pub pre_emphasis: bool,
     pub copy_permitted: bool,
     pub four_channel: bool,
+    /// A valid, confirmed ISRC (see [`check_isrc`]); `None` when the disc
+    /// has none or the drive's value was not accepted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isrc: Option<String>,
+    /// What the drive reported when it was not accepted as an ISRC (detail
+    /// only; never used as the track's ISRC).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub isrc_rejected: Option<RejectedCode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,6 +92,14 @@ pub struct TrackInfo {
     pub songwriter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub composer: Option<String>,
+}
+
+/// A code the drive reported that was not accepted, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RejectedCode {
+    /// The raw value, as the drive returned it.
+    pub raw: String,
+    pub reason: String,
 }
 
 impl TrackInfo {
@@ -101,8 +122,13 @@ pub struct DiscInfo {
     pub leadout: i64,
     /// Sessions on the disc.
     pub sessions: u8,
+    /// A valid media catalog number (see [`check_mcn`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcn: Option<String>,
+    /// What the drive reported when it was not accepted as an MCN (detail
+    /// only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcn_rejected: Option<RejectedCode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -322,18 +348,23 @@ fn ascii(b: &[u8]) -> Option<String> {
         .take_while(|&&c| c != 0)
         .map(|&c| char::from(c))
         .collect();
-    (!s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric())).then_some(s)
+    (!s.is_empty() && s.chars().all(|c| c.is_ascii_graphic())).then_some(s)
 }
 
-/// The media catalog number by READ SUB-CHANNEL format 02h.
-pub fn read_mcn<T: Transport + ?Sized>(dev: &mut T) -> Option<String> {
+/// The media catalog number as READ SUB-CHANNEL format 02h reports it, when
+/// MCVAL is set: the raw value, not yet checked (see [`check_mcn`]).
+pub fn read_mcn_raw<T: Transport + ?Sized>(dev: &mut T) -> Option<String> {
     let b = fetch(dev, MmcCommand::read_subchannel(2, 0, 24), 24).ok()?;
     if b.len() < 22 || b[4] != 0x02 || b[8] & 0x80 == 0 {
         return None;
     }
     ascii(&b[9..22])
-        .filter(|s| s.len() == 13 && s.bytes().all(|c| c.is_ascii_digit()))
-        .filter(|s| assigned(s))
+}
+
+/// The media catalog number by READ SUB-CHANNEL format 02h, when it passes
+/// [`check_mcn`].
+pub fn read_mcn<T: Transport + ?Sized>(dev: &mut T) -> Option<String> {
+    read_mcn_raw(dev).and_then(|m| check_mcn(&m).ok())
 }
 
 /// A catalog number or ISRC that is set: discs without one often carry all
@@ -342,15 +373,134 @@ pub fn assigned(code: &str) -> bool {
     !code.bytes().all(|b| b == b'0')
 }
 
-/// The ISRC of track `n` by READ SUB-CHANNEL format 03h.
-pub fn read_isrc<T: Transport + ?Sized>(dev: &mut T, n: u8) -> Option<String> {
+/// Checks a media catalog number: 13 digits (UPC/EAN), not all zeros.
+pub fn check_mcn(raw: &str) -> Result<String, String> {
+    if raw.len() != 13 || !raw.bytes().all(|c| c.is_ascii_digit()) {
+        return Err("not 13 digits".into());
+    }
+    if !assigned(raw) {
+        return Err("all zeros: the disc has no catalog number".into());
+    }
+    Ok(raw.to_string())
+}
+
+/// Checks an ISRC (ISO 3901): 2 letters (country), 3 letters or digits
+/// (registrant), 2 digits (year), 5 digits (designation). All zeros, any
+/// other form, and a year and designation of all zeros (`HTCPB0000000`, as
+/// a drive reported for every track of a CD-R without ISRCs) are refused.
+pub fn check_isrc(raw: &str) -> Result<String, String> {
+    let b = raw.as_bytes();
+    if !assigned(raw) && !raw.is_empty() {
+        return Err("all zeros: the track has no ISRC".into());
+    }
+    let ok = b.len() == 12
+        && b[..2].iter().all(u8::is_ascii_uppercase)
+        && b[2..5]
+            .iter()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && b[5..].iter().all(u8::is_ascii_digit);
+    if !ok {
+        return Err("not an ISO 3901 code (2 letters, 3 letters or digits, 7 digits)".into());
+    }
+    if b[5..].iter().all(|&c| c == b'0') {
+        return Err(
+            "a placeholder: year and designation are all zeros (no recording has that code)".into(),
+        );
+    }
+    Ok(raw.to_string())
+}
+
+/// The ISRC of track `n` as READ SUB-CHANNEL format 03h reports it, when
+/// TCVAL is set: the raw value, not yet checked.
+pub fn read_isrc_raw<T: Transport + ?Sized>(dev: &mut T, n: u8) -> Option<String> {
     let b = fetch(dev, MmcCommand::read_subchannel(3, n, 24), 24).ok()?;
     if b.len() < 21 || b[4] != 0x03 || b[8] & 0x80 == 0 {
         return None;
     }
     ascii(&b[9..21])
-        .filter(|s| drivesalvage_formats::cue::valid_isrc(s))
-        .filter(|s| assigned(s))
+}
+
+/// The ISRC of track `n` by READ SUB-CHANNEL format 03h, when it passes
+/// [`check_isrc`]. Read every track with [`read_codes`] instead: that also
+/// refuses a code the drive repeats on several tracks.
+pub fn read_isrc<T: Transport + ?Sized>(dev: &mut T, n: u8) -> Option<String> {
+    read_isrc_raw(dev, n).and_then(|i| check_isrc(&i).ok())
+}
+
+/// The disc's catalog number and the ISRCs of `tracks`, checked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Codes {
+    pub mcn: Option<String>,
+    pub mcn_rejected: Option<RejectedCode>,
+    pub isrcs: std::collections::BTreeMap<u8, String>,
+    pub isrc_rejected: std::collections::BTreeMap<u8, RejectedCode>,
+}
+
+/// Sorts raw ISRCs by track into accepted and rejected ones: each must pass
+/// [`check_isrc`], and a code on more than one track is refused on all of
+/// them (an ISRC names one recording; a drive that answers the same value
+/// for every track is reporting something else).
+pub fn sort_isrcs(
+    raw: &std::collections::BTreeMap<u8, String>,
+) -> (
+    std::collections::BTreeMap<u8, String>,
+    std::collections::BTreeMap<u8, RejectedCode>,
+) {
+    let mut ok = std::collections::BTreeMap::new();
+    let mut bad = std::collections::BTreeMap::new();
+    for (&n, r) in raw {
+        let same = raw.values().filter(|v| *v == r).count();
+        let verdict = check_isrc(r).and_then(|c| {
+            if same > 1 {
+                Err(format!(
+                    "the same code on {same} tracks (an ISRC names one recording)"
+                ))
+            } else {
+                Ok(c)
+            }
+        });
+        match verdict {
+            Ok(c) => {
+                ok.insert(n, c);
+            }
+            Err(reason) => {
+                bad.insert(
+                    n,
+                    RejectedCode {
+                        raw: r.clone(),
+                        reason,
+                    },
+                );
+            }
+        }
+    }
+    (ok, bad)
+}
+
+/// Reads and checks the catalog number and the ISRCs of `tracks` (READ
+/// SUB-CHANNEL formats 02h and 03h).
+pub fn read_codes<T: Transport + ?Sized>(dev: &mut T, tracks: &[u8]) -> Codes {
+    let mut c = Codes::default();
+    if let Some(m) = read_mcn_raw(dev) {
+        match check_mcn(&m) {
+            Ok(v) => c.mcn = Some(v),
+            Err(reason) if assigned(&m) => {
+                c.mcn_rejected = Some(RejectedCode { raw: m, reason });
+            }
+            Err(_) => {}
+        }
+    }
+    let mut raw = std::collections::BTreeMap::new();
+    for &n in tracks {
+        if let Some(i) = read_isrc_raw(dev, n) {
+            raw.insert(n, i);
+        }
+    }
+    let (ok, bad) = sort_isrcs(&raw);
+    c.isrcs = ok;
+    // All zeros is the usual "no ISRC"; it is not worth a detail.
+    c.isrc_rejected = bad.into_iter().filter(|(_, r)| assigned(&r.raw)).collect();
+    c
 }
 
 /// What [`read_disc`] does besides the TOC.
@@ -443,6 +593,7 @@ pub fn read_disc<T: Transport + ?Sized>(dev: &mut T, o: DiscOptions) -> Result<D
             copy_permitted: t.control.copy_permitted,
             four_channel: !t.control.data && t.control.four_channel,
             isrc: None,
+            isrc_rejected: None,
             title: None,
             performer: None,
             songwriter: None,
@@ -473,6 +624,7 @@ pub fn read_disc<T: Transport + ?Sized>(dev: &mut T, o: DiscOptions) -> Result<D
         leadout,
         sessions,
         mcn: None,
+        mcn_rejected: None,
         title: None,
         performer: None,
         cdtext: None,
@@ -491,9 +643,18 @@ pub fn read_disc<T: Transport + ?Sized>(dev: &mut T, o: DiscOptions) -> Result<D
         }
     }
     if o.subchannel {
-        info.mcn = read_mcn(dev);
-        for t in info.tracks.iter_mut().filter(|t| t.audio) {
-            t.isrc = read_isrc(dev, t.number);
+        let audio: Vec<u8> = info
+            .tracks
+            .iter()
+            .filter(|t| t.audio)
+            .map(|t| t.number)
+            .collect();
+        let c = read_codes(dev, &audio);
+        info.mcn = c.mcn;
+        info.mcn_rejected = c.mcn_rejected;
+        for t in info.tracks.iter_mut() {
+            t.isrc = c.isrcs.get(&t.number).cloned();
+            t.isrc_rejected = c.isrc_rejected.get(&t.number).cloned();
         }
     }
     if let Some(t1) = info.tracks.first() {
@@ -543,7 +704,7 @@ pub fn apply_q(info: &mut DiscInfo, frames: &[(i64, QFrame)]) {
             }
             QFrame::Catalog { mcn: m, .. } => {
                 let m = String::from_utf8_lossy(&m).into_owned();
-                if assigned(&m) {
+                if let Ok(m) = check_mcn(&m) {
                     mcn.get_or_insert(m);
                 }
             }
@@ -557,12 +718,28 @@ pub fn apply_q(info: &mut DiscInfo, frames: &[(i64, QFrame)]) {
         }
         last_other = Some(lba);
     }
-    if info.mcn.is_none() {
+    if info.mcn.is_none() && mcn.is_some() {
         info.mcn = mcn;
+        info.mcn_rejected = None;
     }
+    // ISRCs from mode 3 Q frames (CRC checked) are the disc's own: they
+    // replace what READ SUB-CHANNEL reported when they pass the checks.
+    let (q_ok, q_bad) = sort_isrcs(&isrcs);
     for t in info.tracks.iter_mut().filter(|t| t.audio) {
-        if t.isrc.is_none() {
-            t.isrc = isrcs.get(&t.number).cloned();
+        if let Some(q) = q_ok.get(&t.number) {
+            if t.isrc.as_ref() != Some(q) {
+                if let Some(old) = t.isrc.take() {
+                    t.isrc_rejected = Some(RejectedCode {
+                        raw: old,
+                        reason: "the track's Q sub-channel carries another code".into(),
+                    });
+                } else {
+                    t.isrc_rejected = None;
+                }
+                t.isrc = Some(q.clone());
+            }
+        } else if let (None, Some(b)) = (&t.isrc, q_bad.get(&t.number)) {
+            t.isrc_rejected.get_or_insert_with(|| b.clone());
         }
         if t.number != 1 || t.start == 0 {
             if let Some(&p) = first_index.get(&(t.number, 0)) {
@@ -608,6 +785,76 @@ mod code_tests {
             let n = r.len().min(buf.len());
             buf[..n].copy_from_slice(&r[..n]);
             MmcReply::Good { transferred: n }
+        }
+    }
+
+    /// Answers READ SUB-CHANNEL with the same ISRC for every track (TCVAL
+    /// set), as a drive did for a CD-R without ISRCs, and a catalog number.
+    struct Same(&'static [u8], &'static [u8]);
+    impl MmcDevice for Same {
+        fn execute(&mut self, cdb: &[u8], buf: &mut [u8]) -> MmcReply {
+            if cdb[0] != 0x42 {
+                return MmcReply::sense(5, 0x20, 0);
+            }
+            let mut r = [0u8; 24];
+            r[3] = 20;
+            r[4] = cdb[3];
+            r[8] = 0x80;
+            let v = if cdb[3] == 3 { self.0 } else { self.1 };
+            r[9..9 + v.len()].copy_from_slice(v);
+            let n = r.len().min(buf.len());
+            buf[..n].copy_from_slice(&r[..n]);
+            MmcReply::Good { transferred: n }
+        }
+    }
+
+    #[test]
+    fn invalid_and_repeated_codes_are_rejected_with_the_raw_value_kept() {
+        assert!(check_isrc("USRC17607839").is_ok());
+        assert!(check_isrc("HTCPB0000000")
+            .unwrap_err()
+            .contains("placeholder"));
+        assert!(check_isrc("000000000000")
+            .unwrap_err()
+            .contains("all zeros"));
+        assert!(check_isrc("12CPB2400001").unwrap_err().contains("ISO 3901"));
+        assert!(check_isrc("USRC1760783").is_err());
+        assert!(check_isrc("usrc17607839").is_err());
+        assert!(check_isrc("US-C17607839").is_err());
+        assert!(check_mcn("1234567890123").is_ok());
+        assert!(check_mcn("0000000000000").is_err());
+        assert!(check_mcn("12345678901").is_err());
+        assert!(check_mcn("123456789012A").is_err());
+        // The drive's placeholder on every track: no ISRC anywhere.
+        let mut t = MockTransport::new().with_mmc(Same(b"HTCPB0000000", b"1234567890123"));
+        let c = read_codes(&mut t, &[1, 2, 3]);
+        assert!(c.isrcs.is_empty(), "{c:?}");
+        assert_eq!(c.isrc_rejected.len(), 3);
+        assert_eq!(c.isrc_rejected[&2].raw, "HTCPB0000000");
+        assert_eq!(c.mcn.as_deref(), Some("1234567890123"));
+        // A valid-looking code on every track is refused too.
+        let mut t = MockTransport::new().with_mmc(Same(b"USRC17607839", b"ABC"));
+        let c = read_codes(&mut t, &[1, 2]);
+        assert!(c.isrcs.is_empty());
+        assert!(c.isrc_rejected[&1].reason.contains("2 tracks"));
+        assert_eq!(c.mcn, None);
+        assert_eq!(c.mcn_rejected.as_ref().unwrap().raw, "ABC");
+        // One track: accepted.
+        let c = read_codes(&mut t, &[4]);
+        assert_eq!(c.isrcs[&4], "USRC17607839");
+        // Through read_disc's helpers, the zeros of another drive are no
+        // detail worth keeping.
+        let mut t = MockTransport::new().with_mmc(Zeros);
+        let c = read_codes(&mut t, &[1, 2]);
+        assert!(c.isrcs.is_empty() && c.isrc_rejected.is_empty() && c.mcn_rejected.is_none());
+        // Never panics on hostile bytes.
+        for s in [
+            "",
+            "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+            "AAAAAAAAAAAAAAAAAAAAAAA",
+        ] {
+            let _ = check_isrc(s);
+            let _ = check_mcn(s);
         }
     }
 

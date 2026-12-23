@@ -71,12 +71,20 @@ impl OffsetArg {
 
 /// The drive database's (read offset, write offset, drive name) for a drive.
 pub fn db_offsets(vendor: &str, product: &str) -> Option<(Option<i32>, Option<i32>, String)> {
-    use drivesalvage_diag::glob;
-    drivesalvage_diag::Db::builtin()
-        .optical_drives
-        .iter()
-        .find(|d| glob::any(&d.vendor, vendor) && glob::any(&d.product, product))
-        .map(|d| (d.read_offset, d.write_offset, d.name.clone()))
+    drivesalvage_diag::engine::optical_drive_match(
+        vendor,
+        product,
+        None,
+        drivesalvage_diag::Db::builtin(),
+    )
+    .filter(|m| !m.is_guess())
+    .map(|m| {
+        (
+            m.drive.read_offset,
+            m.drive.write_offset,
+            m.drive.name.clone(),
+        )
+    })
 }
 
 /// The write offset to correct: `--write-offset N`, or `auto` from the

@@ -56,7 +56,18 @@ With a correction, the first or last samples of the disc lie outside the
 program area. drivesalvage tries to read into the lead-in or lead-out (some
 drives can); when the drive refuses, those samples are written as silence and
 the log says how many (`Padded: ...`). This is the usual behaviour of secure
-rippers, and AccurateRip checksums skip those samples anyway.
+rippers, and AccurateRip checksums skip those samples anyway. A drive that
+refuses the lead-out (the Panasonic UJ272 does, at +103) is not damage: the
+last real sector is not marked unreadable; the rip notes "lead-out not
+readable on this drive: the last N samples rely on the drive's offset and are
+silence in the rip", and the drive database records it as
+`lead_out_overread: false`.
+
+`--offset auto` uses only a database match on the drive's own INQUIRY or on
+its enclosure's USB id. A drive behind an enclosure that reports a shared
+INQUIRY (for example "BUFFALO / Optical Drive") is only a guess, so `auto` is
+refused and the message names the likely drive and its offset to pass with
+`--offset N`.
 
 Convention: with `--offset V`, true sample *t* of the disc is read at drive
 position *t + V* (positions count samples from LBA 0, 588 per sector).
@@ -83,6 +94,31 @@ position *t + V* (positions count samples from LBA 0, 588 per sector).
 Without C2 support (or with `--no-c2`) paranoid mode relies on re-read
 agreement alone.
 
+## Drives whose C2 pointers cannot be trusted
+
+Some drives conceal errors silently: they interpolate over a bad spot and
+report neither a read error nor C2 flags, and they do it the same way on
+every read. In the real CD test (docs/HWTEST.md) a Panasonic UJ272 returned 6
+of 94 wrong sectors that way, identical in the test and the copy pass. The
+drive database marks such drives `c2_unreliable: true`. A rip on one:
+
+- carries the warning "this drive can return wrong audio without reporting
+  it; verify with AccurateRip or a second drive (`audio compare`)" at the top
+  of the log, in the JSON (`warnings`) and on the console;
+- reports tracks that look clean as **unverified** instead of ok, unless
+  AccurateRip matched them (`--accuraterip`); the exit status is 0 for ok and
+  unverified;
+- can be compared with a rip from another drive: `drivesalvage audio compare
+  RIP_A RIP_B`.
+
+`--verify-reads N` (opt-in, 1 to 8) reads every sector N more times after the
+copy pass (with the cache-defeat read before each pass) and votes byte by
+byte; a sector whose reads differ is re-read in paranoid mode and reported
+if it stays doubtful. This catches concealment that varies from read to read.
+It cannot catch a drive that conceals the same way every time: then every
+read agrees on the same wrong data. Only AccurateRip or a second drive of a
+different model can show that.
+
 ## Metadata
 
 - **TOC and sessions**: READ TOC format 0, raw TOC (format 2) for sessions.
@@ -93,8 +129,18 @@ agreement alone.
 - **HTOA**: when track 1 starts after LBA 0, the audio before it is ripped
   into its own file if it is not digital silence; the cue sheets refer to it
   as track 1 index 00 (image) or as its own FILE (per-track cue).
-- **MCN and ISRC** from READ SUB-CHANNEL formats 2 and 3, and confirmed from
-  the Q frames of the rip.
+- **MCN and ISRC** from READ SUB-CHANNEL formats 2 and 3 (only when the
+  MCVAL/TCVAL bit says the value is valid), and confirmed from the Q frames
+  of the rip (mode 2 and 3 frames with a good CRC; a CRC-checked Q ISRC
+  replaces a different READ SUB-CHANNEL value). A value is used only when
+  it is well-formed: an ISRC has 2 letters, 3 letters or digits, then 7
+  digits (ISO 3901), not all zeros and not a zero year with a zero
+  designation; an MCN has 13 digits, not all zeros. One ISRC reported for
+  several tracks is rejected too (drives repeat a placeholder for every
+  track of a CD-R without ISRCs). Rejected values appear only as a detail
+  (`isrc_rejected` / `mcn_rejected` in the JSON with the raw value and the
+  reason, and "the drive's value was not accepted" in the log), never in the
+  cue sheet or the tags.
 - **CD-TEXT** from READ TOC format 5 (MMC-3 Annex J packs, CRC checked):
   album/track title, performer, songwriter, composer. Used for file names
   (made safe), cue sheet TITLE/PERFORMER/SONGWRITER and FLAC tags.

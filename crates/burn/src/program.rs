@@ -47,6 +47,10 @@ pub struct ProgramTrack {
     pub pregap: u32,
     /// Blocks from index 01 to the end of the track.
     pub blocks: u64,
+    /// Indexes 02, 03, ...: where each starts, in blocks from index 01
+    /// (ascending, inside the track).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub indexes: Vec<u64>,
     /// Digital copy permitted (CONTROL bit 1).
     pub copy: bool,
     /// Pre-emphasis (audio, CONTROL bit 0).
@@ -81,6 +85,7 @@ impl ProgramTrack {
             kind: TrackKind::Data,
             pregap: 0,
             blocks,
+            indexes: Vec::new(),
             copy: false,
             preemphasis: false,
             isrc: None,
@@ -228,6 +233,12 @@ pub fn from_image(img: &Image) -> Result<(Program, ImageData), Error> {
             kind,
             pregap: u32::try_from(t.pregap()).unwrap_or(u32::MAX),
             blocks: (t.end - start).max(0) as u64,
+            indexes: t
+                .indexes
+                .iter()
+                .filter(|i| i.number >= 2 && i.lba > start && i.lba < t.end)
+                .map(|i| (i.lba - start) as u64)
+                .collect(),
             copy: t.flags.dcp,
             preemphasis: t.flags.pre_emphasis,
             isrc: t.isrc.clone().filter(|i| i.len() == 12),

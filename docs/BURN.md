@@ -50,6 +50,9 @@ drivesalvage burn <DEVICE> --format            --erase [--write --confirm ID]
   - CUE `CATALOG`, `ISRC`, `TITLE`, `PERFORMER` and `SONGWRITER` are written
     as the catalog number, ISRC and CD-TEXT.
   - CloneCD CD-TEXT packs are written as they are.
+  - Index points 02 to 99 inside a track (CUE `INDEX 02` and up) are
+    written in the session-at-once cue sheet after INDEX 01, so players can
+    jump to them; track-at-once writing cannot place them.
   - Refused, with a message: Mode 2 / CD-ROM XA tracks, images with more than
     one session, and images with missing sectors.
 - **Folders.** A folder is mastered on the fly. The `master` options (`-J`,

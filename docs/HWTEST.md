@@ -188,6 +188,51 @@ tool never writes, but the tab protects against everything else.
 Tried on `scsi_debug` disks (with injected medium errors) and a
 `scsi_debug` tape with `--mock`; not yet on real hardware.
 
+## Real CD test (2026-12-22)
+
+The Enhanced CD kit on real hardware: a CD-R burned by drivesalvage
+(session 1 SAO audio, 10 tracks with CD-TEXT; session 2 a TAO ISO with
+RS02 ECC), damaged step by step (fingerprint, radial scratches, sanded
+rings) and read on two drives: an ASUS BW-16D1HT (SATA) and a Panasonic
+UJ272 slim drive in a Buffalo BRXL-PT6U2V USB 2.0 enclosure (USB
+`0411:028e`; the enclosure answers INQUIRY with "BUFFALO / Optical Drive",
+not the drive's own name). What it showed, and what changed:
+
+- **Read offset.** The UJ272 is +103 samples, as on the public AccurateRip
+  list, measured against the ASUS (+6). It is in `db/optical/drives.yaml`,
+  matched by its own INQUIRY, by the enclosure's USB id, or (a guess, other
+  Buffalo enclosures share the string) by the enclosure's INQUIRY
+  (docs/DB.md).
+- **Silent concealment.** In a paranoid rip on the UJ272, 6 of 94 wrong
+  sectors had no C2 flags and read the same in the test and the copy pass.
+  The drive is marked `c2_unreliable`: rips say so and mark tracks
+  "unverified" unless AccurateRip matched (docs/AUDIO.md).
+- **Lead-out.** The UJ272 does not read into the lead-out, so the overread
+  for its +103 offset failed and the last real sector was reported
+  unreadable. A failed read past the last track now leaves those samples as
+  silence and says so ("lead-out not readable on this drive").
+- **ISRC and MCN.** On this CD-R, which has no ISRC recorded, one drive
+  reported twelve zeros and the other a placeholder with a zero year and
+  designation for every track. Such values, malformed ones and one code on
+  several tracks are now treated as absent; the raw value stays in a detail
+  field.
+- **The USB bridge.** One-sector C2 reads come back cut short, and a medium
+  error can come back as a short transfer with GOOD status; the reader
+  handles both (db/bridges.yaml, `crates/cli/src/optical/reader.rs`).
+- **The system's own probe.** When the damaged disc went in, udev's blkid
+  probe read the damaged end of the data session: 121 medium errors at up
+  to 27 s each, holding the drive for minutes before a rip could start.
+  Commands now wait for it and say so (docs/SAFETY.md, with an optional
+  udev rule that keeps blkid off recovery drives).
+- **Sanded rings.** With about 2 bad sectors in every 20, every 16-28
+  sector chunk of the first sweep failed, so the sweep read nothing. The
+  sweep now halves its reads down to 4 sectors before it skips, and the gap
+  fill no longer turns to the other edge after every bad sector
+  (docs/RECOVERY.md). In the fill, the drive's default retries made 40
+  sectors take 65 s, against 5.2 s with `--drive-retries 0`: on a disc
+  like this, `--allow-drive-state --drive-retries 0` (or 1) for the first
+  passes is much faster.
+
 ## Mock mode
 
 ```sh

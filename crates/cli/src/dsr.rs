@@ -1060,7 +1060,14 @@ fn read_disc_codes<T: Transport + ?Sized>(dev: &mut T, l: &mut Layout) {
     if l.extra.contains_key("codes_read") || !l.tracks.iter().any(|t| t.mode == "audio") {
         return;
     }
-    if let Some(m) = ad::read_mcn(dev) {
+    let audio: Vec<u8> = l
+        .tracks
+        .iter()
+        .filter(|t| t.mode == "audio")
+        .map(|t| t.number)
+        .collect();
+    let codes = ad::read_codes(dev, &audio);
+    if let Some(m) = &codes.mcn {
         l.extra.insert("catalog".into(), json!(m));
     }
     let packs = ad::read_cdtext_packs(dev);
@@ -1072,7 +1079,7 @@ fn read_disc_codes<T: Transport + ?Sized>(dev: &mut T, l: &mut Layout) {
         l.extra.insert("cdtext_packs".into(), json!(hex));
     }
     for t in l.tracks.iter_mut().filter(|t| t.mode == "audio") {
-        if let Some(i) = ad::read_isrc(dev, t.number) {
+        if let Some(i) = codes.isrcs.get(&t.number) {
             t.extra.insert("isrc".into(), json!(i));
         }
     }

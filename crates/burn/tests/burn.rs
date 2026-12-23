@@ -835,6 +835,68 @@ mod saved {
     }
 
     #[test]
+    fn index_02_and_up_are_burned_and_saved() {
+        let dir = scratch("indexes");
+        let aud: Vec<u8> = (0..900 * 2352u32).map(|i| (i % 239) as u8).collect();
+        std::fs::write(dir.join("audio.bin"), &aud).unwrap();
+        std::fs::write(
+            dir.join("src.cue"),
+            "FILE \"audio.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n    INDEX 02 00:02:00\n    INDEX 03 00:04:00\n  TRACK 02 AUDIO\n    INDEX 00 00:06:00\n    INDEX 01 00:08:00\n    INDEX 02 00:10:00\n",
+        )
+        .unwrap();
+        let img = open(&dir.join("src.cue")).unwrap();
+        let (p, mut d) = program::from_image(&img).unwrap();
+        assert_eq!(p.tracks[0].indexes, vec![150, 300]);
+        assert_eq!(p.tracks[1].indexes, vec![150]);
+        // The cue sheet carries them as ADR 1 entries after INDEX 01.
+        let l = cue::layout(&p, false).unwrap();
+        allow_burn::check_cue_sheet(&l.cue).unwrap();
+        let idx: Vec<(u8, u8)> = l
+            .cue
+            .chunks(8)
+            .filter(|e| e[0] & 0x0f == 1 && e[1] != 0 && e[1] != 0xaa)
+            .map(|e| (e[1], e[2]))
+            .collect();
+        assert_eq!(
+            idx,
+            vec![(1, 0), (1, 1), (1, 2), (1, 3), (2, 0), (2, 1), (2, 2)]
+        );
+
+        let (r, mut t) = rig(BlankMedia::CdR);
+        let out = burn_ok(&mut t, &p, &mut d, &opts());
+        assert_eq!(out.plan.strategy, Strategy::CdSao);
+        let base = dir.join("disc");
+        save::save(r.get().disc().unwrap(), &base).unwrap();
+        let saved = std::fs::read_to_string(dir.join("disc.cue")).unwrap();
+        assert!(saved.contains("INDEX 02"), "{saved}");
+        assert!(saved.contains("INDEX 03"), "{saved}");
+        let img = open(&dir.join("disc.cue")).unwrap();
+        let got: Vec<Vec<(u8, i64)>> = img
+            .layout
+            .tracks
+            .iter()
+            .map(|t| {
+                t.indexes
+                    .iter()
+                    .filter(|i| i.number >= 1)
+                    .map(|i| (i.number, i.lba - t.start()))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![vec![(1, 0), (2, 150), (3, 300)], vec![(1, 0), (2, 150)]]
+        );
+        // Out-of-order or out-of-track indexes are refused.
+        let mut bad = p.clone();
+        bad.tracks[0].indexes = vec![300, 150];
+        assert!(cue::layout(&bad, false).is_err());
+        bad.tracks[0].indexes = vec![bad.tracks[0].blocks];
+        assert!(cue::layout(&bad, false).is_err());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_multisession_cd_keeps_its_track_addresses() {
         let (r, mut t) = rig(BlankMedia::CdR);
         let o = Options {

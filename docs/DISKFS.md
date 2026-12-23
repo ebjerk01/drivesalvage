@@ -16,6 +16,10 @@ come back.
 | ext2, ext3, ext4 | Linux disks | [diskfs/ext.md](diskfs/ext.md) |
 | F2FS, EROFS | Android phones and tablets (userdata, system, vendor) | [ANDROID.md](ANDROID.md) |
 | ZFS | NAS and server disks (pool members) | recognized here; read with `drivesalvage zfs` ([ZFS.md](ZFS.md)) |
+| btrfs | Linux disks (Fedora, openSUSE, Synology and other NAS boxes) | [diskfs/btrfs.md](diskfs/btrfs.md) |
+| XFS | Linux servers (RHEL), NAS boxes | [diskfs/xfs.md](diskfs/xfs.md) |
+| HFS, HFS+ | Mac disks and external drives from before APFS, Time Machine, iPods | [diskfs/hfs.md](diskfs/hfs.md) |
+| APFS | Mac disks and external drives since macOS 10.13 (encryption detected, not decrypted) | [diskfs/apfs.md](diskfs/apfs.md) |
 
 Partition tables: MBR (with extended and logical partitions), GPT (with its
 backup at the end of the disk), and disks without a table (a memory card
@@ -39,7 +43,8 @@ The image and the map are only read, never written.
 
 Files and folders whose folder is lost are put into a folder the reader
 makes up: `LOST.DIR` on FAT and exFAT (folders as `DIR0001`, loose chains as
-`FILE0001.CHK`), `lost+found-recovered` and `deleted-unnamed` on ext, and
+`FILE0001.CHK`), `lost+found-recovered` and `deleted-unnamed` on ext, btrfs and XFS
+(`subvolumes-unlinked` for btrfs subvolumes no folder names), and
 the same idea on NTFS. These folders are not on the disk; the app shows them
 greyed with their own icon.
 
@@ -89,7 +94,7 @@ cleanly on Ctrl-C. `drivesalvage disk --help` lists every option.
 - Deleted files: only what the file system still records is found. Files
   whose records are gone can only be carved by content (the **Salvage**
   page's PhotoRec option, [SALVAGE.md](SALVAGE.md)).
-- APFS, HFS+, Btrfs, XFS and ZFS disk volumes are not read yet.
+- ZFS pool members are recognized here but read with `drivesalvage zfs` ([ZFS.md](ZFS.md)).
 - Each file system page lists its own limits.
 
 See also: [RECOVERY.md](RECOVERY.md) (rescuing the disk), [HANDBOOK.md](HANDBOOK.md),

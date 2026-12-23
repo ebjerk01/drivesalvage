@@ -267,3 +267,40 @@ optical_drives:
         title: "Redump wiki: Good Plextors"
         kind: wiki
         accessed: 2026-12-22
+
+  - id: panasonic-uj272
+    name: Panasonic (MATSHITA) BD-MLT UJ272 slim
+    vendor: ["MATSHITA", "Panasonic"]
+    product: ["*UJ272*"]
+    read_offset: 103
+    c2_unreliable: true
+    lead_out_overread: false
+    enclosures:
+      - name: Buffalo BRXL-PT6U2V USB 2.0 enclosure
+        usb_ids: ["0411:028e"]
+        vendor: ["BUFFALO"]
+        product: ["Optical Drive"]
+        inquiry_ambiguous: true
+    quirks:
+      - AccurateRip lists it under the INQUIRY vendor Panasonic (MATSHITA drives are listed as Panasonic) and as "hp BDRW UJ272", all at +103.
+      - Measured +103 on a drive in a Buffalo BRXL-PT6U2V (firmware 1.00, 2026-12-22), relative to an ASUS BW-16D1HT at +6 reading the same CD-R.
+      - Conceals some audio read errors without C2 flags. In a paranoid rip of a scratched CD-R, 6 of 94 wrong sectors had no C2 flags and identical test and copy reads; only a comparison with another drive's rip found them. Verify its rips with AccurateRip or a second drive (audio compare).
+      - Cannot read into the lead-out, so with its +103 offset the last 103 samples of a disc are not read (silence; AccurateRip skips them).
+      - Behind the Buffalo BRXL-PT6U2V's USB bridge, every one-sector READ CD with C2 error flags (2646 bytes) is cut short, also on good sectors; the reader switches to the C2 and block error layout (2648 bytes) by itself. Unreadable sectors can come back as GOOD status with a short transfer.
+      - In the Buffalo BRXL-PT6U2V it reports INQUIRY "BUFFALO" / "Optical Drive" / revision 1.00, not its own. AccurateRip also lists "BUFFALO Optical Drive" at +6 (another Buffalo enclosure with another drive), so those strings alone do not identify the drive; the USB ID 0411:028e does.
+    seed: false
+    confidence: medium
+    sources:
+      - url: http://www.accuraterip.com/driveoffsets.htm
+        title: "AccurateRip drive offsets: Panasonic - BD-MLT UJ272, +103 (also BD-RE UJ272, hp BDRW UJ272)"
+        kind: registry
+        accessed: 2026-12-23
+      - url: http://www.accuraterip.com/driveoffsets.htm
+        title: "AccurateRip drive offsets: BUFFALO - Optical Drive, +6 (the generic enclosure INQUIRY)"
+        kind: registry
+        accessed: 2026-12-23
+      - url: docs/HWTEST.md#real-cd-test-2026-12-22
+        title: "drivesalvage hardware test: a damaged CD-R read on an ASUS BW-16D1HT and a Buffalo BRXL-PT6U2V"
+        kind: observation
+        accessed: 2026-12-23
+        note: our own drives; read offset, C2 concealment, lead-out and the bridge's short C2 reads measured there

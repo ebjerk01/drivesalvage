@@ -464,7 +464,8 @@ pub fn collect_optical<T: Transport + ?Sized>(
     t: &mut T,
     device: &str,
 ) -> Result<Vec<(String, Value)>, String> {
-    let r = crate::optical::probe::probe(t)?;
+    let mut r = crate::optical::probe::probe(t)?;
+    r.usb_id = crate::optical::usb_id_of(Path::new(device));
     Ok(vec![(
         "optical identify".into(),
         envelope("optical identify", None, device, to_value(&r)),
@@ -793,6 +794,23 @@ pub fn render_diagnosis(device: &str, d: &Diagnosis) -> String {
         o.push('\n');
         if let Some(n) = &op.drive {
             line(&mut o, "Database entry", n);
+        }
+        if let Some(m) = &op.matched_by {
+            line(&mut o, "Matched", m);
+        }
+        if op.c2_unreliable {
+            line(
+                &mut o,
+                "C2 pointers",
+                "unreliable on this drive: it can return wrong audio without C2 errors; \
+                 verify audio rips with AccurateRip or a second drive",
+            );
+        }
+        if let Some(b) = &op.usb_bridge {
+            line(&mut o, "USB bridge", b);
+            for n in &op.usb_bridge_notes {
+                indent(&mut o, "      ", n);
+            }
         }
         if let Some(c) = &op.chipset {
             line(&mut o, "Chipset", c);
@@ -1372,7 +1390,8 @@ pub fn run_db(args: &[String]) -> Done {
                 .or_else(|| find("firmware", &db.firmware, |e| &e.id, &id))
                 .or_else(|| find("optical_chipsets", &db.optical_chipsets, |e| &e.id, &id))
                 .or_else(|| find("optical_drives", &db.optical_drives, |e| &e.id, &id))
-                .or_else(|| find("special_firmware", &db.special_firmware, |e| &e.id, &id));
+                .or_else(|| find("special_firmware", &db.special_firmware, |e| &e.id, &id))
+                .or_else(|| find("usb_bridges", &db.usb_bridges, |e| &e.id, &id));
             match hit {
                 None => Done::fail(format!("no database entry '{id}' (see db list)")),
                 Some((kind, e, _)) if json => Done::ok(out_json(

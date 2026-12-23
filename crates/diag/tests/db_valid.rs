@@ -27,12 +27,27 @@ fn every_entry_cites_sources_and_seed_entries_are_marked() {
     let db = Db::builtin();
     for e in db.entries() {
         assert!(!e.sources.is_empty(), "{} {} has no sources", e.kind, e.id);
-        // The repository ships only seed data from public sources so far.
-        assert!(e.seed, "{} {} is not marked as seed data", e.kind, e.id);
+        // An entry not marked as seed data was checked on a drive we own and
+        // says so in an observation source (docs/DB.md, rule 3).
+        assert!(
+            e.seed
+                || e.sources
+                    .iter()
+                    .any(|s| s.kind == drivesalvage_diag::db::SourceKind::Observation),
+            "{} {} is neither seed data nor observed",
+            e.kind,
+            e.id
+        );
         for s in e.sources {
-            // http only where the source has no https (the AccurateRip list).
+            // http only where the source has no working https (the
+            // AccurateRip list, the USB ID repository); our own observations
+            // cite the repository's documentation.
             assert!(
-                s.url.starts_with("https://") || s.url.starts_with("http://www.accuraterip.com/"),
+                s.url.starts_with("https://")
+                    || s.url.starts_with("http://www.accuraterip.com/")
+                    || s.url.starts_with("http://www.linux-usb.org/")
+                    || (s.kind == drivesalvage_diag::db::SourceKind::Observation
+                        && s.url.starts_with("docs/")),
                 "{} {}: {}",
                 e.kind,
                 e.id,

@@ -138,7 +138,18 @@ pub struct OpticalInfo {
     pub chipset: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_offset: Option<i32>,
+    /// How the database entry was found (its own INQUIRY or an enclosure).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_by: Option<String>,
+    /// The drive can return wrong audio without C2 errors.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub c2_unreliable: bool,
     pub quirks: Vec<String>,
+    /// The USB bridge in front of the drive, with what is known about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb_bridge: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usb_bridge_notes: Vec<String>,
     pub special_firmware: Vec<SpecialStatus>,
     pub sources: Vec<String>,
 }
@@ -167,11 +178,118 @@ pub struct Diagnosis {
     pub uses_seed_data: bool,
 }
 
-/// The database entry of an optical drive, by INQUIRY vendor and product.
+/// The database entry of an optical drive, by INQUIRY vendor and product,
+/// else by the enclosure it is in (see [`optical_drive_match`]).
 pub fn optical_drive<'a>(o: &OpticalFacts, db: &'a Db) -> Option<&'a OpticalDrive> {
-    db.optical_drives
+    optical_drive_match(&o.vendor, &o.product, o.usb_id.as_deref(), db).map(|m| m.drive)
+}
+
+/// How a drive entry was matched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub enum MatchBasis {
+    /// The drive's own INQUIRY vendor and product.
+    Inquiry,
+    /// The USB ID of an enclosure listed for the drive.
+    EnclosureUsb { usb_id: String, enclosure: String },
+    /// The INQUIRY strings an enclosure listed for the drive reports.
+    EnclosureInquiry { enclosure: String, ambiguous: bool },
+}
+
+/// A drive entry and how it matched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DriveMatch<'a> {
+    pub drive: &'a OpticalDrive,
+    pub basis: MatchBasis,
+}
+
+impl DriveMatch<'_> {
+    /// The match is a guess: an enclosure's generic INQUIRY strings, which
+    /// other enclosures of the brand report with other drives inside.
+    pub fn is_guess(&self) -> bool {
+        matches!(
+            self.basis,
+            MatchBasis::EnclosureInquiry {
+                ambiguous: true,
+                ..
+            }
+        )
+    }
+
+    /// One line: how the entry was found.
+    pub fn describe(&self) -> String {
+        match &self.basis {
+            MatchBasis::Inquiry => format!("{} (by its INQUIRY)", self.drive.id),
+            MatchBasis::EnclosureUsb { usb_id, enclosure } => {
+                format!("{} (inside the {enclosure}, USB {usb_id})", self.drive.id)
+            }
+            MatchBasis::EnclosureInquiry {
+                enclosure,
+                ambiguous,
+            } => format!(
+                "{} (the INQUIRY of the {enclosure}{})",
+                self.drive.id,
+                if *ambiguous {
+                    "; a guess: other units of this enclosure brand report the same strings \
+                     with other drives inside, check the read offset"
+                } else {
+                    ""
+                }
+            ),
+        }
+    }
+}
+
+/// The database entry of an optical drive: by its own INQUIRY vendor and
+/// product first, then by the USB ID of an enclosure that holds it
+/// (`usb_id`, `vvvv:pppp` from sysfs), then by the INQUIRY strings such an
+/// enclosure reports in place of the drive's.
+pub fn optical_drive_match<'a>(
+    vendor: &str,
+    product: &str,
+    usb_id: Option<&str>,
+    db: &'a Db,
+) -> Option<DriveMatch<'a>> {
+    if let Some(d) = db
+        .optical_drives
         .iter()
-        .find(|d| glob::any(&d.vendor, &o.vendor) && glob::any(&d.product, &o.product))
+        .find(|d| glob::any(&d.vendor, vendor) && glob::any(&d.product, product))
+    {
+        return Some(DriveMatch {
+            drive: d,
+            basis: MatchBasis::Inquiry,
+        });
+    }
+    if let Some(u) = usb_id.map(|u| u.trim().to_ascii_lowercase()) {
+        for d in &db.optical_drives {
+            if let Some(e) = d.enclosures.iter().find(|e| e.usb_ids.contains(&u)) {
+                return Some(DriveMatch {
+                    drive: d,
+                    basis: MatchBasis::EnclosureUsb {
+                        usb_id: u,
+                        enclosure: e.name.clone(),
+                    },
+                });
+            }
+        }
+    }
+    for d in &db.optical_drives {
+        if let Some(e) = d.enclosures.iter().find(|e| {
+            !e.vendor.is_empty()
+                && !e.product.is_empty()
+                && glob::any(&e.vendor, vendor)
+                && glob::any(&e.product, product)
+        }) {
+            return Some(DriveMatch {
+                drive: d,
+                basis: MatchBasis::EnclosureInquiry {
+                    enclosure: e.name.clone(),
+                    ambiguous: e.inquiry_ambiguous,
+                },
+            });
+        }
+    }
+    None
 }
 
 fn urls(s: &[crate::db::Source]) -> Vec<String> {
@@ -764,7 +882,12 @@ pub fn diagnose(f: &DriveFacts, db: &Db, device: &str) -> Diagnosis {
     let mut optical = None;
     if let Some(o) = &f.optical {
         optical_findings(o, &mut findings);
-        let d = optical_drive(o, db);
+        let m = optical_drive_match(&o.vendor, &o.product, o.usb_id.as_deref(), db);
+        let d = m.as_ref().map(|m| m.drive);
+        let bridge = o.usb_id.as_deref().and_then(|u| db.usb_bridge(u));
+        if let Some(b) = bridge {
+            cite(&b.id, &b.sources, b.seed, &mut used);
+        }
         let mut quirks = Vec::new();
         let mut sources = Vec::new();
         let mut chipset = None;
@@ -789,7 +912,11 @@ pub fn diagnose(f: &DriveFacts, db: &Db, device: &str) -> Diagnosis {
             drive: d.map(|d| d.name.clone()),
             chipset,
             read_offset: d.and_then(|d| d.read_offset),
+            matched_by: m.as_ref().map(DriveMatch::describe),
+            c2_unreliable: d.is_some_and(|d| d.c2_unreliable),
             quirks,
+            usb_bridge: bridge.map(|b| format!("{} (USB {})", b.name, b.usb_ids.join(", "))),
+            usb_bridge_notes: bridge.map(|b| b.notes.clone()).unwrap_or_default(),
             special_firmware: sf,
             sources,
         });

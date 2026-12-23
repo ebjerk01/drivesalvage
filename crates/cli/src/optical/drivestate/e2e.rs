@@ -126,6 +126,7 @@ fn allow(
         read_speed,
         retry_speed,
         drive_retries,
+        sweep_retries: None,
     }
 }
 
@@ -436,6 +437,48 @@ fn drive_retries_set_and_restored() {
     let out = allow_listed(&t);
     assert_eq!(retry_counts(&out), vec![32, 0]);
     assert!(cd_speeds(&out).is_empty());
+    at_defaults(&sh);
+}
+
+#[test]
+fn sweep_drive_retries_apply_to_forward_reads_only() {
+    let dir = TempDir::new("ds-sweep-retries");
+    let cue = cd(&dir);
+    // LBA 30 reads only with 20 drive retries or more.
+    let sh = drive(&cue, None, vec![retries_only(30..31, 20)]);
+    let mut t = in_process_shared(&sh);
+    let ds = DriveStateArgs {
+        sweep_retries: Some(0),
+        ..allow(None, None, Some(32))
+    };
+    let a = args(&cue, dir.join("s.dsm"), ds);
+    let d = read_with(&mut t, &a, Some(65_536), &|| false, &mut |_| {});
+    assert_eq!(d.code, 0, "{}\n{}", d.out, d.err);
+    let r = result(&d);
+    // The forward read failed fast; the retry, at 32, read it.
+    assert_eq!(r["unrecovered_ranges"], json!([]), "{r}");
+    let ds = &r["drive_state"];
+    assert_eq!(ds["sweep_retry_count"], 0);
+    assert_eq!(ds["retry_count_requested"], 32);
+    assert!(ds["retry_count_switches"].as_u64().unwrap() >= 1, "{ds}");
+    assert_eq!(ds["retry_count_after_restore"], 0);
+    assert_eq!(ds["restored"], true);
+    let counts = retry_counts(&allow_listed(&t));
+    // The drive was already at 0, so the sweep needed no change; 32 for
+    // the retries, then the restore.
+    assert_eq!(counts[0], 32, "{counts:?}");
+    assert_eq!(counts.last(), Some(&0), "restored: {counts:?}");
+    at_defaults(&sh);
+    // Without --drive-retries the retries use the drive's own count.
+    let sh = drive(&cue, None, vec![retries_only(30..31, 20)]);
+    let mut t = in_process_shared(&sh);
+    let ds = DriveStateArgs {
+        sweep_retries: Some(0),
+        ..allow(None, None, None)
+    };
+    let a = args(&cue, dir.join("s2.dsm"), ds);
+    let r = result(&read_with(&mut t, &a, Some(65_536), &|| false, &mut |_| {}));
+    assert!(r["drive_state"]["retry_count_requested"].is_null(), "{r}");
     at_defaults(&sh);
 }
 

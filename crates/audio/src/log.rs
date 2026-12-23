@@ -39,7 +39,16 @@ pub fn render(r: &RipResult) -> String {
     let o = &r.options;
     let _ = writeln!(s, "drivesalvage {} audio rip log", r.version);
     let _ = writeln!(s);
+    for w in &r.warnings {
+        let _ = writeln!(s, "WARNING:          {w}");
+    }
+    if !r.warnings.is_empty() {
+        let _ = writeln!(s);
+    }
     let _ = writeln!(s, "Drive:            {}", r.drive.name());
+    if let Some(e) = &r.drive.db_entry {
+        let _ = writeln!(s, "Drive database:   {e}");
+    }
     let _ = writeln!(
         s,
         "C2 pointers:      {}",
@@ -49,6 +58,12 @@ pub fn render(r: &RipResult) -> String {
             (false, _) => "not supported",
         }
     );
+    if r.drive.c2_unreliable {
+        let _ = writeln!(
+            s,
+            "C2 reliability:   unreliable on this drive (drive database): errors can go unflagged"
+        );
+    }
     let _ = writeln!(s, "Read mode:        {}", o.mode.name());
     let _ = writeln!(s, "Read offset:      {:+} samples", o.offset);
     let _ = writeln!(
@@ -90,6 +105,12 @@ pub fn render(r: &RipResult) -> String {
     }
     if let Some(m) = &d.mcn {
         let _ = writeln!(s, "Catalog (MCN):    {m}");
+    } else if let Some(r) = &d.mcn_rejected {
+        let _ = writeln!(
+            s,
+            "Catalog (MCN):    - (the drive's value was not accepted: {})",
+            r.reason
+        );
     }
     let _ = writeln!(
         s,
@@ -141,13 +162,26 @@ pub fn render(r: &RipResult) -> String {
             if let Some(x) = &i.title {
                 let _ = writeln!(s, "  Title:          {x}");
             }
-            // An absent or all-zero ISRC shows as "-".
+            // An absent or all-zero ISRC shows as "-"; a value the drive
+            // reported that was not accepted is named in the JSON report
+            // only (isrc_rejected), never shown as the ISRC.
             let x = i
                 .isrc
                 .as_deref()
                 .filter(|x| crate::disc::assigned(x))
                 .unwrap_or("-");
-            let _ = writeln!(s, "  ISRC:           {x}");
+            match &i.isrc_rejected {
+                Some(r) if x == "-" => {
+                    let _ = writeln!(
+                        s,
+                        "  ISRC:           - (the drive's value was not accepted: {})",
+                        r.reason
+                    );
+                }
+                _ => {
+                    let _ = writeln!(s, "  ISRC:           {x}");
+                }
+            }
             if i.pre_emphasis {
                 let _ = writeln!(
                     s,
@@ -191,7 +225,7 @@ pub fn render(r: &RipResult) -> String {
     let _ = writeln!(s);
     let _ = writeln!(
         s,
-        "Read statistics:  {} sectors, {} READ CD commands, {} with C2 errors, {} test/copy mismatches, {} settled by re-reading, {} voted, {} unreadable, {} re-read rounds, {:.1} s",
+        "Read statistics:  {} sectors, {} READ CD commands, {} with C2 errors, {} test/copy mismatches, {} settled by re-reading, {} voted, {} unreadable, {} re-read rounds, {} verify passes ({} sectors differed), {:.1} s",
         rd.sectors,
         rd.read_commands,
         rd.c2_sectors,
@@ -200,6 +234,8 @@ pub fn render(r: &RipResult) -> String {
         rd.voted_sectors,
         rd.failed_sectors,
         rd.rounds,
+        rd.verify_passes,
+        rd.verify_mismatched_sectors,
         rd.seconds
     );
     let ar = &r.accuraterip;
@@ -233,6 +269,9 @@ pub fn render(r: &RipResult) -> String {
         "Result:           {}",
         match r.status.as_str() {
             "ok" => "no errors detected",
+            "unverified" =>
+                "no errors detected, but not verified: this drive can conceal errors; check \
+                 the tracks with AccurateRip or a rip from a second drive (audio compare)",
             "stopped" => "stopped before the end; nothing was kept",
             _ => "there were errors; see the tracks marked suspicious",
         }

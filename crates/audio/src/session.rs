@@ -150,10 +150,18 @@ pub struct RipResult {
     pub log: String,
     pub report: String,
     pub accuraterip: ArOut,
-    /// `ok`, `suspicious` or `stopped`.
+    /// `ok`, `unverified` (no error seen, but the drive's C2 cannot be
+    /// trusted and AccurateRip did not confirm every track), `suspicious` or
+    /// `stopped`.
     pub status: String,
+    /// What the reader must know before trusting the rip.
+    pub warnings: Vec<String>,
     pub notes: Vec<String>,
 }
+
+/// The warning for a drive whose C2 error pointers cannot be trusted.
+pub const C2_UNRELIABLE_WARNING: &str = "this drive can return wrong audio without reporting it; \
+     verify with AccurateRip or a second drive (`audio compare`)";
 
 /// Fetches a URL: `Ok(None)` for "not found".
 pub type Fetch<'a> = &'a dyn Fn(&str) -> Result<Option<Vec<u8>>, String>;
@@ -860,10 +868,30 @@ pub fn rip_disc<T: Transport + ?Sized>(
                 .into(),
         );
     }
+    // A drive that conceals errors: a track nothing flagged is still only
+    // "unverified" unless AccurateRip matched it.
+    let mut warnings = Vec::new();
+    if drive.c2_unreliable {
+        warnings.push(C2_UNRELIABLE_WARNING.to_string());
+        for t in tracks.iter_mut().filter(|t| t.status == "ok") {
+            let matched = t
+                .accuraterip
+                .as_ref()
+                .is_some_and(|m| m.confidence().is_some());
+            if !matched {
+                t.status = "unverified".into();
+            }
+        }
+    }
     let status = if read.stopped {
         "stopped"
-    } else if tracks.iter().any(|t| t.status != "ok") {
+    } else if tracks
+        .iter()
+        .any(|t| t.status != "ok" && t.status != "unverified")
+    {
         "suspicious"
+    } else if tracks.iter().any(|t| t.status == "unverified") {
+        "unverified"
     } else {
         "ok"
     };
@@ -885,6 +913,7 @@ pub fn rip_disc<T: Transport + ?Sized>(
         report: json_name.clone(),
         accuraterip: ar,
         status: status.into(),
+        warnings,
         notes,
     };
     let log = crate::log::render(&result);

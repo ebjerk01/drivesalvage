@@ -663,7 +663,8 @@ impl Service {
         // A desktop automount or gvfs-cdda holding a drive makes raw reads
         // fail as "busy": say so in the log (never released unattended).
         for d in &a.drives {
-            if let Some(m) = crate::desktop::claim(d, false).still_used {
+            let c = crate::desktop::claim(d, false);
+            for m in c.probe.iter().chain(&c.still_used) {
                 self.log(&format!("{}: {m}", j.id));
             }
         }

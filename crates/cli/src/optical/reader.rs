@@ -29,16 +29,25 @@
 //! hours before the rest of the disc has been read once. With `skip`:
 //!
 //! - **Sweep** (the first pass of a run): a failed chunk is not split. It stays
-//!   untried and the read jumps `skip` sectors further; the jump starts at the
-//!   chunk size, doubles after each consecutive failed chunk up to `skip_max`
-//!   (default: 1/128 of the range, at least the chunk size, at most 65536) and
-//!   halves after each chunk that reads. The jumped-over sectors stay untried.
+//!   untried, and the next read is half the size (down to 4 sectors), so
+//!   periodic damage (a sanded ring: 2 bad sectors every 20 on a real CD-R,
+//!   2026-12-22) does not fail every chunk and leave the area unread; after
+//!   two chunks' worth of good sectors in a row the size doubles again, up to
+//!   the chunk size. Only
+//!   when 3 reads in a row have failed (the last at the smallest size) does
+//!   the read jump ahead: the jump starts at the chunk size, doubles after
+//!   each further failed read up to `skip_max` (default: 1/128 of the range,
+//!   at least the chunk size, at most 65536) and halves after each read that
+//!   succeeds. So a solid bad area costs 3 failed reads before the jumps
+//!   start. The failed and jumped-over sectors stay untried.
 //! - **Fill** (later passes, or the same pass when the run has one pass): every
 //!   untried gap is read inwards from both edges: from the left edge forwards and
 //!   from the right edge backwards, in reads that double after a success (up to
 //!   the chunk size) and drop to single sectors after a failure. A failed single
-//!   sector is recorded and the fill switches to the other edge, so good sectors
-//!   on both sides come first and the bad ones are met once each. Untried gaps
+//!   sector is recorded; after 3 of them in a row (a solid bad area) the fill
+//!   switches to the other edge, so good sectors on both sides come first and
+//!   the bad ones are met once each. Isolated bad sectors (spread damage) do
+//!   not switch edges: on a real drive each switch is a seek across the gap. Untried gaps
 //!   are read before failed sectors are retried (the retry part of the pass
 //!   comes after).
 //! - `gap_time`: at most this long per gap per pass; the rest of the gap stays
@@ -46,7 +55,10 @@
 //!
 //! Failed reads that took longer than [`SLOW_FAILURE`] are counted
 //! (`slow_failures`): the drive's own retries are slow, and lowering them
-//! (`--allow-drive-state --drive-retries N`) makes each bad sector fail fast.
+//! (`--allow-drive-state --drive-retries N`) makes each bad sector fail fast;
+//! `--sweep-drive-retries N` lowers them for the sweep and fill reads only,
+//! through the phase hook, and keeps the retry reads at `--drive-retries` or
+//! the drive's own count.
 //!
 //! # Wrong read mode (ILLEGAL REQUEST)
 //!
@@ -458,6 +470,10 @@ pub struct PassReport {
     /// Fill: sectors of gaps left untried when their `gap_time` ran out.
     #[serde(skip_serializing_if = "is_zero")]
     pub deferred_sectors: u64,
+    /// Sweep: reads made smaller than the chunk size after a failed chunk
+    /// (periodic damage).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub smaller_reads: u64,
     /// Failed reads that took longer than [`SLOW_FAILURE`].
     #[serde(skip_serializing_if = "is_zero")]
     pub slow_failures: u64,
@@ -1629,6 +1645,14 @@ fn untried_runs<T: Transport + ?Sized>(run: &Run<'_, T>) -> Vec<Range<i64>> {
     )
 }
 
+/// Bad single sectors in a row after which the gap fill switches edges.
+const FILL_SWITCH_AFTER: u32 = 3;
+
+/// Smallest read of the adaptive sweep (sectors).
+const SWEEP_MIN_READ: i64 = 4;
+/// Failed reads in a row (since the last good one) before the sweep jumps.
+const SWEEP_FAILS_BEFORE_JUMP: u32 = 3;
+
 /// What a forward chunk read did.
 enum Chunk {
     /// Read (data or recorded failures).
@@ -1655,9 +1679,18 @@ fn one_pass<T: Transport + ?Sized>(
     let mut forward_entered = false;
     run.in_refused_run = false;
     let sweep = !run.cfg.skip || plan.sweep;
+    // Adaptive sweep reads (skipping only): after a failed chunk the next
+    // reads are half the size, down to SWEEP_MIN_READ sectors, and only a
+    // run of failures at that size jumps ahead; two chunks' worth of good
+    // sectors in a row double the size again.
+    let min_size = SWEEP_MIN_READ.min(chunk);
     for r in plan.untried.iter().filter(|_| sweep) {
         let mut lba = r.start;
         let mut jump = chunk;
+        let mut size = chunk;
+        let mut streak = 0u32;
+        // Sectors read since the last failure.
+        let mut good = 0i64;
         while lba < r.end {
             if stop() {
                 return Ok(false);
@@ -1666,9 +1699,13 @@ fn one_pass<T: Transport + ?Sized>(
                 run.enter(ReadPhase::Forward, rep)?;
                 forward_entered = true;
             }
-            // Up to the next multiple of the chunk size, within the run.
-            let end = ((lba.div_euclid(chunk) + 1) * chunk).min(r.end);
+            // Up to the next multiple of the chunk size, within the run (and
+            // of the read size while it is smaller).
+            let end = ((lba.div_euclid(chunk) + 1) * chunk)
+                .min((lba.div_euclid(size) + 1) * size)
+                .min(r.end);
             let n = (end - lba) as u32;
+            rep.smaller_reads += u64::from(size < chunk);
             let got = if run.sticky_raw && run.fallback_applies(Flavor::Normal) {
                 // Inside a Form 2 stretch: read raw directly.
                 match run.probe(lba, end, pass, rep)? {
@@ -1694,6 +1731,12 @@ fn one_pass<T: Transport + ?Sized>(
                 Chunk::Stopped => return Ok(false),
                 Chunk::Read => {
                     jump = (jump / 2).max(chunk);
+                    streak = 0;
+                    good += i64::from(n);
+                    if size < chunk && good >= 2 * chunk {
+                        size = (size * 2).min(chunk);
+                        good = 0;
+                    }
                     rep.forward_sectors += u64::from(n);
                     *done += u64::from(n);
                     events(Event::Progress {
@@ -1706,9 +1749,22 @@ fn one_pass<T: Transport + ?Sized>(
                     lba = end;
                 }
                 Chunk::Skipped => {
-                    let next = (end + jump).min(r.end);
+                    streak += 1;
+                    good = 0;
+                    let next = if size > min_size {
+                        // Periodic damage (a sanded ring): smaller reads find
+                        // the good sectors between the bad ones.
+                        size = (size / 2).max(min_size);
+                        end
+                    } else if streak < SWEEP_FAILS_BEFORE_JUMP {
+                        end
+                    } else {
+                        // A solid bad area: jump, further each time.
+                        let next = (end + jump).min(r.end);
+                        jump = (jump * 2).min(run.cfg.skip_limit());
+                        next
+                    };
                     rep.skipped_sectors += (next - lba) as u64;
-                    jump = (jump * 2).min(run.cfg.skip_limit());
                     lba = next;
                 }
             }
@@ -1861,9 +1917,11 @@ fn fill_gap<T: Transport + ?Sized>(
     let chunk = i64::from(run.cfg.chunk);
     let deadline = run.cfg.gap_time.map(|t| Instant::now() + t);
     let (mut a, mut b) = (g.start, g.end);
-    // The read size of each edge, and the edge being read.
+    // The read size of each edge, the edge being read, and the bad singles
+    // in a row on it.
     let mut size = [chunk, chunk];
     let mut right = false;
+    let mut bad_run = 0u32;
     while a < b {
         if stop() {
             return Ok(false);
@@ -1917,11 +1975,19 @@ fn fill_gap<T: Transport + ?Sized>(
         }
         if ok {
             size[side] = (size[side] * 2).min(chunk);
+            bad_run = 0;
         } else if n > 1 {
             size[side] = 1;
         } else {
-            // A bad sector: go on from the other edge.
-            right = !right;
+            // A bad sector. Spread damage (a sanded ring) has good sectors
+            // right after it: stay on this edge. Only a run of bad sectors
+            // (a solid area) sends the fill to the other edge, so evenly
+            // spread damage does not cost a seek across the gap per sector.
+            bad_run += 1;
+            if bad_run >= FILL_SWITCH_AFTER {
+                right = !right;
+                bad_run = 0;
+            }
         }
     }
     Ok(true)

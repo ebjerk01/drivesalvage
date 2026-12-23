@@ -353,6 +353,8 @@ pub struct Disc {
     pub simulated_blocks: u64,
     /// Catalog (ADR 2) and ISRC (ADR 3) entries of the last cue sheet.
     pub cue_codes: Vec<[u8; 8]>,
+    /// Index 02-99 entries of every cue sheet, by track number (TNO).
+    pub cue_indexes: Vec<CueEntry>,
 }
 
 impl Disc {
@@ -374,6 +376,7 @@ impl Disc {
             dao: false,
             simulated_blocks: 0,
             cue_codes: Vec::new(),
+            cue_indexes: Vec::new(),
         };
         d.reset_blank();
         d
@@ -381,6 +384,7 @@ impl Disc {
 
     fn reset_blank(&mut self) {
         self.sectors.clear();
+        self.cue_indexes.clear();
         self.leadin_sub.clear();
         self.tracks.clear();
         self.sessions.clear();
@@ -755,6 +759,16 @@ impl Disc {
             return Err(INVALID_WRITE_ADDRESS);
         }
         let leadin_from_host = entries[0].form == 0x41;
+        // Indexes 02 and up, kept for the saved cue sheet; a new cue sheet
+        // replaces those of its own tracks.
+        let tnos_here: Vec<u8> = entries.iter().map(|e| e.tno).collect();
+        self.cue_indexes.retain(|e| !tnos_here.contains(&e.tno));
+        self.cue_indexes.extend(
+            entries[1..]
+                .iter()
+                .filter(|e| e.tno != 0xaa && e.index >= 2)
+                .copied(),
+        );
         // Tracks from the INDEX 01 entries; a track ends where the next
         // track's first entry (its pregap) begins.
         let first_no = self

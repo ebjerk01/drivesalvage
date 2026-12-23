@@ -9,7 +9,8 @@
 //! so its extraction ([`drivesalvage_discfs::extract_entries`]) and reports
 //! work unchanged.
 //!
-//! Layout: one module per file system ([`fat`], [`exfat`], [`ntfs`], [`ext`]),
+//! Layout: one module per file system ([`fat`], [`exfat`], [`ntfs`], [`ext`],
+//! [`btrfs`], [`xfs`], [`hfs`], [`apfs`]),
 //! each with `probe` and `analyze` of the signatures below; [`analyze_volume`]
 //! tries them in turn. A [`drivesalvage_discfs::DiscImage`] is byte-addressed:
 //! give it the partition's byte offset in the image as `offset`, so every
@@ -24,13 +25,18 @@
 //! from bytes the mapfile marks as rescued (`DiscImage::read_meta`); parsing
 //! is bounds-checked and must not panic on garbage (fuzz tests per module).
 
+pub mod apfs;
+pub mod btrfs;
 pub mod erofs;
 pub mod exfat;
 pub mod ext;
 pub mod f2fs;
 pub mod fat;
+pub mod hfs;
+pub mod lzo;
 pub mod ntfs;
 pub mod partition;
+pub mod xfs;
 pub mod zfs;
 
 use std::collections::BTreeMap;
@@ -65,6 +71,16 @@ pub enum FsKind {
     Erofs,
     /// A ZFS pool member (read with `drivesalvage zfs`).
     Zfs,
+    /// btrfs.
+    Btrfs,
+    /// XFS.
+    Xfs,
+    /// HFS (Mac OS Standard).
+    Hfs,
+    /// HFS+ or HFSX (Mac OS Extended).
+    HfsPlus,
+    /// APFS.
+    Apfs,
 }
 
 impl FsKind {
@@ -82,6 +98,11 @@ impl FsKind {
             FsKind::F2fs => "F2FS",
             FsKind::Erofs => "EROFS",
             FsKind::Zfs => "ZFS",
+            FsKind::Btrfs => "btrfs",
+            FsKind::Xfs => "XFS",
+            FsKind::Hfs => "HFS",
+            FsKind::HfsPlus => "HFS+",
+            FsKind::Apfs => "APFS",
         }
     }
 }
@@ -147,6 +168,18 @@ pub fn analyze_volume<R: Read + Seek>(img: &mut DiscImage<R>, opts: FsOptions) -
     if zfs::probe(img) {
         return Some(zfs::analyze(img, opts));
     }
+    if btrfs::probe(img) {
+        return Some(btrfs::analyze(img, opts));
+    }
+    if xfs::probe(img) {
+        return Some(xfs::analyze(img, opts));
+    }
+    if hfs::probe(img) {
+        return Some(hfs::analyze(img, opts));
+    }
+    if apfs::probe(img) {
+        return Some(apfs::analyze(img, opts));
+    }
     None
 }
 
@@ -183,6 +216,18 @@ pub fn probe_volume<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
     }
     if zfs::probe(img) {
         return Some(FsKind::Zfs);
+    }
+    if btrfs::probe(img) {
+        return Some(FsKind::Btrfs);
+    }
+    if xfs::probe(img) {
+        return Some(FsKind::Xfs);
+    }
+    if let Some(k) = hfs::kind(img) {
+        return Some(k);
+    }
+    if apfs::probe(img) {
+        return Some(FsKind::Apfs);
     }
     None
 }

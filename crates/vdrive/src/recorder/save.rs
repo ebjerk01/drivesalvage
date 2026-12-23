@@ -337,6 +337,13 @@ fn write_cd(
             line(format!("    INDEX 00 {}", msf(pe - g.shift)));
         }
         line(format!("    INDEX 01 {}", msf(t.start - g.shift)));
+        for e in disc
+            .cue_indexes
+            .iter()
+            .filter(|e| u16::from(e.tno) == t.number && e.lba > t.start && e.lba < t.end())
+        {
+            line(format!("    INDEX {:02} {}", e.index, msf(e.lba - g.shift)));
+        }
     }
     write_atomic(&cue, |f| f.write_all(s.as_bytes()))?;
     Ok((bin, cue))

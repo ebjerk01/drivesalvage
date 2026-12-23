@@ -271,9 +271,84 @@ pub struct OpticalDrive {
     pub write_offset: Option<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quirks: Vec<String>,
+    /// The drive can return wrong audio samples without C2 error pointers
+    /// (and identical on a re-read): C2 and test & copy do not prove a rip.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub c2_unreliable: bool,
+    /// The drive reads audio sectors past the lead-out start (`false`: it
+    /// refuses, so a positive read offset leaves the last samples unread).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_out_overread: Option<bool>,
+    /// Enclosures that hold this drive and report their own INQUIRY.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enclosures: Vec<Enclosure>,
     /// Special firmware (ids) publicly documented for this drive.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub special_firmware: Vec<String>,
+    pub seed: bool,
+    pub confidence: Confidence,
+    pub sources: Vec<Source>,
+}
+
+/// An external enclosure (a USB bridge in front of the drive) that reports
+/// its own INQUIRY instead of the drive's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Enclosure {
+    pub name: String,
+    /// USB `vvvv:pppp` (lower-case hex) of the enclosure, read from sysfs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usb_ids: Vec<String>,
+    /// INQUIRY vendor patterns the enclosure reports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vendor: Vec<String>,
+    /// INQUIRY product patterns the enclosure reports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub product: Vec<String>,
+    /// The INQUIRY strings alone do not identify the drive inside (other
+    /// enclosures of the brand report the same strings with other drives):
+    /// a match by INQUIRY only is a guess.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inquiry_ambiguous: bool,
+}
+
+/// A USB bridge (or an enclosure whose bridge chip is unknown): how it
+/// passes commands and errors through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsbBridge {
+    pub id: String,
+    pub name: String,
+    /// USB `vvvv:pppp` (lower-case hex).
+    pub usb_ids: Vec<String>,
+    /// The bridge chip, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chip: Option<String>,
+    /// USB 2.0 (480 Mbit/s) or 3.x.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb_speed: Option<String>,
+    /// SCSI / ATA Translation (ATA PASS-THROUGH) works through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat: Option<bool>,
+    /// A read of an unreadable sector can hold the bridge about this many
+    /// seconds before it answers or resets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_hang_seconds: Option<u32>,
+    /// A command timeout ends in a USB reset of the bridge (the device may
+    /// re-enumerate).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resets_on_timeout: bool,
+    /// An unreadable sector can come back as GOOD status with fewer bytes
+    /// than asked (a short transfer) instead of a MEDIUM ERROR.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub short_transfer_on_error: bool,
+    /// A one-sector READ CD with C2 error flags (2646 bytes) is cut short
+    /// even on good sectors; the C2 and block error layout (2648) works.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub c2_single_sector_short: bool,
+    /// Plain-language facts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     pub seed: bool,
     pub confidence: Confidence,
     pub sources: Vec<Source>,
@@ -326,6 +401,8 @@ pub struct DbFile {
     pub optical_drives: Vec<OpticalDrive>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub special_firmware: Vec<SpecialFirmware>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usb_bridges: Vec<UsbBridge>,
 }
 
 /// A problem found while loading or validating.
@@ -358,6 +435,7 @@ pub struct Db {
     pub optical_chipsets: Vec<OpticalChipset>,
     pub optical_drives: Vec<OpticalDrive>,
     pub special_firmware: Vec<SpecialFirmware>,
+    pub usb_bridges: Vec<UsbBridge>,
     /// Which file each entry id came from.
     #[serde(skip)]
     origin: BTreeMap<String, String>,
@@ -461,6 +539,7 @@ impl Db {
         f.optical_chipsets.iter().for_each(|e| note(&e.id));
         f.optical_drives.iter().for_each(|e| note(&e.id));
         f.special_firmware.iter().for_each(|e| note(&e.id));
+        f.usb_bridges.iter().for_each(|e| note(&e.id));
         self.controllers.extend(f.controllers);
         self.identities.extend(f.identities);
         self.failure_modes.extend(f.failure_modes);
@@ -468,6 +547,7 @@ impl Db {
         self.optical_chipsets.extend(f.optical_chipsets);
         self.optical_drives.extend(f.optical_drives);
         self.special_firmware.extend(f.special_firmware);
+        self.usb_bridges.extend(f.usb_bridges);
     }
 
     /// Number of entries of every kind.
@@ -552,6 +632,16 @@ impl Db {
                 &e.sources,
             ));
         }
+        for e in &self.usb_bridges {
+            v.push(EntryRef::new(
+                "usb_bridge",
+                &e.id,
+                &e.name,
+                e.seed,
+                e.confidence,
+                &e.sources,
+            ));
+        }
         v
     }
 
@@ -570,6 +660,12 @@ impl Db {
 
     pub fn special(&self, id: &str) -> Option<&SpecialFirmware> {
         self.special_firmware.iter().find(|c| c.id == id)
+    }
+
+    /// The USB bridge entry for USB `vvvv:pppp` (any case).
+    pub fn usb_bridge(&self, usb_id: &str) -> Option<&UsbBridge> {
+        let want = usb_id.trim().to_ascii_lowercase();
+        self.usb_bridges.iter().find(|b| b.usb_ids.contains(&want))
     }
 
     /// Every semantic problem (the parse errors come from loading).
@@ -682,6 +778,22 @@ impl Validator<'_> {
         }
     }
 
+    fn usb_ids(&mut self, id: &str, ids: &[String]) {
+        for u in ids {
+            let ok = u.is_ascii()
+                && u.len() == 9
+                && u.as_bytes()[4] == b':'
+                && is_hex(&u[..4], 4)
+                && is_hex(&u[5..], 4);
+            if !ok {
+                self.err(
+                    id,
+                    format!("usb id {u:?} is not vvvv:pppp in lower-case hex"),
+                );
+            }
+        }
+    }
+
     fn patterns(&mut self, id: &str, field: &str, ps: &[String]) {
         for p in ps {
             if p.len() > 80 {
@@ -713,7 +825,9 @@ impl Validator<'_> {
             );
         }
         for s in sources {
-            if !(s.url.starts_with("https://") || s.url.starts_with("http://")) {
+            // Our own observations may cite the repository's documentation.
+            let doc = s.kind == SourceKind::Observation && s.url.starts_with("docs/");
+            if !(s.url.starts_with("https://") || s.url.starts_with("http://") || doc) {
                 self.err(id, format!("source url {:?} is not an http(s) URL", s.url));
             }
             if s.url.chars().any(char::is_whitespace) {
@@ -886,6 +1000,34 @@ impl Validator<'_> {
             }
             for q in &d.quirks {
                 self.text(&d.id, "quirk", q);
+            }
+            for e in &d.enclosures {
+                self.text(&d.id, "enclosure name", &e.name);
+                if e.usb_ids.is_empty() && (e.vendor.is_empty() || e.product.is_empty()) {
+                    self.err(
+                        &d.id,
+                        "an enclosure needs usb_ids or INQUIRY vendor and product patterns",
+                    );
+                }
+                self.usb_ids(&d.id, &e.usb_ids);
+                self.patterns(&d.id, "enclosure vendor", &e.vendor);
+                self.patterns(&d.id, "enclosure product", &e.product);
+            }
+        }
+        let mut usb_seen: BTreeMap<&str, &str> = BTreeMap::new();
+        for b in &db.usb_bridges {
+            self.text(&b.id, "name", &b.name);
+            if b.usb_ids.is_empty() {
+                self.err(&b.id, "usb_ids is empty");
+            }
+            self.usb_ids(&b.id, &b.usb_ids);
+            for u in &b.usb_ids {
+                if let Some(prev) = usb_seen.insert(u.as_str(), b.id.as_str()) {
+                    self.err(&b.id, format!("usb id {u} is also in entry {prev}"));
+                }
+            }
+            for n in &b.notes {
+                self.text(&b.id, "note", n);
             }
         }
         for s in &db.special_firmware {

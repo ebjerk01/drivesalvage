@@ -120,6 +120,7 @@ Run and retry options:
     optical read options: --reverse-retries --fua-retries --vary-retries
         --retry-budget N --no-raw-fallback --read12 --chunk N
         --allow-drive-state --read-speed S --retry-speed S --drive-retries N
+        --sweep-drive-retries N
 
 The library LIB is a folder: one sub-folder per disc (the Disc backup
 layout) plus catalogue/ (index.json, discs/ID.json, thumbs/), batches/
@@ -140,6 +141,7 @@ const READ_VALUES: &[&str] = &[
     "--read-speed",
     "--retry-speed",
     "--drive-retries",
+    "--sweep-drive-retries",
     "--chunk",
     "--c2-order",
     "--c2-shift",

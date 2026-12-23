@@ -207,6 +207,10 @@ pub struct OpticalFacts {
     pub read_method: String,
     #[serde(default)]
     pub read_retry_count: Option<u8>,
+    /// USB `vvvv:pppp` of the bridge or enclosure in front of the drive
+    /// (from sysfs), if any.
+    #[serde(default)]
+    pub usb_id: Option<String>,
 }
 
 /// Everything known about one drive.
@@ -775,6 +779,7 @@ fn optical(f: &mut DriveFacts, v: &Value) {
             .count() as u64,
         read_method: s(r, &["summary", "auto_read_method"]).unwrap_or_default(),
         read_retry_count: u8_(r, &["error_recovery", "read_retry_count"]),
+        usb_id: s(r, &["usb_id"]),
         ..OpticalFacts::default()
     };
     if let Some(n) = get(r, &["not_ready"]) {

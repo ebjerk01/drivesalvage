@@ -722,11 +722,14 @@ fn a_sanded_patch_is_skipped_first_then_filled_from_both_edges() {
     let bad_count: i64 = bad.iter().map(|r| r.end - r.start).sum();
     let (mut t, cdbs) = logged(slow_drive(&c, &bad, Duration::from_millis(2)), 0..0);
     let (r, _) = observe(&mut t, &dir, &skip_cfg(n, 3));
-    // Pass 1 never reads single sectors: failed chunks are jumped over and
-    // the rest of the disc is read first.
+    // Pass 1 never reads single sectors: failed chunks are left untried and
+    // the rest of the disc is read first. Smaller reads find most of the
+    // good sectors between the bad ones (2 in every 16).
     let p1 = &r.passes[0];
     assert_eq!(p1.failed_samples, 0, "{p1:?}");
-    assert!(p1.skipped_sectors >= 600, "{p1:?}");
+    assert!(p1.skipped_sectors >= bad_count as u64, "{p1:?}");
+    assert!(p1.skipped_sectors <= 250, "{p1:?}");
+    assert!(p1.smaller_reads > 0, "{p1:?}");
     let lens = transfer_lengths(&cdbs.borrow());
     let first_single = lens.iter().position(|&(_, n)| n == 1).unwrap();
     let last_chunk = lens.iter().position(|&(l, _)| l == 2976).unwrap();
@@ -744,6 +747,91 @@ fn a_sanded_patch_is_skipped_first_then_filled_from_both_edges() {
     // is at its left edge, and the right edge is read before the middle.
     let fill: Vec<(u32, u16)> = lens[first_single - 1..].to_vec();
     assert!(fill.iter().any(|&(l, _)| l >= 1580), "{fill:?}");
+}
+
+/// LBAs of `range` that pass `pass` read data for.
+fn read_in_pass(dir: &TempDir, pass: u32, range: Range<i64>) -> usize {
+    let (mut store, _) = SampleStore::open_or_create(&dir.join("skip.dss"), 2048).unwrap();
+    range
+        .filter(|&l| {
+            store.samples(l).unwrap().iter().any(|s| {
+                s.pass == pass && matches!(s.outcome, drivesalvage_merge::ReadOutcome::Data { .. })
+            })
+        })
+        .count()
+}
+
+#[test]
+fn the_sweep_reads_between_periodic_damage_and_still_jumps_solid_areas() {
+    // As on a sanded CD-R: 2 bad sectors every 20, where every 16-32 sector
+    // chunk fails; then a solid bad block.
+    let dir = TempDir::new("eng-adapt");
+    let n = 3000;
+    let (c, _) = cue(&dir, n as i32, "MODE1", |_| CdMode::Mode1);
+    let mut bad = sanded(1000..1600, 20, 2);
+    bad.push(2000..2400);
+    let bad_count: i64 = bad.iter().map(|r| r.end - r.start).sum();
+    let (mut t, cdbs) = logged(slow_drive(&c, &bad, Duration::from_millis(1)), 0..0);
+    // Jumps up to 256 sectors (the automatic limit is 1/128 of the range,
+    // too small to show growing jumps on 3000 sectors).
+    let mut cfg = skip_cfg(n, 2);
+    cfg.skip_max = Some(256);
+    let (r, _) = observe(&mut t, &dir, &cfg);
+    let p1 = r.passes[0].clone();
+    assert_eq!(p1.failed_samples, 0, "{p1:?}");
+    // Most good sectors of the sanded area are read in the first pass
+    // (540 good of 600; at the smallest read 4 of every 5 reads succeed).
+    let sanded_read = read_in_pass(&dir, p1.pass, 1000..1600);
+    assert!(sanded_read >= 420, "{sanded_read} {p1:?}");
+    // The solid block costs only a few reads before the jumps.
+    let lens = transfer_lengths(&cdbs.borrow());
+    let first_single = lens.iter().position(|&(_, n)| n == 1).unwrap();
+    let in_block = lens[..first_single]
+        .iter()
+        .filter(|&&(l, k)| i64::from(l) < 2400 && i64::from(l) + i64::from(k) > 2000)
+        .count();
+    assert!(in_block <= 8, "{in_block} reads in the solid block");
+    assert!(read_in_pass(&dir, p1.pass, 2000..2400) == 0);
+    // Everything after the block is read in pass 1 too.
+    assert_eq!(read_in_pass(&dir, p1.pass, 2600..3000), 400);
+    // Pass 2 fills the rest; each bad sector is met once.
+    assert_eq!(r.untried, 0, "{r:?}");
+    assert_eq!(r.unrecovered, bad_count as u64);
+    assert_eq!(r.recovered, (n - bad_count) as u64);
+}
+
+#[test]
+fn the_fill_stays_on_its_edge_through_spread_damage() {
+    let dir = TempDir::new("eng-filledge");
+    let n = 800;
+    let (c, _) = cue(&dir, n as i32, "MODE1", |_| CdMode::Mode1);
+    // A solid start, then one bad sector in every 9.
+    let mut bad = vec![200..230];
+    bad.extend(sanded(230..500, 9, 1));
+    let bad_count: i64 = bad.iter().map(|r| r.end - r.start).sum();
+    let (mut t, cdbs) = logged(slow_drive(&c, &bad, Duration::ZERO), 0..0);
+    let (r, _) = observe(&mut t, &dir, &skip_cfg(n, 2));
+    assert_eq!(r.untried, 0, "{r:?}");
+    assert_eq!(r.unrecovered, bad_count as u64);
+    // Single reads in the fill: a switch of edge shows as a jump of more
+    // than a chunk between two single reads of one gap. Each bad sector
+    // used to cause one; now only runs of 3 bad sectors do.
+    let lens = transfer_lengths(&cdbs.borrow());
+    let first_single = lens.iter().position(|&(_, n)| n == 1).unwrap();
+    let singles: Vec<i64> = lens[first_single..]
+        .iter()
+        .filter(|&&(_, n)| n == 1)
+        .map(|&(l, _)| i64::from(l))
+        .collect();
+    let switches = singles
+        .windows(2)
+        .filter(|w| (w[1] - w[0]).abs() > 32)
+        .count();
+    let spread_bad = bad_count - 30;
+    assert!(
+        (switches as i64) < spread_bad / 3,
+        "{switches} edge switches for {spread_bad} spread bad sectors"
+    );
 }
 
 #[test]

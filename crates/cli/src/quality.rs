@@ -15,6 +15,15 @@
 //!   `--retries N` more attempts each), and zones where reading slows down to
 //!   less than half of the neighbouring zones are listed.
 //!
+//! Bad areas are not read sector by sector to the end: after
+//! [`SKIP_AFTER`] unreadable sectors in a row, or `--area-time S` seconds in
+//! one bad area (from its first failed chunk to the next clean one), the
+//! rest of the chunk is left unread and every further failed chunk of the
+//! area is skipped with a jump that doubles (one chunk up to 1/128 of the
+//! scan, at least one chunk, at most 65536 sectors). Those sectors are
+//! counted as `unscanned_sectors`, not as unreadable; `--no-skip` reads
+//! every one.
+//!
 //! The disc is split into `--zones N` equal zones; each zone, and the total,
 //! carries the counts and the read speed, and a plain verdict sums it up.
 //! `--graph OUT.svg` draws the speed and the errors per zone. No command
@@ -45,6 +54,10 @@ mod tests;
 pub const DEFAULT_ZONES: u32 = 50;
 /// Default extra attempts per sector after a failed chunk.
 pub const DEFAULT_RETRIES: u32 = 2;
+/// Default time limit per bad area (seconds).
+pub const DEFAULT_AREA_TIME: u32 = 60;
+/// Unreadable sectors in a row after which the rest of a bad area is skipped.
+pub const SKIP_AFTER: u32 = 4;
 const CD_RAW: usize = 2352;
 const C2_LEN: usize = 294;
 const USER: usize = 2048;
@@ -73,12 +86,16 @@ pub struct QualityArgs {
     pub method: Method,
     pub retries: u32,
     pub timeout_s: u32,
+    /// Skip the rest of bad areas (see the module docs); `--no-skip` clears it.
+    pub skip: bool,
+    /// Seconds per bad area before the rest of it is skipped; 0: no limit.
+    pub area_time_s: u32,
 }
 
 pub const HELP: &str = "\
 drivesalvage quality <DEVICE> [--json] [--graph OUT.svg] [--zones N]
                      [--range FIRST..END] [--method auto|c2|speed]
-                     [--retries N] [--timeout S]
+                     [--retries N] [--timeout S] [--area-time S] [--no-skip]
 
 Scans an optical disc for read errors, zone by zone, with public MMC read
 commands only, and gives a plain verdict.
@@ -94,6 +111,11 @@ commands only, and gives a plain verdict.
   --method M           auto (default), c2 or speed
   --retries N          extra attempts per sector of a failed chunk (default 2)
   --timeout S          per-command timeout in seconds (default 30)
+  --area-time S        seconds in one bad area before the rest of it is
+                       skipped (default 60; 0 = no limit)
+  --no-skip            read every sector of bad areas; by default the rest of
+                       a bad area is skipped after 4 unreadable sectors in a
+                       row (or --area-time), and reported as not scanned
 
 The drive reads at its default speed; no setting is changed and nothing is
 written to the disc. See docs/QUALITY.md.
@@ -110,6 +132,8 @@ pub fn parse(args: &[String]) -> Result<Option<QualityArgs>, String> {
         method: Method::Auto,
         retries: DEFAULT_RETRIES,
         timeout_s: 30,
+        skip: true,
+        area_time_s: DEFAULT_AREA_TIME,
     };
     let mut device = None;
     let mut it = args.iter();
@@ -137,6 +161,8 @@ pub fn parse(args: &[String]) -> Result<Option<QualityArgs>, String> {
             "--zones" => a.zones = num("--zones", value("--zones")?, 1, 1000)?,
             "--retries" => a.retries = num("--retries", value("--retries")?, 0, 20)?,
             "--timeout" => a.timeout_s = num("--timeout", value("--timeout")?, 1, 3600)?,
+            "--area-time" => a.area_time_s = num("--area-time", value("--area-time")?, 0, 86_400)?,
+            "--no-skip" => a.skip = false,
             "--range" => a.range = Some(crate::optical::parse_range(&value("--range")?)?),
             "--method" => {
                 a.method = match value("--method")?.as_str() {
@@ -179,6 +205,8 @@ pub struct Zone {
     pub unreadable_sectors: u64,
     /// Sectors the drive refused as the wrong kind (ILLEGAL REQUEST): not damage.
     pub skipped_sectors: u64,
+    /// Sectors inside bad areas left unread (not in `sectors`).
+    pub unscanned_sectors: u64,
     /// Time spent reading the zone.
     pub seconds: f64,
     /// Read speed as a multiple of the medium's 1x rate (`None` without time).
@@ -195,6 +223,8 @@ pub struct Total {
     pub retried_sectors: u64,
     pub unreadable_sectors: u64,
     pub skipped_sectors: u64,
+    /// Sectors inside bad areas left unread (not in `sectors`).
+    pub unscanned_sectors: u64,
     pub seconds: f64,
     /// Average read speed (x).
     pub speed_x: Option<f64>,
@@ -398,6 +428,18 @@ struct Scanner<'a, T: Transport + ?Sized, C: Clock> {
     starts: Vec<(i64, i64, u64)>,
     total_sectors: u64,
     max_c2: u64,
+    /// Skip the rest of bad areas.
+    skip: bool,
+    /// Time limit per bad area.
+    area_limit: Option<Duration>,
+    /// Unreadable sectors in a row.
+    bad_run: u32,
+    /// When the current bad area began (its first failed chunk).
+    area_since: Option<Duration>,
+    /// Next jump over a bad area; 0 until the area's first skip.
+    jump: i64,
+    chunk_len: i64,
+    jump_max: i64,
 }
 
 impl<T: Transport + ?Sized, C: Clock> Scanner<'_, T, C> {
@@ -439,9 +481,44 @@ impl<T: Transport + ?Sized, C: Clock> Scanner<'_, T, C> {
         }
     }
 
-    /// Reads `lba..lba+n` as one chunk, then sector by sector if it fails.
-    fn chunk(&mut self, lba: i64, n: u32) -> Result<(), String> {
+    /// Whether the rest of the current bad area is to be skipped.
+    fn in_bad_area(&mut self) -> bool {
+        if !self.skip {
+            return false;
+        }
+        if self.bad_run >= SKIP_AFTER {
+            return true;
+        }
+        match (self.area_limit, self.area_since) {
+            (Some(lim), Some(t0)) => self.clock.now().saturating_sub(t0) >= lim,
+            _ => false,
+        }
+    }
+
+    /// Leaves `from..` unread: to `chunk_end` the first time in an area, then
+    /// one doubling jump further each time. Returns where to go on.
+    fn skip_from(&mut self, from: i64, chunk_end: i64, range_end: i64) -> i64 {
+        let next = if self.jump == 0 {
+            self.jump = self.chunk_len;
+            chunk_end
+        } else {
+            let n = (chunk_end + self.jump).min(range_end);
+            self.jump = (self.jump * 2).min(self.jump_max);
+            n
+        }
+        .clamp(from, range_end);
+        for l in from..next {
+            let z = self.zone_of(l);
+            self.zones[z].unscanned_sectors += 1;
+        }
+        next
+    }
+
+    /// Reads `lba..lba+n` as one chunk, then sector by sector if it fails,
+    /// unless the scan is inside a bad area. Returns where to go on.
+    fn chunk(&mut self, lba: i64, n: u32, range_end: i64) -> Result<i64, String> {
         let bs = self.read.bytes();
+        let end = lba + i64::from(n);
         let mut buf = vec![0u8; bs * n as usize];
         let (got, dt) = self.run(lba, n, &mut buf)?;
         self.time(lba, n, dt);
@@ -451,32 +528,52 @@ impl<T: Transport + ?Sized, C: Clock> Scanner<'_, T, C> {
                     let d = buf[i * bs..(i + 1) * bs].to_vec();
                     self.sector_data(lba + i as i64, &d);
                 }
-                return Ok(());
+                // A clean chunk ends the bad area.
+                self.bad_run = 0;
+                self.area_since = None;
+                self.jump = 0;
+                return Ok(end);
             }
             Got::Refused if n == 1 => {
                 let z = self.zone_of(lba);
                 self.zones[z].sectors += 1;
                 self.zones[z].skipped_sectors += 1;
-                return Ok(());
+                return Ok(end);
             }
             Got::Failed => {
                 let z = self.zone_of(lba);
                 self.zones[z].failed_reads += 1;
+                if self.area_since.is_none() {
+                    self.area_since = Some(self.clock.now());
+                }
+                if self.in_bad_area() {
+                    return Ok(self.skip_from(lba, end, range_end));
+                }
             }
             Got::Refused => {}
         }
-        if n == 1 && matches!(got, Got::Failed) {
+        let firsts: Vec<(i64, u32)> = if n == 1 && matches!(got, Got::Failed) {
             // The chunk was this sector: its first attempt has been made.
-            return self.single(lba, 1);
+            vec![(lba, 1)]
+        } else {
+            (lba..end).map(|l| (l, 0)).collect()
+        };
+        for (l, tried) in firsts {
+            if self.single(l, tried)? {
+                self.bad_run = 0;
+            } else {
+                self.bad_run += 1;
+            }
+            if l + 1 < end && self.in_bad_area() {
+                return Ok(self.skip_from(l + 1, end, range_end));
+            }
         }
-        for l in lba..lba + i64::from(n) {
-            self.single(l, 0)?;
-        }
-        Ok(())
+        Ok(end)
     }
 
     /// Reads one sector after its chunk failed; `tried` attempts were made.
-    fn single(&mut self, l: i64, tried: u32) -> Result<(), String> {
+    /// `false` when it stayed unreadable.
+    fn single(&mut self, l: i64, tried: u32) -> Result<bool, String> {
         let bs = self.read.bytes();
         let mut one = vec![0u8; bs];
         {
@@ -513,8 +610,8 @@ impl<T: Transport + ?Sized, C: Clock> Scanner<'_, T, C> {
                 self.zones[z].sectors += 1;
                 self.zones[z].unreadable_sectors += 1;
             }
+            Ok(done)
         }
-        Ok(())
     }
 }
 
@@ -549,11 +646,19 @@ fn sectors(n: u64) -> String {
 pub fn verdict(method: Method, t: &Total, slow: usize) -> Verdict {
     let pct = |n: u64| 100.0 * n as f64 / t.sectors.max(1) as f64;
     if t.unreadable_sectors > 0 {
+        let unscanned = if t.unscanned_sectors > 0 {
+            format!(
+                " ({} more inside the bad areas were skipped without reading)",
+                sectors(t.unscanned_sectors)
+            )
+        } else {
+            String::new()
+        };
         return Verdict {
             level: Level::Damaged,
             text: format!(
-                "damaged: {} could not be read. Copy the disc now (optical recover with several \
-                 drives); do not keep it as the only copy.",
+                "damaged: {} could not be read{unscanned}. Copy the disc now (optical recover \
+                 with several drives); do not keep it as the only copy.",
                 sectors(t.unreadable_sectors)
             ),
         };
@@ -711,6 +816,14 @@ pub fn scan<T: Transport + ?Sized, C: Clock>(
         starts,
         total_sectors,
         max_c2: 0,
+        skip: a.skip,
+        area_limit: (a.area_time_s > 0).then(|| Duration::from_secs(u64::from(a.area_time_s))),
+        bad_run: 0,
+        area_since: None,
+        jump: 0,
+        chunk_len: i64::from(chunk),
+        jump_max: ((total_sectors / 128) as i64)
+            .clamp(i64::from(chunk), 65_536.max(i64::from(chunk))),
     };
     let mut stopped = false;
     'outer: for [s, e] in &ranges {
@@ -721,8 +834,7 @@ pub fn scan<T: Transport + ?Sized, C: Clock>(
                 break 'outer;
             }
             let k = (chunk as i64).min(e - lba) as u32;
-            sc.chunk(lba, k)?;
-            lba += i64::from(k);
+            lba = sc.chunk(lba, k, *e)?;
         }
     }
     let one = one_x(media);
@@ -741,6 +853,7 @@ pub fn scan<T: Transport + ?Sized, C: Clock>(
         t.retried_sectors += z.retried_sectors;
         t.unreadable_sectors += z.unreadable_sectors;
         t.skipped_sectors += z.skipped_sectors;
+        t.unscanned_sectors += z.unscanned_sectors;
         t.seconds += z.seconds;
     }
     let readable = t.sectors - t.unreadable_sectors - t.skipped_sectors;
@@ -785,6 +898,19 @@ pub fn scan<T: Transport + ?Sized, C: Clock>(
             "{} sectors were refused as the wrong kind (ILLEGAL REQUEST); they are not counted \
              as damage",
             t.skipped_sectors
+        ));
+    }
+    if t.unscanned_sectors > 0 {
+        notes.push(format!(
+            "{} inside bad areas were skipped without reading (after {SKIP_AFTER} unreadable \
+             sectors in a row{}); they are not counted as unreadable. --no-skip reads every \
+             sector, which can take hours on a damaged disc",
+            sectors(t.unscanned_sectors),
+            if a.area_time_s > 0 {
+                format!(", or {} s in one bad area", a.area_time_s)
+            } else {
+                String::new()
+            }
         ));
     }
     if stopped {
@@ -855,6 +981,9 @@ pub fn render(device: &std::path::Path, q: &QualityReport) -> String {
     line(&mut o, "Failed reads", t.failed_reads);
     line(&mut o, "Read on a retry", t.retried_sectors);
     line(&mut o, "Unreadable", t.unreadable_sectors);
+    if t.unscanned_sectors > 0 {
+        line(&mut o, "Not scanned (bad areas)", t.unscanned_sectors);
+    }
     if t.skipped_sectors > 0 {
         line(&mut o, "Wrong kind (skipped)", t.skipped_sectors);
     }

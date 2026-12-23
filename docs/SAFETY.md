@@ -505,6 +505,44 @@ and long reads get interrupted.
   These are the same requests the file manager's eject and unmount buttons
   make. drivesalvage **never kills a process**; other programs that hold
   the drive are named so you can close them.
+- **The system's own probe of a new disc** is waited for, never released or
+  killed. udev runs blkid (the file system probe) and cdrom_id on every
+  inserted disc; on a damaged disc their reads can take minutes (the real CD
+  test saw 121 medium errors at up to 27 s each). Before a command takes the
+  drive (`optical read`, `audio rip`, `archive`, `burn --write`, the
+  service's jobs, the app's rip), drivesalvage looks in `/proc` for a udev
+  worker (`(udev-worker)`, or a child `systemd-udevd`), `blkid`, `cdrom_id`,
+  `ata_id` or `scsi_id` with the drive open (readable as root), a helper
+  naming the drive on its command line, or a udev worker while udev has
+  events queued (`/run/udev/queue`) and the drive has requests in flight
+  (`/sys/class/block/srN/inflight`). It then says "the system is still
+  reading the disc (udev probe), waiting" and waits up to
+  `DRIVESALVAGE_PROBE_WAIT` seconds (default 300; 0 does not wait), and
+  warns if the probe is still running after that. Nothing is sent to the
+  drive while it waits.
+- **Optional udev rule** (not installed by drivesalvage): keeps the
+  system's file system probe and the desktop off the discs in a drive kept
+  for recovery, matched by its INQUIRY vendor and model as the kernel shows
+  them (`cat /sys/class/block/srN/device/{vendor,model}`):
+
+  ```
+  # /etc/udev/rules.d/59-drivesalvage-recovery-drive.rules
+  SUBSYSTEM=="block", KERNEL=="sr[0-9]*", ATTRS{vendor}=="BUFFALO*", \
+    ATTRS{model}=="Optical Drive*", \
+    ENV{UDEV_DISABLE_PERSISTENT_STORAGE_RULES_FLAG}="1", ENV{UDISKS_IGNORE}="1"
+  ```
+
+  Load it with `sudo udevadm control --reload` (it applies to the next disc).
+  What it changes, for that drive only: the persistent-storage rules
+  (`60-persistent-storage.rules`, which run the blkid probe and create the
+  `/dev/disk/by-label`, `by-uuid` links) skip its discs, so no file system
+  probe reads a damaged disc; udisks ignores it, so the desktop neither
+  shows nor automounts its discs. cdrom_id still runs (it asks the drive
+  about the medium, without reading the data area). Data discs in that
+  drive then have to be mounted by hand. Check that your systemd version
+  honours the flag (`grep UDEV_DISABLE_PERSISTENT_STORAGE_RULES_FLAG
+  /usr/lib/udev/rules.d/60-persistent-storage.rules`); remove the file and
+  reload to undo it.
 - `burn --simulate --reload` opens and closes the tray with the kernel's
   cdrom driver (`CDROMEJECT`, `CDROMCLOSETRAY` ioctls, no MMC command) after
   a simulation, so the drive reads the disc afresh. It only runs when asked.
@@ -527,7 +565,10 @@ pointers) or READ (10), all already on the read-only allow-list, plus the
 identify commands of `optical identify`. It sends no MODE SELECT or SET
 speed command, so the drive keeps its own settings, and no vendor command:
 C1 counts, DVD PI/PO and BD LDC/BIS are therefore not available
-([QUALITY.md](QUALITY.md)).
+([QUALITY.md](QUALITY.md)). Inside bad areas it skips ahead after 4
+unreadable sectors in a row or `--area-time S` (default 60) per area, so a
+damaged band does not keep the drive grinding for hours; `--no-skip` reads
+every sector.
 
 ## SCSI disks and tapes
 

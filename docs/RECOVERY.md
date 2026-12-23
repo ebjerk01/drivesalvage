@@ -34,17 +34,25 @@ pass there for many hours before the rest of the disc was read once. So
 `optical read` and `optical recover` work like GNU ddrescue:
 
 1. **Sweep** (the first pass of a run): chunks are read in order; a chunk that
-   fails is not split but left untried, and the read jumps ahead. The jump
-   starts at the chunk size, doubles after each consecutive failed chunk (up
-   to `--skip-max`, by default 1/128 of the range, at most 65536 sectors) and
-   halves after each chunk that reads. The report and the map show the
-   jumped-over sectors as untried (`skipped_sectors` per pass).
+   fails is not split but left untried. The next reads are half the size,
+   down to 4 sectors, so periodic damage (a sanded ring: a couple of bad
+   sectors every 20) is read between the bad sectors instead of skipped
+   whole; reads double again after two chunks' worth of good sectors
+   (`smaller_reads` per pass counts the reads below the chunk size). Only
+   after three failures in a row at the smallest size does the read jump
+   ahead. The jump starts at the chunk size, doubles after each further
+   failure (up to `--skip-max`, by default 1/128 of the range, at most 65536
+   sectors) and halves after each read that works, so a solid bad area still
+   costs only a few reads. The report and the map show the jumped-over
+   sectors as untried (`skipped_sectors` per pass).
 2. **Fill** (the next passes; in the same pass when the run has only one):
    every untried gap is read inwards from both edges, from the left forwards
    and from the right backwards. Reads double after a success (up to the
    chunk size) and drop to single sectors after a failure; a bad sector is
-   recorded and the fill goes on from the other edge. Good sectors next to
-   good data come first, and each bad sector is met once.
+   recorded, and after 3 bad single sectors in a row the fill goes on from
+   the other edge (an edge with spread damage keeps reading the good sectors
+   between the bad ones instead of turning at each one). Good sectors next
+   to good data come first, and each bad sector is met once.
 3. **Retries**: only then are failed sectors read again (the retry part of
    each pass, as before).
 
@@ -58,7 +66,12 @@ Failed reads that take over 5 s are counted (`slow_failures`,
 `--allow-drive-state --drive-retries 1` (or 0) a bad sector fails fast, and
 the text summary suggests it. Fewer drive retries can also mean fewer
 recovered sectors: use them for the first passes over a damaged area, and
-let the last pass run at the drive's default.
+let the last pass run at the drive's default. `--sweep-drive-retries N` does
+that within each run: the sweep and fill reads use N, the retry reads use
+`--drive-retries` or the drive's own count (the count is switched with the
+same MODE SELECT before each part and restored at the end). On a sanded CD
+in the real test (docs/HWTEST.md) 40 sectors of fill took 65 s at the
+drive's default and 5.2 s with 0.
 
 ## Audio sectors: agreeing reads (`--agree N`)
 

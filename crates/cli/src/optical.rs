@@ -36,8 +36,8 @@
 //! closing the tray or locking the door on open.
 //!
 //! Opt-in only, with `--allow-drive-state`: the read speed (`--read-speed`,
-//! `--retry-speed`) and the page 01h Read Retry Count (`--drive-retries`) for
-//! the run, through the allow-listed drive-state commands (SET CD SPEED, SET
+//! `--retry-speed`) and the page 01h Read Retry Count (`--drive-retries`; or
+//! `--sweep-drive-retries` for the sweep and fill reads only) for the run, through the allow-listed drive-state commands (SET CD SPEED, SET
 //! STREAMING, MODE SELECT (10) with SP = 0) and restored afterwards on every
 //! path ([`drivestate`]). Implemented and tested against the virtual drive; not
 //! yet run on a real drive.
@@ -417,6 +417,11 @@ pub fn parse(args: &[String]) -> Result<Option<OpticalCmd>, String> {
                 let n: u32 = parse_num("--drive-retries", &value("--drive-retries")?)?;
                 drive_state.drive_retries =
                     Some(u8::try_from(n).map_err(|_| "--drive-retries must be 0 to 255")?);
+            }
+            "--sweep-drive-retries" if read => {
+                let n: u32 = parse_num("--sweep-drive-retries", &value("--sweep-drive-retries")?)?;
+                drive_state.sweep_retries =
+                    Some(u8::try_from(n).map_err(|_| "--sweep-drive-retries must be 0 to 255")?);
             }
             "--no-raw-fallback" if read => strategy.no_raw_fallback = switch("--no-raw-fallback")?,
             "--fua-retries" if read => strategy.retry.fua = switch("--fua-retries")?,
@@ -847,10 +852,22 @@ pub fn render_identify(device: &Path, r: &DriveReport) -> String {
     o
 }
 
+/// The USB `vvvv:pppp` of the bridge or enclosure in front of the device
+/// node `dev` (`/dev/sr0`, `/dev/sg1`), from sysfs; `None` when the device
+/// is not on USB or the node is not a real device.
+pub fn usb_id_of(dev: &Path) -> Option<String> {
+    let name = crate::scsidisk::node_name(dev)?;
+    crate::scsidisk::transport_path(Path::new("/sys"), &name)?
+        .usb
+        .map(|u| u.id.to_ascii_lowercase())
+        .filter(|u| u.len() == 9)
+}
+
 /// `optical identify` on any transport.
 pub fn identify_with<T: Transport + ?Sized>(dev: &mut T, a: &IdentifyArgs) -> Done {
     match probe::probe(dev) {
-        Ok(r) => {
+        Ok(mut r) => {
+            r.usb_id = usb_id_of(&a.device);
             let out = if a.json {
                 to_json(&IdentifyOut {
                     tool: TOOL,
@@ -1517,8 +1534,9 @@ fn render_read(a: &ReadArgs, r: &ReadReport, warnings: &[String], store_note: &s
                 reader::SLOW_FAILURE.as_secs(),
                 r.slowest_failure_ms as f64 / 1000.0,
                 if r.drive_state.is_none() {
-                    ". --allow-drive-state --drive-retries 1 makes bad sectors fail fast \
-                     (docs/RECOVERY.md)"
+                    ". --allow-drive-state --sweep-drive-retries 0 makes bad sectors fail \
+                     fast in the sweep and fill, and keeps the drive's retries for the retry \
+                     reads (docs/RECOVERY.md)"
                 } else {
                     ""
                 }
@@ -1596,6 +1614,20 @@ fn render_drive_state(o: &mut String, d: &DriveStateReport) {
     }
     if let Some(u) = &d.retry_speed {
         line(o, "Retry speed", speed_line(u, d.speed_before_kbps));
+    }
+    if let Some(n) = d.sweep_retry_count {
+        line(
+            o,
+            "Sweep/fill drive retries",
+            format!(
+                "{n}; the retry reads use {} ({} change(s) between them)",
+                d.retry_count_requested.map_or_else(
+                    || format!("the drive's own {}", d.retry_count_before.unwrap_or(0)),
+                    |r| r.to_string()
+                ),
+                d.retry_count_switches
+            ),
+        );
     }
     if let Some(n) = d.retry_count_requested {
         line(

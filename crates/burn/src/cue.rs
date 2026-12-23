@@ -14,7 +14,8 @@
 //! Cue sheet (MMC-3 5.29.2, Tables 280-294): 8-byte entries CTL/ADR, TNO,
 //! INDEX, DATA FORM, SCMS, MIN, SEC, FRAME; a Media Catalog Number first as
 //! two ADR 2 entries; then the lead-in; each track's ISRC as two ADR 3
-//! entries right before its position entries; index 00 and 01 entries; the
+//! entries right before its position entries; index 00, 01 and any further
+//! index entries (02-99, in order); the
 //! lead-out (TNO AAh) last. Times are absolute (00:02:00 is LBA 0), in
 //! binary. Binary rather than BCD is this implementation's reading of the
 //! standard and a hardware-validation item (docs/BURN.md).
@@ -107,6 +108,22 @@ pub fn layout(program: &Program, cdtext: bool) -> Result<SaoLayout, Error> {
         } else {
             0
         };
+        if t.indexes.len() > 98 {
+            return Err(Error::refused(format!(
+                "track {} has {} indexes after index 01; a track holds indexes up to 99",
+                t.number,
+                t.indexes.len()
+            )));
+        }
+        if t.indexes.first() == Some(&0)
+            || t.indexes.windows(2).any(|w| w[0] >= w[1])
+            || t.indexes.last().is_some_and(|&x| x >= t.blocks)
+        {
+            return Err(Error::refused(format!(
+                "track {}: indexes 02 and up must ascend inside the track, after index 01",
+                t.number
+            )));
+        }
         let start = pos + i64::from(pregap);
         let data_end = start + t.blocks as i64;
         spans.push(Span {
@@ -154,6 +171,20 @@ pub fn layout(program: &Program, cdtext: bool) -> Result<SaoLayout, Error> {
         }
         let [m, sec, f] = msf(s.start);
         cue.push([ctl | 1, s.number, 1, form(t.kind), scms, m, sec, f]);
+        // Indexes 02 and up, numbered in order.
+        for (k, &off) in t.indexes.iter().enumerate() {
+            let [m, sec, f] = msf(s.start + off as i64);
+            cue.push([
+                ctl | 1,
+                s.number,
+                k as u8 + 2,
+                form(t.kind),
+                scms,
+                m,
+                sec,
+                f,
+            ]);
+        }
     }
     let last_ctl = program.tracks[program.tracks.len() - 1].control() << 4;
     let [m, sec, f] = msf(leadout);

@@ -357,3 +357,100 @@ fn verdicts_and_slow_zones() {
     assert_eq!(slow_zones(&zones), vec![4]);
     assert!(slow_zones(&[z(None), z(Some(1.0))]).is_empty());
 }
+
+/// An audio CD with a solid bad block (100..300) and, after it, a stretch
+/// where every other sector fails (320..360).
+fn bad_block_drive() -> AudioDrive {
+    let spec = AudioCdSpec::simple(2, 120, 5);
+    let mut d = AudioDrive::with_medium(spec.medium().unwrap());
+    let never = |lba| Fault {
+        lba,
+        bytes: 0..40,
+        kind: FaultKind::Unreadable { reads: 1000 },
+    };
+    for lba in (100..300).chain((320..360).step_by(2)) {
+        d = d.with_fault(never(lba));
+    }
+    d
+}
+
+/// One second per call.
+struct Seconds(Duration);
+impl Clock for Seconds {
+    fn now(&mut self) -> Duration {
+        self.0 += Duration::from_secs(1);
+        self.0
+    }
+}
+
+#[test]
+fn bad_areas_are_skipped_after_a_few_unreadable_sectors() {
+    let reads = |t: &MockTransport| t.sent().iter().filter(|n| n.contains("READ CD")).count();
+    // Without skipping: every sector of the block, three attempts each.
+    let mut t = MockTransport::new().with_mmc(bad_block_drive());
+    let a = args(&["--range", "0..310", "--no-skip", "--area-time", "0"]);
+    let q = scan(&mut t, &a, None, &never, &mut Tick(Duration::ZERO)).unwrap();
+    assert_eq!(q.total.unreadable_sectors, 200);
+    assert_eq!(q.total.unscanned_sectors, 0);
+    let slow = reads(&t);
+    assert!(slow > 600, "{slow}");
+
+    // By default: four unreadable sectors, then the rest of the block is
+    // jumped over and reported as not scanned.
+    let mut t = MockTransport::new().with_mmc(bad_block_drive());
+    let a = args(&["--range", "0..310", "--area-time", "0"]);
+    let q = scan(&mut t, &a, None, &never, &mut Tick(Duration::ZERO)).unwrap();
+    allow_listed(&t);
+    let tot = &q.total;
+    assert!(
+        (SKIP_AFTER as u64..30).contains(&tot.unreadable_sectors),
+        "{tot:?}"
+    );
+    assert!(tot.unscanned_sectors > 150, "{tot:?}");
+    // Every sector is either scanned or not, and the good ones after the
+    // block are read.
+    assert_eq!(tot.sectors + tot.unscanned_sectors, 310, "{tot:?}");
+    assert!(tot.sectors >= 100 + 4, "{tot:?}");
+    let fast = reads(&t);
+    assert!(fast < 60, "{fast} reads");
+    assert_eq!(q.verdict.level, Level::Damaged);
+    assert!(
+        q.verdict.text.contains("skipped without reading"),
+        "{}",
+        q.verdict.text
+    );
+    assert!(
+        q.notes.iter().any(|n| n.contains("--no-skip")),
+        "{:?}",
+        q.notes
+    );
+    let text = render(std::path::Path::new("/dev/sr9"), &q);
+    assert!(text.contains("Not scanned (bad areas)"), "{text}");
+
+    // Spread damage never makes four in a row; the time limit ends it.
+    let a = args(&["--range", "310..390", "--area-time", "5"]);
+    let q = scan(
+        &mut MockTransport::new().with_mmc(bad_block_drive()),
+        &a,
+        None,
+        &never,
+        &mut Seconds(Duration::ZERO),
+    )
+    .unwrap();
+    assert!(q.total.unscanned_sectors > 0, "{:?}", q.total);
+    let a = args(&["--range", "310..390", "--area-time", "0"]);
+    let q = scan(
+        &mut MockTransport::new().with_mmc(bad_block_drive()),
+        &a,
+        None,
+        &never,
+        &mut Seconds(Duration::ZERO),
+    )
+    .unwrap();
+    assert_eq!(q.total.unscanned_sectors, 0, "{:?}", q.total);
+    assert_eq!(q.total.unreadable_sectors, 20);
+
+    let a = args(&["--area-time", "0", "--no-skip"]);
+    assert_eq!((a.area_time_s, a.skip), (0, false));
+    assert!(parse(&s(&["/dev/sr0", "--area-time", "x"])).is_err());
+}

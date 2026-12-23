@@ -89,7 +89,7 @@ Usage:
                        [--tracks LIST] [--accuraterip] [--data] [--force]
                        [--max-reads N] [--confirm N] [--trust-c2] [--no-c2]
                        [--chunk N] [--retries N] [--cache-defeat N]
-                       [--no-subchannel] [--no-cdtext] [--no-pregaps]
+                       [--verify-reads N] [--release-desktop] [--no-subchannel] [--no-cdtext] [--no-pregaps]
                        [--progress text|jsonl|none] [--timeout S] [--json]
     drivesalvage audio verify <DIR/NAME.json> [--accuraterip] [--json]
     drivesalvage audio names <DEVICE> | --toc TOC | --library LIB --disc ID ...
@@ -138,6 +138,23 @@ Options:
     --no-c2          Do not request C2 error pointers.
     --cache-defeat N Sectors read far away before each re-read round, to empty
                      the drive's cache (default 1024; 0 disables).
+    --verify-reads N N more full reads after the copy (0-8, default 0); a
+                     sector that reads differently is a suspect (paranoid:
+                     re-read and voted). Catches a drive that conceals an error
+                     differently from read to read; a drive that returns the
+                     same wrong audio every time needs AccurateRip or a second
+                     drive (audio compare). See docs/AUDIO.md.
+    --release-desktop
+                     Ask udisks and gvfs to let go of the drive first. Without
+                     it, a desktop holding the drive is only reported. Either
+                     way the rip waits while the system is still probing the
+                     disc (udev, blkid), up to DRIVESALVAGE_PROBE_WAIT seconds
+                     (default 300).
+
+Exit status: 0 when no error was found (status ok, or unverified: the drive
+database says this drive can conceal errors and AccurateRip did not confirm
+every track; the log and JSON carry a warning), 1 when tracks are suspicious
+or the rip stopped, 2 for usage errors.
 ";
 
 fn num<T: std::str::FromStr>(flag: &str, v: Option<&String>) -> Result<T, String> {
@@ -246,6 +263,9 @@ pub fn parse(args: &[String]) -> Result<Option<AudioCmd>, String> {
             "--cache-defeat" if rip_only => {
                 rip.cache_defeat = num("--cache-defeat", value().as_ref())?
             }
+            "--verify-reads" if rip_only => {
+                rip.verify_reads = num("--verify-reads", value().as_ref())?
+            }
             "--progress" if rip_only => {
                 progress = match value().as_deref() {
                     Some("text") => Progress::Text,
@@ -336,6 +356,7 @@ pub fn run(args: &[String]) -> Done {
         return crate::audio_compare::run(&args[1..]);
     }
     let (plain, _) = crate::audio_names::take_names_flag(args);
+    let (plain, _) = crate::desktop::take_flag(&plain);
     if matches!(parse(&plain), Ok(Some(AudioCmd::Rip(_)))) {
         #[cfg(target_os = "linux")]
         let _ = drivesalvage_transport::linux::catch_sigint();
@@ -358,10 +379,12 @@ pub fn run_with(args: &[String], stop: &dyn Fn() -> bool, live: &mut dyn Write) 
         return crate::audio_compare::run(&args[1..]);
     }
     let (args, names) = crate::audio_names::take_names_flag(args);
+    let (args, release) = crate::desktop::take_flag(&args);
     match parse(&args) {
         Ok(None) => Done::ok(HELP.into()),
         Ok(Some(AudioCmd::Info(a))) => device(&a.device, a.timeout_s, |d| info_with(d, &a)),
         Ok(Some(AudioCmd::Rip(a))) => {
+            crate::desktop::check_devices(std::slice::from_ref(&a.device), release);
             let d = device(&a.device, a.timeout_s, |d| {
                 rip_with(d, &a, stop, online_fetch(a.accuraterip).as_deref(), live)
             });
@@ -390,12 +413,40 @@ pub fn run_with(args: &[String], stop: &dyn Fn() -> bool, live: &mut dyn Write) 
 /// The read offset the drive database (`crates/diag`, seed data from public
 /// sources) gives for this drive: (offset, drive name).
 pub fn db_offset(drive: &DriveInfo) -> Option<(i32, String)> {
-    use drivesalvage_diag::glob;
-    drivesalvage_diag::Db::builtin()
-        .optical_drives
-        .iter()
-        .find(|d| glob::any(&d.vendor, &drive.vendor) && glob::any(&d.product, &drive.product))
-        .and_then(|d| d.read_offset.map(|o| (o, d.name.clone())))
+    db_drive(drive, None).and_then(|d| d.read_offset.map(|o| (o, d.name)))
+}
+
+/// What the drive database knows about a drive, for ripping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbDrive {
+    pub id: String,
+    pub name: String,
+    pub read_offset: Option<i32>,
+    pub c2_unreliable: bool,
+    /// How the entry was matched (own INQUIRY, enclosure USB ID or INQUIRY).
+    pub matched_by: String,
+    /// Matched only by an enclosure's generic INQUIRY strings, which other
+    /// enclosures report with other drives inside.
+    pub guess: bool,
+}
+
+/// The drive database entry for `drive`, by its INQUIRY or by the USB ID of
+/// its enclosure (`usb_id`, from sysfs; see `optical::usb_id_of`).
+pub fn db_drive(drive: &DriveInfo, usb_id: Option<&str>) -> Option<DbDrive> {
+    let m = drivesalvage_diag::engine::optical_drive_match(
+        &drive.vendor,
+        &drive.product,
+        usb_id,
+        drivesalvage_diag::Db::builtin(),
+    )?;
+    Some(DbDrive {
+        id: m.drive.id.clone(),
+        name: m.drive.name.clone(),
+        read_offset: m.drive.read_offset,
+        c2_unreliable: m.drive.c2_unreliable,
+        matched_by: m.describe(),
+        guess: m.is_guess(),
+    })
 }
 
 fn sigint() -> bool {
@@ -632,6 +683,9 @@ fn render_rip(dir: &Path, r: &RipResult) -> String {
         let _ = writeln!(o, "Cue       {c}");
     }
     let _ = writeln!(o, "Log       {} and {}", r.log, r.report);
+    for w in &r.warnings {
+        let _ = writeln!(o, "WARNING: {w}");
+    }
     if let Some(e) = &r.accuraterip.error {
         let _ = writeln!(o, "AccurateRip lookup failed: {e}");
     } else if r.accuraterip.looked_up && !r.accuraterip.found {
@@ -645,6 +699,8 @@ fn render_rip(dir: &Path, r: &RipResult) -> String {
         "{} in {}",
         match r.status.as_str() {
             "ok" => "Ripped with no errors detected".to_string(),
+            "unverified" =>
+                "Ripped with no errors detected, but NOT VERIFIED (see the warning)".to_string(),
             "stopped" => "Stopped; nothing was kept".to_string(),
             _ => "Ripped WITH ERRORS (see the suspicious tracks and the log)".to_string(),
         },
@@ -732,10 +788,16 @@ pub fn rip_with<T: Transport + ?Sized>(
     fetch: Option<&FetchFn>,
     live: &mut dyn Write,
 ) -> Done {
-    let drive = match drive_info(dev) {
+    let mut drive = match drive_info(dev) {
         Ok(d) => d,
         Err(e) => return Done::fail(e),
     };
+    let usb = crate::optical::usb_id_of(&a.device);
+    let db = db_drive(&drive, usb.as_deref());
+    if let Some(d) = &db {
+        drive.c2_unreliable = d.c2_unreliable;
+        drive.db_entry = Some(d.matched_by.clone());
+    }
     let info = match read_disc(dev, a.disc) {
         Ok(d) => d,
         Err(e) => return Done::fail(e),
@@ -743,7 +805,19 @@ pub fn rip_with<T: Transport + ?Sized>(
     let mut out = a.out.clone();
     let mut notes = Vec::new();
     let mut ropts = a.rip.clone();
-    match (a.offset, db_offset(&drive)) {
+    let db_off = db
+        .as_ref()
+        .and_then(|d| d.read_offset.map(|o| (o, d.name.clone())));
+    match (a.offset, db_off) {
+        (OffsetArg::Auto, Some((o, name))) if db.as_ref().is_some_and(|d| d.guess) => {
+            return Done::fail(format!(
+                "--offset auto: {} was matched only by its enclosure's INQUIRY ({}), which \
+                 other enclosures report with other drives inside; give --offset N ({name} \
+                 is {o:+})",
+                drive.name(),
+                db.as_ref().map_or("", |d| d.matched_by.as_str())
+            ))
+        }
         (OffsetArg::Auto, Some((o, name))) => {
             ropts.offset = o;
             notes.push(format!(
@@ -804,7 +878,8 @@ pub fn rip_with<T: Transport + ?Sized>(
     };
     r.notes.extend(notes);
     let code = match r.status.as_str() {
-        "ok" => 0,
+        // Unverified: no error found; the warning is in the log and JSON.
+        "ok" | "unverified" => 0,
         _ => 1,
     };
     let o = RipOut {
@@ -1040,5 +1115,91 @@ mod tests {
         let d = rip_with(&mut t, &r, &|| false, None, &mut Vec::new());
         assert_eq!(d.code, 1);
         assert!(d.err.contains("exists"), "{}", d.err);
+    }
+
+    /// Answers INQUIRY with another vendor and product (an enclosure's).
+    struct Inq<D: drivesalvage_transport::mock::MmcDevice>(D, &'static str, &'static str);
+
+    impl<D: drivesalvage_transport::mock::MmcDevice> drivesalvage_transport::mock::MmcDevice
+        for Inq<D>
+    {
+        fn execute(
+            &mut self,
+            cdb: &[u8],
+            buf: &mut [u8],
+        ) -> drivesalvage_transport::mock::MmcReply {
+            let r = self.0.execute(cdb, buf);
+            if cdb[0] == 0x12 && cdb[1] & 1 == 0 && buf.len() >= 32 {
+                buf[8..16].copy_from_slice(format!("{:<8}", self.1).as_bytes());
+                buf[16..32].copy_from_slice(format!("{:<16}", self.2).as_bytes());
+            }
+            r
+        }
+
+        fn execute_out(
+            &mut self,
+            cdb: &[u8],
+            data: &[u8],
+        ) -> drivesalvage_transport::mock::MmcReply {
+            self.0.execute_out(cdb, data)
+        }
+    }
+
+    #[test]
+    fn a_drive_that_conceals_errors_rips_unverified_with_a_warning() {
+        let s = AudioCdSpec::simple(2, 120, 9);
+        let d = AudioDrive::with_medium(s.medium().unwrap()).with_offset(103);
+        // The Buffalo enclosure's generic INQUIRY; no sysfs USB ID for /dev/x.
+        let mut t = MockTransport::new().with_mmc(Inq(d, "BUFFALO", "Optical Drive"));
+        let tmp = TempDir::new("audio-c2u");
+        let dir = tmp.path().display().to_string();
+        let Some(AudioCmd::Rip(r)) =
+            parse(&args(&["rip", "/dev/x", "-o", &dir, "--offset", "auto"])).unwrap()
+        else {
+            panic!()
+        };
+        // A guess by the INQUIRY alone: auto is refused, naming the value.
+        let d = rip_with(&mut t, &r, &|| false, None, &mut Vec::new());
+        assert_eq!(d.code, 1);
+        assert!(
+            d.err.contains("other enclosures") && d.err.contains("+103"),
+            "{}",
+            d.err
+        );
+        let Some(AudioCmd::Rip(r)) = parse(&args(&[
+            "rip",
+            "/dev/x",
+            "-o",
+            &dir,
+            "--offset",
+            "103",
+            "--json",
+            "--verify-reads",
+            "1",
+        ]))
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(r.rip.verify_reads, 1);
+        let d = rip_with(&mut t, &r, &|| false, None, &mut Vec::new());
+        assert_eq!(d.code, 0, "{}", d.err);
+        let v: serde_json::Value = serde_json::from_str(&d.out).unwrap();
+        assert_eq!(v["result"]["status"], "unverified");
+        assert!(v["result"]["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("audio compare"));
+        assert_eq!(v["result"]["drive"]["c2_unreliable"], true);
+        assert!(v["result"]["drive"]["db_entry"]
+            .as_str()
+            .unwrap()
+            .contains("panasonic-uj272"));
+        assert_eq!(v["result"]["read"]["verify_passes"], 1);
+        let log = std::fs::read_to_string(tmp.join("disc.log")).unwrap();
+        assert!(
+            log.starts_with("drivesalvage") && log.contains("WARNING:"),
+            "{log}"
+        );
+        assert!(parse(&args(&["rip", "/dev/x", "-o", "o", "--verify-reads", "9"])).is_err());
     }
 }

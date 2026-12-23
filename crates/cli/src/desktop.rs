@@ -12,11 +12,28 @@
 //! `udisksctl` when that is missing) and gvfs's `gio mount -u cdda://srN/`.
 //! Nothing is ever killed.
 //!
+//! The system's own probe of a new disc is waited for, not released: udev
+//! runs blkid (the file system probe) and cdrom_id on every inserted disc,
+//! and on a damaged disc their reads can take minutes. [`system_probe`]
+//! finds a udev worker (`(udev-worker)`, or a child `systemd-udevd` on older
+//! systems), `blkid`, `cdrom_id`, `ata_id` or `scsi_id` that has the drive
+//! open (when its files can be read, that is, as root); a helper naming the
+//! drive on its command line; or a udev worker while udev has events queued
+//! (`/run/udev/queue`) and the drive has requests in flight
+//! (`/sys/class/block/NAME/inflight`). [`claim`] then says "the system is
+//! still reading the disc (udev probe), waiting" and waits up to
+//! `DRIVESALVAGE_PROBE_WAIT` seconds (default 300). docs/SAFETY.md shows an
+//! optional udev rule that keeps blkid off recovery drives.
+//!
 //! Provenance: original code. Linux proc(5) (`mountinfo` fields, `fd`
 //! links); the udisks2 D-Bus API reference
 //! (org.freedesktop.UDisks2.Filesystem.Unmount, object paths
 //! /org/freedesktop/UDisks2/block_devices/NAME); the gio(1) manual (`gio
 //! mount -u`); the gvfs cdda backend's `cdda://` URI as the desktop shows it.
+//! The udev probe: udev(7) and systemd-udevd.service(8) (workers, the
+//! builtin blkid, the /run/udev/queue flag that `udevadm settle` waits on);
+//! the kernel's block sysfs `inflight` file (Documentation/ABI/stable/
+//! sysfs-block); proc(5) `stat` (the parent pid) and `cmdline`.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -36,7 +53,26 @@ impl Holder {
     pub fn is_gvfs_cdda(&self) -> bool {
         self.command.starts_with("gvfsd-cdda")
     }
+
+    /// The system's disc probe: a udev worker or a helper it runs.
+    pub fn is_system_probe(&self) -> bool {
+        PROBE_HELPERS.contains(&self.command.as_str()) || is_udev_worker_name(&self.command)
+    }
 }
+
+/// Programs udev runs on a new disc.
+const PROBE_HELPERS: [&str; 4] = ["blkid", "cdrom_id", "ata_id", "scsi_id"];
+
+fn is_udev_worker_name(comm: &str) -> bool {
+    comm == "(udev-worker)" || comm == "systemd-udevd"
+}
+
+/// What [`claim`] says while it waits for the system's probe.
+pub const PROBE_MESSAGE: &str = "the system is still reading the disc (udev probe), waiting";
+
+/// Default longest wait for the probe, in seconds
+/// (`DRIVESALVAGE_PROBE_WAIT` changes it; 0 does not wait).
+pub const DEFAULT_PROBE_WAIT: u64 = 300;
 
 /// A file system from the disc, mounted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -163,6 +199,201 @@ pub fn holders_of(proc: &Path, device: &Path, own_pid: u32) -> Vec<Holder> {
     out
 }
 
+/// The parent pid in a `/proc/PID/stat` line.
+fn parent_pid(stat: &str) -> Option<u32> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Whether a sysfs `inflight` file shows requests in flight.
+fn busy(inflight: &str) -> bool {
+    inflight
+        .split_whitespace()
+        .any(|n| n.parse::<u64>().is_ok_and(|n| n > 0))
+}
+
+/// The system's probe holding `device`, under `proc` (normally `/proc`),
+/// `sys_block` (`/sys/class/block`) and with `udev_queue` (`/run/udev/queue`)
+/// as udev's flag for queued events. See the module docs for the rules.
+pub fn probes_of(
+    proc: &Path,
+    sys_block: &Path,
+    udev_queue: &Path,
+    device: &Path,
+    own_pid: u32,
+) -> Vec<Holder> {
+    let target = std::fs::canonicalize(device).unwrap_or_else(|_| device.to_path_buf());
+    let name = kernel_name(device);
+    let in_flight =
+        std::fs::read_to_string(sys_block.join(&name).join("inflight")).is_ok_and(|s| busy(&s));
+    let queued = udev_queue.exists();
+    let mut out = Vec::new();
+    let Ok(dir) = std::fs::read_dir(proc) else {
+        return out;
+    };
+    for e in dir.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid == own_pid {
+            continue;
+        }
+        let Ok(comm) = std::fs::read_to_string(e.path().join("comm")) else {
+            continue;
+        };
+        let command = comm.trim().to_string();
+        let helper = PROBE_HELPERS.contains(&command.as_str());
+        let worker = command == "(udev-worker)"
+            || (command == "systemd-udevd"
+                && std::fs::read_to_string(e.path().join("stat"))
+                    .ok()
+                    .and_then(|s| parent_pid(&s))
+                    .is_some_and(|pp| pp > 1));
+        if !helper && !worker {
+            continue;
+        }
+        // By its open files, when they can be read (as root).
+        if let Ok(fds) = std::fs::read_dir(e.path().join("fd")) {
+            if fds
+                .flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|l| l == target || l == device))
+            {
+                out.push(Holder { pid, command });
+            }
+            continue;
+        }
+        // A helper naming the drive on its command line.
+        let names_it = std::fs::read(e.path().join("cmdline")).is_ok_and(|c| {
+            c.split(|&b| b == 0).any(|a| {
+                let a = Path::new(std::str::from_utf8(a).unwrap_or(""));
+                a == device || a == target || (!name.is_empty() && a.ends_with(&name))
+            })
+        });
+        if (helper && names_it) || (worker && queued && in_flight) {
+            out.push(Holder { pid, command });
+        }
+    }
+    out.sort_by_key(|h| h.pid);
+    out
+}
+
+/// The system's probe holding `device` on this system.
+pub fn system_probe(device: &Path) -> Vec<Holder> {
+    probes_of(
+        Path::new("/proc"),
+        Path::new("/sys/class/block"),
+        Path::new("/run/udev/queue"),
+        device,
+        std::process::id(),
+    )
+}
+
+/// How the wait for the system's probe ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeWaited {
+    /// No probe was running.
+    Nothing,
+    /// It finished after about this many seconds.
+    Finished(u64),
+    /// Still running at the time limit.
+    TimedOut(Vec<Holder>),
+    /// The caller stopped the wait.
+    Stopped,
+}
+
+/// The longest wait for the probe: `DRIVESALVAGE_PROBE_WAIT` seconds, or
+/// [`DEFAULT_PROBE_WAIT`].
+pub fn probe_wait_limit() -> std::time::Duration {
+    let s = std::env::var("DRIVESALVAGE_PROBE_WAIT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_PROBE_WAIT);
+    std::time::Duration::from_secs(s)
+}
+
+/// Waits while `probe` finds the system's probe on `device`, up to `limit`,
+/// looking every `poll`; says [`PROBE_MESSAGE`] through `note` once when it
+/// starts waiting. Never stops or kills the probe.
+pub fn wait_for_probe_with(
+    device: &Path,
+    limit: std::time::Duration,
+    poll: std::time::Duration,
+    probe: &mut dyn FnMut(&Path) -> Vec<Holder>,
+    sleep: &mut dyn FnMut(std::time::Duration),
+    note: &mut dyn FnMut(&str),
+    stop: &dyn Fn() -> bool,
+) -> ProbeWaited {
+    let mut found = probe(device);
+    if found.is_empty() {
+        return ProbeWaited::Nothing;
+    }
+    let who: Vec<String> = found
+        .iter()
+        .map(|h| format!("{} pid {}", h.command, h.pid))
+        .collect();
+    note(&format!(
+        "{}: {PROBE_MESSAGE} for up to {} s ({}; drivesalvage never stops it)",
+        device.display(),
+        limit.as_secs(),
+        who.join(", ")
+    ));
+    let mut waited = std::time::Duration::ZERO;
+    while !found.is_empty() {
+        if stop() {
+            return ProbeWaited::Stopped;
+        }
+        if waited >= limit {
+            return ProbeWaited::TimedOut(found);
+        }
+        let step = poll
+            .min(limit - waited)
+            .max(std::time::Duration::from_millis(1));
+        sleep(step);
+        waited += step;
+        found = probe(device);
+    }
+    note(&format!(
+        "{}: the system's probe finished after {} s",
+        device.display(),
+        waited.as_secs()
+    ));
+    ProbeWaited::Finished(waited.as_secs())
+}
+
+/// [`wait_for_probe_with`] on this system: polls twice a second, up to
+/// [`probe_wait_limit`].
+pub fn wait_for_probe(
+    device: &Path,
+    note: &mut dyn FnMut(&str),
+    stop: &dyn Fn() -> bool,
+) -> ProbeWaited {
+    wait_for_probe_with(
+        device,
+        probe_wait_limit(),
+        std::time::Duration::from_millis(500),
+        &mut system_probe,
+        &mut std::thread::sleep,
+        note,
+        stop,
+    )
+}
+
+/// The message for a probe still running at the time limit.
+pub fn probe_timeout_message(device: &Path, h: &[Holder]) -> String {
+    let who: Vec<String> = h
+        .iter()
+        .map(|h| format!("{} pid {}", h.command, h.pid))
+        .collect();
+    format!(
+        "the system is still reading the disc in {} (udev probe: {}); reads now compete with \
+         it and can fail or stall. Wait for it to finish (a damaged disc can keep it busy for \
+         minutes), set DRIVESALVAGE_PROBE_WAIT=SECONDS for a longer wait, or see docs/SAFETY.md \
+         for a udev rule that keeps blkid off recovery drives",
+        device.display(),
+        who.join(", ")
+    )
+}
+
 /// What holds `device` on this system.
 pub fn scan(device: &Path) -> DesktopUse {
     let mut u = DesktopUse::default();
@@ -175,7 +406,11 @@ pub fn scan(device: &Path) -> DesktopUse {
                 u.mounts = mounts_of(&t, ma, mi);
             }
         }
-        u.holders = holders_of(Path::new("/proc"), device, std::process::id());
+        // The system's probe is waited for (wait_for_probe), not released.
+        u.holders = holders_of(Path::new("/proc"), device, std::process::id())
+            .into_iter()
+            .filter(|h| !h.is_system_probe())
+            .collect();
     }
     u
 }
@@ -295,6 +530,9 @@ pub struct Claim {
     /// What still holds the drive, as a message naming it; `None` when the
     /// drive is free.
     pub still_used: Option<String>,
+    /// The wait for the system's probe, one line each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub probe: Vec<String>,
 }
 
 impl Claim {
@@ -304,11 +542,26 @@ impl Claim {
 }
 
 /// Before a caller takes `device` (a command, or the background service
-/// before it starts a job on a drive): is the desktop using it? With
-/// `release_it`, asks udisks and gvfs to let go first and looks again.
-/// Never kills anything and never opens the drive.
+/// before it starts a job on a drive): waits for the system's probe of the
+/// disc, then: is the desktop using it? With `release_it`, asks udisks and
+/// gvfs to let go first and looks again. Never kills anything and never
+/// opens the drive.
 pub fn claim(device: &Path, release_it: bool) -> Claim {
-    claim_with(
+    claim_noting(device, release_it, &mut |_| {})
+}
+
+/// [`claim`], saying what it waits for through `note` as it happens.
+pub fn claim_noting(device: &Path, release_it: bool, note: &mut dyn FnMut(&str)) -> Claim {
+    let mut lines = Vec::new();
+    let waited = wait_for_probe(
+        device,
+        &mut |m| {
+            note(m);
+            lines.push(m.to_string());
+        },
+        &|| false,
+    );
+    let mut c = claim_with(
         device,
         release_it,
         &mut scan,
@@ -316,7 +569,16 @@ pub fn claim(device: &Path, release_it: bool) -> Claim {
         // udisks and gvfs answer at once; the kernel may need a moment to
         // close the device.
         std::time::Duration::from_millis(500),
-    )
+    );
+    c.probe = lines;
+    if let ProbeWaited::TimedOut(h) = waited {
+        let m = probe_timeout_message(device, &h);
+        c.still_used = Some(match c.still_used.take() {
+            Some(other) => format!("{m}; {other}"),
+            None => m,
+        });
+    }
+    c
 }
 
 /// [`claim`] with its scan, its helper programs and its settle time given.
@@ -335,6 +597,7 @@ pub fn claim_with(
         return Claim {
             released: Vec::new(),
             still_used: Some(u.message(device)),
+            probe: Vec::new(),
         };
     }
     let released = release(device, &u, run);
@@ -343,6 +606,7 @@ pub fn claim_with(
     Claim {
         released,
         still_used: (!after.is_empty()).then(|| format!("still in use: {}", after.message(device))),
+        probe: Vec::new(),
     }
 }
 
@@ -350,7 +614,7 @@ pub fn claim_with(
 /// with `release` asks the desktop to let go and reports what remains.
 pub fn check_devices(devices: &[PathBuf], release_it: bool) {
     for d in devices {
-        let c = claim(d, release_it);
+        let c = claim_noting(d, release_it, &mut |m| eprintln!("{m}"));
         for line in &c.released {
             eprintln!("release-desktop: {line}");
         }
@@ -413,6 +677,153 @@ mod tests {
                 command: "gvfsd-cdda".into()
             }]
         );
+    }
+
+    #[test]
+    fn the_system_probe_is_found_and_waited_for() {
+        let dir = crate::testutil::TempDir::new("desktop-probe");
+        let dev = dir.path().join("sr0");
+        std::fs::write(&dev, b"").unwrap();
+        let proc = dir.path().join("proc");
+        let p = |pid: &str, comm: &str, ppid: u32, cmdline: &[&str], fd: Option<&Path>| {
+            let d = proc.join(pid);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("comm"), format!("{comm}\n")).unwrap();
+            std::fs::write(d.join("stat"), format!("{pid} ({comm}) S {ppid} 1 1 0 -1")).unwrap();
+            std::fs::write(d.join("cmdline"), cmdline.join("\0")).unwrap();
+            if let Some(t) = fd {
+                std::fs::create_dir_all(d.join("fd")).unwrap();
+                std::os::unix::fs::symlink(t, d.join("fd/4")).unwrap();
+            }
+        };
+        let other = dir.path().join("sr1");
+        // blkid naming the drive; cdrom_id naming another; the udev daemon
+        // itself; a worker whose files cannot be read; a worker (readable,
+        // as root) holding the drive; a player holding it (not a probe).
+        p(
+            "10",
+            "blkid",
+            50,
+            &["/sbin/blkid", "-p", dev.to_str().unwrap()],
+            None,
+        );
+        p(
+            "11",
+            "cdrom_id",
+            50,
+            &["cdrom_id", other.to_str().unwrap()],
+            None,
+        );
+        p(
+            "50",
+            "systemd-udevd",
+            1,
+            &["/lib/systemd/systemd-udevd"],
+            None,
+        );
+        p("51", "(udev-worker)", 50, &["(udev-worker)"], None);
+        p(
+            "52",
+            "systemd-udevd",
+            50,
+            &["/lib/systemd/systemd-udevd"],
+            Some(&dev),
+        );
+        p("60", "vlc", 1, &["vlc"], Some(&dev));
+        let sys = dir.path().join("sys");
+        std::fs::create_dir_all(sys.join("sr0")).unwrap();
+        std::fs::write(sys.join("sr0/inflight"), "       0        0\n").unwrap();
+        let queue = dir.path().join("queue");
+        let pids = |v: Vec<Holder>| v.iter().map(|h| h.pid).collect::<Vec<_>>();
+        // No events queued, nothing in flight: the worker 51 is not counted.
+        assert_eq!(pids(probes_of(&proc, &sys, &queue, &dev, 1)), vec![10, 52]);
+        // Events queued and a read in flight: it is.
+        std::fs::write(&queue, b"").unwrap();
+        std::fs::write(sys.join("sr0/inflight"), "       1        0\n").unwrap();
+        assert_eq!(
+            pids(probes_of(&proc, &sys, &queue, &dev, 1)),
+            vec![10, 51, 52]
+        );
+        assert!(Holder {
+            pid: 1,
+            command: "(udev-worker)".into()
+        }
+        .is_system_probe());
+        assert!(!Holder {
+            pid: 1,
+            command: "vlc".into()
+        }
+        .is_system_probe());
+        assert_eq!(parent_pid("7 (a (b) c) S 42 7 7"), Some(42));
+
+        // Waiting: a probe that ends after three looks.
+        let probe = vec![Holder {
+            pid: 51,
+            command: "(udev-worker)".into(),
+        }];
+        let sec = std::time::Duration::from_secs(1);
+        let mut looks = 0;
+        let mut notes = Vec::new();
+        let mut slept = std::time::Duration::ZERO;
+        let w = wait_for_probe_with(
+            &dev,
+            10 * sec,
+            sec,
+            &mut |_| {
+                looks += 1;
+                if looks < 3 {
+                    probe.clone()
+                } else {
+                    Vec::new()
+                }
+            },
+            &mut |d| slept += d,
+            &mut |m| notes.push(m.to_string()),
+            &|| false,
+        );
+        assert_eq!(w, ProbeWaited::Finished(2));
+        assert_eq!(slept, 2 * sec);
+        assert!(notes[0].contains(PROBE_MESSAGE), "{notes:?}");
+        assert!(notes[0].contains("never stops it"), "{notes:?}");
+        // One that does not end: the time limit.
+        let w = wait_for_probe_with(
+            &dev,
+            3 * sec,
+            sec,
+            &mut |_| probe.clone(),
+            &mut |_| {},
+            &mut |_| {},
+            &|| false,
+        );
+        assert_eq!(w, ProbeWaited::TimedOut(probe.clone()));
+        let m = probe_timeout_message(&dev, &probe);
+        assert!(
+            m.contains("udev probe") && m.contains("DRIVESALVAGE_PROBE_WAIT"),
+            "{m}"
+        );
+        // Nothing running: no wait, no note.
+        let mut notes = 0;
+        let w = wait_for_probe_with(
+            &dev,
+            3 * sec,
+            sec,
+            &mut |_| Vec::new(),
+            &mut |_| panic!("no sleep"),
+            &mut |_| notes += 1,
+            &|| false,
+        );
+        assert_eq!((w, notes), (ProbeWaited::Nothing, 0));
+        // Stopped.
+        let w = wait_for_probe_with(
+            &dev,
+            3 * sec,
+            sec,
+            &mut |_| probe.clone(),
+            &mut |_| {},
+            &mut |_| {},
+            &|| true,
+        );
+        assert_eq!(w, ProbeWaited::Stopped);
     }
 
     #[derive(Default)]

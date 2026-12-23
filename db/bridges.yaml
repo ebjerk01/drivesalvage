@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: CC0-1.0
+# USB bridges and enclosures in front of drives: how commands, errors and
+# timeouts pass through them. Matched by the USB ID that sysfs reports for
+# the device's USB parent. No serial numbers. (2026-12-23)
+schema: 1
+
+usb_bridges:
+  - id: jmicron-jm20337
+    name: JMicron JM20337 USB 2.0 to SATA/PATA bridge
+    usb_ids: ["152d:2338"]
+    chip: JMicron JM20337
+    usb_speed: USB 2.0 (480 Mbit/s)
+    sat: true
+    error_hang_seconds: 30
+    resets_on_timeout: true
+    notes:
+      - SCSI / ATA Translation works through it - ATA IDENTIFY DEVICE and SMART through ATA PASS-THROUGH (identify --type scsi shows the path "scsi+sat").
+      - Reads run at about 45 MB/s (USB 2.0).
+      - A read of an unreadable sector holds the bridge for about 30 seconds; the kernel's command timeout then resets the USB device, which can re-enumerate under a new node. Image failing disks behind it with short timeouts and a mapfile, or connect them directly.
+    seed: false
+    confidence: medium
+    sources:
+      - url: http://www.linux-usb.org/usb.ids
+        title: "The USB ID repository: 152d JMicron Technology Corp., 2338 JM20337 Hi-Speed USB to SATA & PATA Combo Bridge"
+        kind: registry
+        accessed: 2026-12-23
+      - url: docs/HWTEST.md#real-cd-test-2026-12-22
+        title: "drivesalvage hardware test: an SSD behind a JM20337 bridge"
+        kind: observation
+        accessed: 2026-12-23
+        note: our own adapter; SAT, speed and the timeout and reset measured there
+
+  - id: buffalo-brxl-pt6u2v
+    name: Buffalo BRXL-PT6U2V USB 2.0 Blu-ray enclosure
+    usb_ids: ["0411:028e"]
+    usb_speed: USB 2.0 (480 Mbit/s)
+    short_transfer_on_error: true
+    c2_single_sector_short: true
+    notes:
+      - The bridge chip inside is not identified. The enclosure seen held a Panasonic (MATSHITA) BD-MLT UJ272 and reported INQUIRY "BUFFALO" / "Optical Drive" / 1.00 in place of the drive's own.
+      - Unreadable sectors came back as GOOD status with 598 of 2646 bytes (a short transfer) instead of a MEDIUM ERROR; the reader counts such a read as failed.
+      - Every one-sector READ CD with C2 error flags (2646 bytes) was cut short, also on good sectors, while two sectors, no C2, or C2 with the block error byte (2648 bytes) read fine; the reader switches to the 2648-byte layout by itself.
+    seed: false
+    confidence: medium
+    sources:
+      - url: docs/HWTEST.md#real-cd-test-2026-12-22
+        title: "drivesalvage hardware test: a damaged CD-R read through a Buffalo BRXL-PT6U2V"
+        kind: observation
+        accessed: 2026-12-23
+        note: our own enclosure (2026-12-22)

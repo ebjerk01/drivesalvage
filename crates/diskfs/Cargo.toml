@@ -1,6 +1,6 @@
 [package]
 name = "drivesalvage-diskfs"
-description = "Damage-aware readers for disk file systems (FAT, exFAT, NTFS, ext2/3/4) and partition tables, with deleted-file recovery (drivesalvage)"
+description = "Damage-aware readers for disk file systems (FAT, exFAT, NTFS, ext2/3/4, btrfs, XFS, HFS/HFS+, APFS) and partition tables, with deleted-file recovery (drivesalvage)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,13 @@ lz4_flex = { version = "0.11", default-features = false, features = ["safe-decod
 lzma-rs = "0.3"
 # MIT OR Apache-2.0 (miniz_oxide backend, pure Rust; DEFLATE clusters).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# MIT OR Apache-2.0 (RustCrypto): btrfs sha256 and blake2b checksums.
+sha2 = "0.10"
+blake2 = "0.10"
+# MIT OR Zlib OR Apache-2.0 (pure Rust): btrfs zlib extents.
+miniz_oxide = "0.8"
+# MIT (pure Rust): btrfs zstd extents.
+ruzstd = "0.9.1"
 
 [dev-dependencies]
 # MIT OR Apache-2.0

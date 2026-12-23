@@ -28,6 +28,15 @@ nothing to the disc.
   `--retries N` more attempts (default 2). *Failed reads* counts every failed
   command; *read on a retry* counts sectors that needed more than one
   attempt; *unreadable* sectors never read.
+- **Bad areas are skipped**, as in `optical read`: after 4 unreadable
+  sectors in a row, or `--area-time S` seconds (default 60; 0 = no limit)
+  in one bad area (from its first failed chunk to the next chunk that reads
+  cleanly), the rest of the chunk is left unread, and each further failed
+  chunk of the area is jumped over with a jump that doubles (one chunk up to
+  1/128 of the scan). Those sectors are reported as *not scanned*
+  (`unscanned_sectors`), apart from *unreadable*: the scan did not try them.
+  The verdict of such a disc is "damaged" in any case. `--no-skip` reads
+  every sector of every bad area, which on a damaged disc can take hours.
 - **Slow zones** (speed scan) are zones read at less than half the median
   speed of the three zones on either side. Drives read the outside of a disc
   faster than the inside (CAV), so zones are compared with their neighbours,
