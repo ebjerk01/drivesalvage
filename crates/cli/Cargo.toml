@@ -19,6 +19,8 @@ drivesalvage-diskfs = { path = "../diskfs" }
 # GPL-3.0-or-later (this workspace): Android images and dumps (android).
 drivesalvage-android = { path = "../android" }
 drivesalvage-zfs = { path = "../zfs" }
+# GPL-3.0-or-later (this workspace): damaged archive recovery (`unpack`).
+drivesalvage-unpack = { path = "../unpack" }
 drivesalvage-formats = { path = "../formats" }
 drivesalvage-merge = { path = "../merge" }
 drivesalvage-dsr = { path = "../dsr" }

@@ -562,8 +562,21 @@ pub struct TapeFile {
     pub block_sizes: BTreeMap<u32, u64>,
     pub format: tapefmt::Detected,
     pub bad_blocks: Vec<BadBlock>,
+    /// The blocks in order as `[length, count]` runs, length 0 for a block
+    /// that could not be read (it is absent from the image): lets
+    /// `drivesalvage unpack` place every block exactly.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub block_runs: Vec<[u64; 2]>,
     /// What ended it: "filemark", "end of data", ...
     pub ended_by: String,
+}
+
+/// Append `n` blocks of `len` bytes (0: unread) to run-length `runs`.
+fn push_run(runs: &mut Vec<[u64; 2]>, len: u64, n: u64) {
+    match runs.last_mut() {
+        Some(r) if r[0] == len => r[1] += n,
+        _ => runs.push([len, n]),
+    }
 }
 
 /// `tape read` report (also OUTDIR/report.json).
@@ -825,6 +838,7 @@ pub fn read<T: Transport>(
             block_sizes: BTreeMap::new(),
             format: tapefmt::detect(&[]),
             bad_blocks: Vec::new(),
+            block_runs: Vec::new(),
             ended_by: String::new(),
         };
         let mut head: Vec<u8> = Vec::new();
@@ -864,6 +878,7 @@ pub fn read<T: Transport>(
                         }
                         let per = fixed_len.unwrap_or(bytes as u32);
                         *f.block_sizes.entry(per).or_default() += blocks;
+                        push_run(&mut f.block_runs, per as u64, blocks);
                         f.blocks += blocks;
                         f.bytes += bytes as u64;
                         here = here.map(|h| h + blocks);
@@ -929,6 +944,7 @@ pub fn read<T: Transport>(
                         action,
                     });
                     f.blocks += 1;
+                    push_run(&mut f.block_runs, 0, 1);
                     here = rd.pos().or(here.map(|h| h + 1));
                     bad_run += 1;
                     let _ = writeln!(
@@ -990,7 +1006,27 @@ pub fn read<T: Transport>(
         }
     }
     let end_position = rd.pos();
-    let notes = rd.notes;
+    let mut notes = rd.notes;
+    // Archives in the tape files open with `drivesalvage unpack`.
+    let unpackable = |f: &TapeFile| {
+        matches!(
+            f.format.format,
+            "tar" | "cpio" | "gzip" | "bzip2" | "xz" | "zstd" | "ltfs"
+        )
+    };
+    if files.iter().any(|f| f.format.format == "ltfs") {
+        notes.push(format!(
+            "an LTFS tape: drivesalvage unpack list {} lists its files (read the other \
+             partition too and add --ltfs-other DIR)",
+            o.out.display()
+        ));
+    } else if let Some(f) = files.iter().find(|f| unpackable(f)) {
+        notes.push(format!(
+            "drivesalvage unpack list|extract {} (and the other tape files with an archive) \
+             recovers the files in it, with the bad blocks as damage",
+            o.out.join(&f.image).display()
+        ));
+    }
     let report = TapeReadReport {
         drive: format!(
             "{} {} {}",

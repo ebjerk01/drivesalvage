@@ -52,6 +52,7 @@ pub mod scsitape;
 #[cfg(unix)]
 pub mod service;
 pub mod sg_source;
+pub mod unpack;
 mod vdrive;
 #[cfg(target_os = "linux")]
 pub mod vdrive_os;
@@ -214,6 +215,7 @@ pub fn main() -> ExitCode {
         Ok(Command::WriteImage(a)) => write_image::run(&a).emit(),
         Ok(Command::Zfs(a)) => zfs::run(&a).emit(),
         Ok(Command::Backup(a)) => fbackup::run(&a).emit(),
+        Ok(Command::Unpack(a)) => unpack::run(&a).emit(),
         Err(msg) => {
             eprintln!("drivesalvage: {msg}\n\n{}", args::HELP);
             ExitCode::from(2)

@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "drivesalvage-unpack"
+description = "Damaged archive recovery: tar, cpio, zip, gzip/bzip2/xz/zstd and LTFS from images with holes, with per-file damage, resync and safe extraction (drivesalvage)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): BadRanges/ByteRange of rescued images.
+drivesalvage-discfs = { path = "../discfs" }
+# GPL-3.0-or-later (this workspace): GNU ddrescue mapfiles.
+drivesalvage-image = { path = "../image" }
+# MIT OR Apache-2.0; already used by the workspace.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# MIT OR Zlib OR Apache-2.0, pure Rust: raw deflate (gzip, zip); already used.
+miniz_oxide = "0.8"
+# MIT OR Apache-2.0: CRC-32 (gzip, zip); already used.
+crc32fast = "1"
+# MIT OR Apache-2.0 with libbz2-rs-sys (bzip2-1.0.6 licence), pure Rust; already used by formats.
+bzip2 = "0.6"
+# MIT, pure Rust: xz streams; already used by formats and diskfs.
+lzma-rs = "0.3"
+# MIT, pure Rust: zstd frames; already used by zfs.
+ruzstd = "0.9.1"
+# MIT OR Apache-2.0, pure Rust, no dependencies but memchr: the LTFS XML
+# index; already in the tree (Slint's SVG stack).
+roxmltree = "0.21"
+
+[dev-dependencies]
+sha2 = "0.10"
+
+[lints]
+workspace = true

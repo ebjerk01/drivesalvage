@@ -110,6 +110,7 @@ pub fn run(argv: &[String]) -> Done {
         // No signal handlers in the caller's process: no cancel, no
         // progress; `backup cat` writes nowhere (use fbackup::browse::cat).
         Ok(Command::Backup(a)) => crate::fbackup::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Unpack(a)) => crate::unpack::run_with(&a, &|| false, &mut std::io::sink()),
         Err(msg) => Done {
             out: String::new(),
             err: msg,
@@ -153,6 +154,15 @@ pub fn disk(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
 pub fn zfs(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
     use std::sync::atomic::Ordering;
     crate::zfs::run_with(argv, &|| stop.load(Ordering::Relaxed), live)
+}
+
+/// `unpack info|list|extract ...` (arguments after `unpack`). `stop` ends a
+/// listing or extraction after the current block (files written so far are
+/// kept). With `--progress jsonl`, `live` receives JSON Lines (`progress`).
+/// For typed results use [`crate::unpack::unpack`] directly.
+pub fn unpack(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
+    use std::sync::atomic::Ordering;
+    crate::unpack::run_with(argv, &|| stop.load(Ordering::Relaxed), live)
 }
 
 /// `archive run|retry` on a real drive in process, for the Disc library page:

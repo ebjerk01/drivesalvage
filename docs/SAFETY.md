@@ -649,6 +649,39 @@ metadata, so a degraded array is not resynced or marked.
 - Metadata is parsed bounds-checked from bytes read into memory; hostile
   and random members are fuzz-tested (`md`, `lvm`, `guess`).
 
+## Damaged archives (`unpack`)
+
+`unpack` only reads its input: an image or archive file opened read-only
+(positional reads, no device; a block device or other non-regular file is
+refused, image it first), a `tape read` folder's files and report, or a
+ddrescue mapfile. Bytes the mapfile marks as not rescued, and tape blocks
+that could not be read, are never used as data. Encrypted zip members are
+listed as encrypted; nothing is decrypted and no password is tried.
+
+Extraction (`unpack extract -o DIR`) writes only inside `DIR`:
+
+- absolute paths (also `\`-rooted paths and drive letters) and any `..` component are
+  refused, never rewritten;
+- every parent folder is created by `unpack` or must be a real folder: a
+  symlink as a parent is refused, so a crafted archive cannot write through
+  a link it planted;
+- symlinks are created only when the target is relative and, resolved from
+  the link's folder, stays inside `DIR`;
+- device nodes, FIFOs and sockets are never created; owners are not set;
+  setuid, setgid and sticky bits are dropped;
+- files are written to a new temporary file (`O_CREAT|O_EXCL`) and renamed
+  into place; an existing file is replaced only with `--force`, and only a
+  regular file or symlink; an output folder that is the input, or inside an
+  input folder, is refused.
+
+Limits stop decompression bombs and hostile metadata: total extracted bytes
+(`--max-output`, default 64 GiB), decoded bytes per compression layer
+(`--max-decoded`, 1 TiB), the expansion ratio (`--max-ratio`, 250 after
+256 MiB), members listed (`--max-members`), zip members never decoding past
+their recorded size, and size caps for names, pax headers, sparse maps, the
+zip central directory and LTFS indexes. The readers are fuzz-tested with
+truncated, bit-flipped and random input ([UNPACK.md](UNPACK.md)).
+
 ## Out of scope, permanently
 
 - Defeating encryption or passwords (SED/Opal, ATA security).

@@ -1226,6 +1226,7 @@ dependencies = [
  "drivesalvage-raid",
  "drivesalvage-salvage",
  "drivesalvage-transport",
+ "drivesalvage-unpack",
  "drivesalvage-vdrive",
  "drivesalvage-vhba",
  "drivesalvage-zfs",
@@ -1576,6 +1577,23 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "serde_json",
+]
+
+[[package]]
+name = "drivesalvage-unpack"
+version = "1.0.0-rc2"
+dependencies = [
+ "bzip2",
+ "crc32fast",
+ "drivesalvage-discfs",
+ "drivesalvage-image",
+ "lzma-rs",
+ "miniz_oxide 0.8.9",
+ "roxmltree",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -53,6 +53,9 @@ USAGE:
                        (see drivesalvage android --help)
     drivesalvage zfs info|labels|uberblocks|datasets|ls|extract|scan <MEMBER>...
                        [--txg N] [--dataset D] [--snapshot S] [-o DIR] [--json]
+    drivesalvage unpack info|list|extract <IMAGE> [--map MAPFILE] [-o DIR]
+                       [--include-damaged] [--force] [--json]
+                       [--progress text|jsonl|none]
     drivesalvage raid examine|lvm|guess MEMBER... [--json]
     drivesalvage raid assemble MEMBER... (-o OUT.img | --volume OUT.dsvol) [--layout SPEC] [--lv VG/LV]
     drivesalvage inspect <IMAGE> [--verify] [--json]
@@ -277,6 +280,12 @@ COMMANDS:
                members, older txgs (--txg) and destroyed datasets
                (datasets --history, scan). See drivesalvage zfs --help and
                docs/ZFS.md.
+    unpack info / list / extract
+               Files out of damaged tar, cpio and zip archives, also inside
+               gzip, bzip2, xz or zstd, and LTFS tapes, from an image with
+               holes (mapfile), a `tape read` file or folder: per-file
+               damage, resync after damage, bomb limits, safe extraction.
+               See drivesalvage unpack --help and docs/UNPACK.md.
     raid examine / assemble / lvm / guess
                Multi-disk volumes, read-only: Linux md RAID (superblocks 0.90
                and 1.x; linear, RAID 0/1/4/5/6/10) assembled from member images
@@ -1004,6 +1013,8 @@ pub enum Command {
     /// `backup ...` (file backups): arguments after `backup`, parsed by
     /// `fbackup::run`.
     Backup(Vec<String>),
+    /// `unpack ...`: arguments after `unpack`, parsed by `unpack::parse`.
+    Unpack(Vec<String>),
 }
 
 fn parse_kind(s: &str) -> Result<Interface, String> {
@@ -1060,6 +1071,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("write-image") => return Ok(Command::WriteImage(args[1..].to_vec())),
         Some("zfs") => return Ok(Command::Zfs(args[1..].to_vec())),
         Some("backup") => return Ok(Command::Backup(args[1..].to_vec())),
+        Some("unpack") => return Ok(Command::Unpack(args[1..].to_vec())),
         Some(other) => return Err(format!("unknown command '{other}'")),
     };
     let mut device = None;

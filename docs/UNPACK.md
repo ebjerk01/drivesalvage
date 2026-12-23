@@ -1,0 +1,164 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# Damaged archives: `drivesalvage unpack`
+
+`drivesalvage unpack` gets the files out of a damaged archive: a tar, cpio or
+zip, also compressed with gzip, bzip2, xz or zstd, and LTFS tapes. It reads an
+image with holes and reports, for every member, whether it is intact, damaged
+(and which bytes are missing) or lost.
+
+Typical cases:
+
+- an old backup tape with bad blocks (`drivesalvage tape read` wrote every
+  tape file as `file-NNNN.bin` and listed the bad blocks in `report.json`);
+- a `.tar.gz` or `.zip` copied off a failing disk with holes (a GNU ddrescue
+  mapfile says which bytes were not rescued);
+- a zip whose central directory, at the end, is gone.
+
+```text
+drivesalvage unpack info    IMAGE [--map MAPFILE] [--json]
+drivesalvage unpack list    IMAGE [--map MAPFILE] [--damaged] [--json]
+drivesalvage unpack extract IMAGE -o DIR [--map MAPFILE] [--include-damaged]
+                            [--path PREFIX] [--force] [--json]
+                            [--progress text|jsonl|none]
+```
+
+`IMAGE` is one of:
+
+- an archive file or an image of one. Its mapfile is `--map MAPFILE`, or
+  `IMAGE.map` (or the name with `.map` for its extension) next to it;
+  `--no-map` ignores that;
+- a `file-NNNN.bin` of a `tape read` folder: the bad blocks in that folder's
+  `report.json` become holes of the block's length at the right place (the
+  blocks are absent from the image, not zero-filled);
+- for LTFS, the `tape read` folder of a partition itself.
+
+## What is recognised
+
+| Format | Variants | Checks | After damage |
+|---|---|---|---|
+| tar | v7, POSIX ustar, GNU (long names `L`/`K`, old sparse `S`, multi-volume `M`, labels `V`, dumpdirs `D`, base-256 numbers), POSIX pax (path, linkpath, size, mtime, uid/gid, uname/gname, global headers, GNU sparse 0.0/0.1/1.0, extended attributes and ACLs as notes) | header checksum (unsigned, or the signed sum of old tars) | a hole of known length inside a member's data damages only those bytes; a missing or bad header is skipped by searching forward byte by byte for the next valid header |
+| cpio | old binary (both byte orders), odc, newc, crc | crc: the data checksum per file | the same search for the next header (magic, digits, name size, NUL) |
+| zip | central directory (also ZIP64, prepended data such as a self-extractor stub), Info-ZIP Unicode path, extended timestamps, Unix modes and symlinks | CRC-32 per member, decoded size | without a readable central directory: scan for local headers; data descriptors (deflate: the stream end; stored: the descriptor whose size matches) |
+| gzip | any number of members, FNAME/FEXTRA/FCOMMENT/FHCRC | CRC-32 and size per member | the member is decoded up to the damage; the input is searched for the next member header, accepted only if its deflate data decodes. If the 8 bytes before the new member are rescued, the damaged member's trailer gives the exact length lost, so a tar inside keeps its alignment |
+| bzip2, xz, zstd | any number of streams (frames; zstd skippable frames are skipped) | the codec's own checks | the next stream or frame magic |
+| LTFS | label and index (SNIA LTFS 2.x), percent-encoded names, symlinks, extended attributes as notes | | the newest index that parses; extents are mapped onto the tape files' blocks, unreadable blocks damage the bytes in them |
+
+A compressed single file (`notes.txt.gz`) is one member, named from the
+gzip header or the file name.
+
+Not decoded, only listed: zip methods other than stored and deflate (for
+example bzip2, LZMA, zstd, deflate64), shown as `unsupported`; encrypted zip
+members (traditional, strong encryption, AES), shown as `encrypted`: they are
+never decrypted and no password is ever tried. A zip inside a compression
+layer is not read (decompress it first). bzip2 block-level resync (the block
+magic is not byte-aligned) is not done: damage in a bzip2 stream loses the
+rest of that stream. Before damage, bzip2 gives back every whole block
+(up to 900 kB each); xz gives back output only in whole dictionary-sized
+pieces (8 MiB at the default level), so damage in the first piece of an xz
+stream loses all of it; zstd keeps back the last window of a damaged frame
+(2 MiB at the default level, more at higher levels). After damage, two zero
+blocks in a tar are not taken as its end if a valid header follows.
+
+## What the results mean
+
+- **intact**: every byte was read, and the checksum matches where the format
+  has one (cpio crc, zip, gzip member).
+- **damaged**: `damaged` lists the byte ranges of the file that are missing.
+  A checksum mismatch without a known range (bytes changed rather than
+  missing) is damaged too, with `checksum_ok: false`.
+- **lost**: the member is known (its header, or the zip central directory, or
+  the LTFS index) but no byte of its data could be read.
+- **lost regions**: stretches of the archive skipped while searching for the
+  next header after damage. Members whose headers were there are gone and
+  cannot be listed by name.
+- `resynced`: the first member found after such a stretch.
+
+Deflate (gzip, zip) cannot resume in the middle of a stream: everything a
+damaged stream would have produced after the damage is lost. With
+multi-member gzip (pigz, bgzip, `gzip -c a b`), only the damaged member is
+lost. For a single-member `.tar.gz` damaged in the middle, the tar members
+before the damage are intact, the one it falls into is damaged to its end,
+and the rest are lost (reported in the layer notes and as skipped input).
+
+## Extraction
+
+- Intact files are written; damaged ones only with `--include-damaged`, with
+  missing bytes as zeros and `NAME.damage.json` next to them (status, byte
+  ranges, checksum result, notes).
+- Nothing is replaced without `--force` (and then only regular files and
+  symlinks). A later copy of the same path in the archive (tar appends)
+  replaces the copy this run wrote.
+- Refused: absolute paths, paths with `..`, parents that are symlinks,
+  symlinks whose target is absolute or resolves outside the output folder,
+  device nodes, FIFOs and sockets. Hard links become hard links (or copies)
+  of a member extracted earlier.
+- Modes are applied without setuid, setgid and sticky bits; files stay
+  owner-readable and writable. Modification times are set. Owners are not.
+- Files are written to a temporary file in the output folder and renamed
+  into place, so an interrupted run leaves no half-written file under the
+  member's name.
+
+## Limits against hostile input
+
+| Option | Default | Stops |
+|---|---|---|
+| `--max-output BYTES` | 64 GiB | extraction once this much was written |
+| `--max-decoded BYTES` | 1 TiB | decompression of a layer |
+| `--max-ratio N` | 250 (after 256 MiB) | a layer whose output exceeds N times its input (a decompression bomb); 0 turns it off |
+| `--max-members N` | 1 000 000 | the listing |
+
+Zip members never decode past their recorded size. Names, pax headers,
+sparse maps, the zip central directory and LTFS indexes have size caps; the
+readers keep at most a few hundred KiB of the stream in memory. A limit stops
+the read with `complete: false` and says which limit.
+
+## Tapes and LTFS
+
+`tape read` now records each file's block layout (`block_runs` in
+`report.json`: `[length, count]`, length 0 for an unreadable block). With it,
+every bad block becomes a hole of the right length at the right place. Older
+reports have only the block-size histogram: a bad block is then assumed to
+be the file's usual block length, exact when the file used one length.
+
+For LTFS, give the folder of one partition. The index used is the newest
+generation that parses among the tape files of the folder(s) (an index
+with bad blocks usually does not parse; an older one is then used and the
+notes say so), or `--index FILE`. Data on the other partition needs that
+partition's folder (`--ltfs-other DIR`). Logical block numbers count
+filemarks; they come from the report's positions (`READ POSITION`) or, if
+missing, are counted from the start. When the report has no block layout and
+the block lengths vary, the lengths are derived from the index extents and
+checked against the bytes read.
+
+## JSON
+
+`--json` prints `{tool, version, command, image, map, report, extract}`.
+`report` has `format` (`tar`, `tar.gz`, `cpio.xz`, `zip`, `gzip`, `ltfs`,
+...), `variant`, `layer` (members, damaged members, skipped compressed
+ranges, `suspect` decoded ranges whose CRC failed, notes), `members` (path,
+kind, size, mode, uid/gid, mtime, link, status, damaged ranges, offset,
+method, checksum_ok, encrypted, resynced, notes), `summary`, `lost_regions`,
+`notes` and `complete`. `--progress jsonl` writes `{"type":"progress",...}`
+lines and ends with one `{"type":"result","result":{...}}` line.
+
+## Library
+
+`drivesalvage-unpack` (crates/unpack) is toolkit-free: `read_path` /
+`read(input, options, sink)` with a `Sink` (`NullSink` to list,
+`extract::Extractor` to write, or the caller's own), `open_input` for an image
+with its mapfile or tape bad blocks. The CLI's `unpack::unpack` and
+`unpack::run_with` are the entry points for the desktop app.
+
+## Testing
+
+- Unit tests build every format in code, damage it (holes, flipped bytes,
+  truncation, lost tape blocks) and check statuses, damaged ranges and the
+  bytes read back; a deterministic fuzz loop runs truncated, bit-flipped and
+  garbage input through every reader.
+- `crates/unpack/tests/oracle.sh` makes archives with GNU tar, bsdtar, GNU
+  cpio, Info-ZIP zip, gzip, bzip2, xz and zstd (black boxes), damages
+  copies with matching mapfiles, and `tests/oracle.rs` (with
+  `DS_UNPACK_FIXTURE`) compares every extracted file's SHA-256 with the
+  original.
+- No LTFS implementation was available as an oracle: LTFS is tested with
+  volumes built to the specification.
