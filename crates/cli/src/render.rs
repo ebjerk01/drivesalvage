@@ -89,6 +89,8 @@ pub fn render(r: &Report) -> String {
         Report::NvmeIdentify(r) => nvme_identify(r),
         Report::AtaLogs(r) => ata_logs(r),
         Report::NvmeLogs(r) => nvme_logs(r),
+        Report::ScsiIdentify(r) => crate::scsidisk::render_identify(r),
+        Report::ScsiLogs(r) => crate::scsidisk::render_logs(r),
     }
 }
 

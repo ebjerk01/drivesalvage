@@ -26,7 +26,7 @@ mod dir;
 mod inode;
 mod journal;
 mod sb;
-mod util;
+pub(crate) mod util;
 mod vol;
 mod walk;
 

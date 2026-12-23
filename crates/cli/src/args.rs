@@ -10,8 +10,8 @@ pub const HELP: &str = "\
 drivesalvage - open-source disc and drive recovery toolkit
 
 USAGE:
-    drivesalvage identify <DEVICE> [--json] [--type ata|nvme]
-    drivesalvage logs <DEVICE> [--json] [--type ata|nvme]
+    drivesalvage identify <DEVICE> [--json] [--type ata|nvme|scsi]
+    drivesalvage logs <DEVICE> [--json] [--type ata|nvme|scsi]
     drivesalvage map stats <MAPFILE> [--json] [--buckets N] [--gap BYTES]
     drivesalvage map check <MAPFILE>
     drivesalvage image <SOURCE> <DEST> (<MAPFILE> | --map MAPFILE) [--dry-run]
@@ -49,6 +49,12 @@ USAGE:
                        [--include-damaged] [--path PREFIX] [--force] [--json]
                        [--progress text|jsonl|none]
     drivesalvage disk info <IMAGE> [--map MAPFILE] [--search] [--json]
+    drivesalvage android info|files|extract|unsparse|dump|boot|vbmeta|backup ...
+                       (see drivesalvage android --help)
+    drivesalvage zfs info|labels|uberblocks|datasets|ls|extract|scan <MEMBER>...
+                       [--txg N] [--dataset D] [--snapshot S] [-o DIR] [--json]
+    drivesalvage raid examine|lvm|guess MEMBER... [--json]
+    drivesalvage raid assemble MEMBER... (-o OUT.img | --volume OUT.dsvol) [--layout SPEC] [--lv VG/LV]
     drivesalvage inspect <IMAGE> [--verify] [--json]
     drivesalvage hash <IMAGE> [--name NAME] [--dat-out FILE.dat] [--force]
                        [--json] [--progress text|jsonl|none]
@@ -177,11 +183,17 @@ USAGE:
     drivesalvage --help | --version
 
 COMMANDS:
-    identify   Read the drive's identity (ATA IDENTIFY DEVICE, or NVMe Identify
-               Controller and Namespace) and guess the controller family.
+    identify   Read the drive's identity (ATA IDENTIFY DEVICE, NVMe Identify
+               Controller and Namespace, or SCSI INQUIRY, VPD pages and READ
+               CAPACITY with the transport path) and guess the controller
+               family. Without --type, a SCSI disk is told from an ATA one
+               behind a SAT bridge by probing ATA IDENTIFY.
     logs       Read SMART data and standard logs (ATA: SMART data, SMART
                self-test log, log directory, device statistics; NVMe: SMART /
-               health, error information, firmware slots).
+               health, error information, firmware slots; SCSI: LOG SENSE
+               error counters, temperature, start-stop, self-tests, SSD
+               endurance, background scan, informational exceptions and the
+               grown defect count, with a good/watch/failing summary).
     map stats  Summarise a GNU ddrescue mapfile: bytes per status, bad areas,
                the largest error clusters and a text heat map.
     map check  Validate a mapfile. Errors name the line; exits 1 if invalid.
@@ -237,14 +249,39 @@ COMMANDS:
                partial copy DIR/partial/<path> cut before the damage and made
                valid, and DIR/salvage-report.json; runs PhotoRec over the image
                into DIR/photorec/ when installed. See docs/SALVAGE.md.
+    android    Android flash dumps and images: GPT partitions with their
+               Android role and A/B slots, sparse images, dynamic partitions
+               (super), boot / vendor_boot images, AVB vbmeta, ext4 / F2FS /
+               EROFS files (listing and extraction), userdata encryption
+               (detected, never decrypted) and adb backups. See
+               drivesalvage android --help and docs/ANDROID.md.
     disk parts / files / extract / info
                The partitions (MBR, GPT, none; --search finds lost ones) and
                files (FAT12/16/32, exFAT, NTFS, ext2/3/4) of a rescued disk
-               image, raw .img or VHD/VHDX/DMG container, with the mapfile
-               (--map, or IMAGE.map next to it): which files are intact or
+               image, raw .img, a VHD/VHDX/DMG container or a qcow2, VMDK,
+               VDI or E01 image, with the mapfile (--map, or IMAGE.map next
+               to it): which files are intact or
                damaged, deleted files (--deleted) rated good / partial / poor,
                and copying them out (deleted ones to DIR/_deleted/). See
-               drivesalvage disk --help and docs/DISKFS.md.
+               drivesalvage disk --help and docs/DISKFS.md. A volume file
+               from `raid assemble --volume` opens like an image.
+    zfs info / labels / uberblocks / datasets / ls / extract / scan
+               Read-only ZFS pool recovery from member images or devices
+               (any subset): labels, every uberblock, datasets and
+               snapshots, files with per-file damage (every block's
+               checksum verified), mirror and RAID-Z rebuild of missing
+               members, older txgs (--txg) and destroyed datasets
+               (datasets --history, scan). See drivesalvage zfs --help and
+               docs/ZFS.md.
+    raid examine / assemble / lvm / guess
+               Multi-disk volumes, read-only: Linux md RAID (superblocks 0.90
+               and 1.x; linear, RAID 0/1/4/5/6/10) assembled from member images
+               or devices with missing members rebuilt from parity, LVM2 volume
+               groups and LVs (older metadata copies too), and hardware RAID
+               without metadata (raid guess ranks level, rotation, chunk, order
+               and offset). Writes an image plus mapfile, or a volume file
+               that disk parts/files/extract read in place. See drivesalvage
+               raid --help and docs/RAID.md.
     inspect    Show the layout of a disc image (.cue, .ccd/.img, .iso, bare
                .bin, .chd, .mds/.mdf, .nrg, .cdi): sessions, tracks, indexes,
                gaps, flags, files. With --verify, check every sector (EDC/ECC,
@@ -276,7 +313,8 @@ COMMANDS:
                files and renames at the end; never replaces an input, and an
                existing output only with --force. Exits 1 if the output holds
                damaged or missing sectors. Inputs may also be DMG (UDIF), VHD,
-               VHDX, ISZ or AaruFormat images (read by signature); --to raw
+               VHDX, ISZ, AaruFormat, qcow2, VMDK, VDI or E01 images (read by
+               signature); --to raw
                (or an OUT named .raw) writes the plain image a container
                holds.
     master     Build an image file of 2048-byte sectors from DIR: ISO 9660
@@ -310,6 +348,11 @@ COMMANDS:
     dv         Capture DV/Digital8/HDV tapes from a camcorder over FireWire:
                camera control (never RECORD), scene split by recording date,
                multi-pass dropout recovery, DV-AVI, MP4 via ffmpeg.
+    tape       SCSI tape drives (LTO, DDS, DLT): identify the drive and
+               cartridge (densities, cartridge memory, TapeAlert), and read a
+               tape file by file into images with a map; bad blocks are
+               retried, spaced over and recorded. Never writes; rewind and
+               load/unload need --allow-tape-motion. See docs/SCSI.md.
     archive    Batch disc archiving: insert disc after disc; each is
                identified, checked for duplicates, backed up (damaged ones go
                on a retry list), its files extracted and catalogued, and
@@ -678,6 +721,9 @@ impl Op {
 pub enum Interface {
     Ata,
     Nvme,
+    /// SCSI disk (SPC/SBC): SAS, parallel SCSI, USB-to-SCSI, or any disk
+    /// queried with SCSI commands.
+    Scsi,
 }
 
 impl Interface {
@@ -685,6 +731,7 @@ impl Interface {
         match self {
             Interface::Ata => "ata",
             Interface::Nvme => "nvme",
+            Interface::Scsi => "scsi",
         }
     }
 }
@@ -887,6 +934,10 @@ pub enum Command {
     Disc(Vec<String>),
     /// `disk ...`: arguments after `disk`, parsed by `disk::parse`.
     Disk(Vec<String>),
+    /// `android ...`: arguments after `android`, parsed by `android::parse`.
+    Android(Vec<String>),
+    /// `raid ...`: arguments after `raid`, parsed by `raid::parse`.
+    Raid(Vec<String>),
     /// `inspect ...`: arguments after `inspect`, parsed by `convert::parse_inspect`.
     Inspect(Vec<String>),
     /// `convert ...`: arguments after `convert`, parsed by `convert::parse_convert`.
@@ -903,6 +954,8 @@ pub enum Command {
     Audio(Vec<String>),
     /// `dv ...`: arguments after `dv`, parsed by `dv::parse`.
     Dv(Vec<String>),
+    /// `tape ...`: SCSI tape drives, parsed by `scsitape::run_with`.
+    Tape(Vec<String>),
     /// `archive ...`: arguments after `archive`, parsed by `archive::parse`.
     Archive(Vec<String>),
     /// `ecc ...`: arguments after `ecc`, parsed by `ecc::parse`.
@@ -930,13 +983,18 @@ pub enum Command {
     /// `write-image ...`: arguments after `write-image`, parsed by
     /// `write_image::parse`.
     WriteImage(Vec<String>),
+    /// `zfs ...`: arguments after `zfs`, parsed by `zfs::parse`.
+    Zfs(Vec<String>),
 }
 
 fn parse_kind(s: &str) -> Result<Interface, String> {
     match s {
         "ata" | "sata" | "sat" => Ok(Interface::Ata),
         "nvme" => Ok(Interface::Nvme),
-        other => Err(format!("unknown --type '{other}' (expected ata or nvme)")),
+        "scsi" | "sas" => Ok(Interface::Scsi),
+        other => Err(format!(
+            "unknown --type '{other}' (expected ata, nvme or scsi)"
+        )),
     }
 }
 
@@ -953,6 +1011,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("cd") => return crate::cd::parse(&args[1..]),
         Some("disc") => return Ok(Command::Disc(args[1..].to_vec())),
         Some("disk") => return Ok(Command::Disk(args[1..].to_vec())),
+        Some("android") => return Ok(Command::Android(args[1..].to_vec())),
+        Some("raid") => return Ok(Command::Raid(args[1..].to_vec())),
         Some("inspect") => return Ok(Command::Inspect(args[1..].to_vec())),
         Some("convert") => return Ok(Command::Convert(args[1..].to_vec())),
         Some("master") => return Ok(Command::Master(args[1..].to_vec())),
@@ -961,6 +1021,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("vdrive") => return Ok(Command::Vdrive(args[1..].to_vec())),
         Some("audio") => return Ok(Command::Audio(args[1..].to_vec())),
         Some("dv") => return Ok(Command::Dv(args[1..].to_vec())),
+        Some("tape") => return Ok(Command::Tape(args[1..].to_vec())),
         Some("archive") if args.get(1).map(String::as_str) == Some("check") => {
             return Ok(Command::ArchiveCheck(args[2..].to_vec()))
         }
@@ -978,6 +1039,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("burn") => return Ok(Command::Burn(args[1..].to_vec())),
         Some("quality") => return Ok(Command::Quality(args[1..].to_vec())),
         Some("write-image") => return Ok(Command::WriteImage(args[1..].to_vec())),
+        Some("zfs") => return Ok(Command::Zfs(args[1..].to_vec())),
         Some(other) => return Err(format!("unknown command '{other}'")),
     };
     let mut device = None;
@@ -988,7 +1050,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             "-h" | "--help" => return Ok(Command::Help),
             "--json" => json = true,
             "--type" => {
-                let v = it.next().ok_or("--type needs a value (ata or nvme)")?;
+                let v = it
+                    .next()
+                    .ok_or("--type needs a value (ata, nvme or scsi)")?;
                 interface = Some(parse_kind(v)?);
             }
             s => {
@@ -1512,7 +1576,14 @@ mod tests {
         assert!(p(&["identify"]).is_err());
         assert!(p(&["identify", "a", "b"]).is_err());
         assert!(p(&["identify", "a", "--type"]).is_err());
-        assert!(p(&["identify", "a", "--type", "scsi"]).is_err());
+        assert!(p(&["identify", "a", "--type", "floppy"]).is_err());
+        assert!(matches!(
+            p(&["logs", "a", "--type", "scsi"]),
+            Ok(Command::Run(Target {
+                interface: Some(Interface::Scsi),
+                ..
+            }))
+        ));
         assert!(p(&["identify", "a", "--force"]).is_err());
         assert!(p(&["erase", "/dev/sda"]).is_err());
     }

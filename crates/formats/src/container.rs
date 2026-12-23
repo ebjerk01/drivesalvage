@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Container formats that hold a plain image: Apple UDIF (`.dmg`), Microsoft VHD and
-//! VHDX, UltraISO ISZ and AaruFormat. Each is decoded on the fly into the plain byte
+//! VHDX, UltraISO ISZ, AaruFormat, and the virtual-machine and forensic disk formats
+//! QEMU qcow2, VMware VMDK, VirtualBox VDI and EWF/E01. Each is decoded on the fly into the plain byte
 //! stream it stores (a disc image, or a disk image), read-only.
 //!
 //! - [`detect`] recognises a container by its signature, never by its name.
@@ -16,7 +17,8 @@
 //! (and a cap), and reads past the declared end return nothing.
 //!
 //! Provenance: original code. The formats are cited in their modules
-//! ([`crate::dmg`], [`crate::vhd`], [`crate::vhdx`], [`crate::isz`], [`crate::aaruf`]).
+//! ([`crate::dmg`], [`crate::vhd`], [`crate::vhdx`], [`crate::isz`], [`crate::aaruf`],
+//! [`crate::qcow2`], [`crate::vmdk`], [`crate::vdi`], [`crate::ewf`]).
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -26,7 +28,7 @@ use serde::Serialize;
 
 use crate::error::FormatError;
 use crate::fsio::{self, Outputs};
-use crate::{aaruf, dmg, isz, vhd, vhdx};
+use crate::{aaruf, dmg, ewf, isz, qcow2, vdi, vhd, vhdx, vmdk};
 
 /// A seekable reader that can move to another thread.
 pub trait ReadSeekSend: Read + Seek + Send {}
@@ -55,6 +57,14 @@ pub enum ContainerKind {
     Isz,
     /// AaruFormat (versions 1 and 2).
     Aaru,
+    /// QEMU copy-on-write disk, version 2 or 3.
+    Qcow2,
+    /// VMware virtual disk (sparse extents, or a descriptor with its extents).
+    Vmdk,
+    /// VirtualBox virtual disk image.
+    Vdi,
+    /// Expert Witness Compression Format (EnCase `.E01`, one or more segments).
+    Ewf,
 }
 
 impl ContainerKind {
@@ -66,6 +76,10 @@ impl ContainerKind {
             ContainerKind::Vhdx => "vhdx",
             ContainerKind::Isz => "isz",
             ContainerKind::Aaru => "aaruformat",
+            ContainerKind::Qcow2 => "qcow2",
+            ContainerKind::Vmdk => "vmdk",
+            ContainerKind::Vdi => "vdi",
+            ContainerKind::Ewf => "e01",
         }
     }
 }
@@ -294,6 +308,18 @@ fn detect_file(f: &File, len: u64) -> io::Result<Option<ContainerKind>> {
     if head.starts_with(vhdx::MAGIC) {
         return Ok(Some(ContainerKind::Vhdx));
     }
+    if head.starts_with(qcow2::MAGIC) {
+        return Ok(Some(ContainerKind::Qcow2));
+    }
+    if vmdk::is_vmdk(&head) {
+        return Ok(Some(ContainerKind::Vmdk));
+    }
+    if vdi::is_vdi(&head) {
+        return Ok(Some(ContainerKind::Vdi));
+    }
+    if ewf::is_ewf(&head) {
+        return Ok(Some(ContainerKind::Ewf));
+    }
     if tail.len() == 512 && dmg::is_trailer(&tail) {
         return Ok(Some(ContainerKind::Dmg));
     }
@@ -344,6 +370,22 @@ pub fn open_kind(path: &Path, kind: ContainerKind) -> Result<(ContainerInfo, Rea
             let d = aaruf::Aaru::open(f, m.len()).map_err(wrap)?;
             (d.info(), Box::new(Stream::new(d)))
         }
+        ContainerKind::Qcow2 => {
+            let d = qcow2::Qcow2::open(path, f, m.len(), 0).map_err(wrap)?;
+            (d.info(), Box::new(Stream::new(d)))
+        }
+        ContainerKind::Vmdk => {
+            let d = vmdk::Vmdk::open(path, 0).map_err(wrap)?;
+            (d.info(), Box::new(Stream::new(d)))
+        }
+        ContainerKind::Vdi => {
+            let d = vdi::Vdi::open(path, f, m.len(), 0).map_err(wrap)?;
+            (d.info(), Box::new(Stream::new(d)))
+        }
+        ContainerKind::Ewf => {
+            let d = ewf::Ewf::open(path).map_err(wrap)?;
+            (d.info(), Box::new(Stream::new(d)))
+        }
     };
     info.path = path.display().to_string();
     info.file_bytes = m.len();
@@ -382,6 +424,10 @@ pub fn open_image(path: &Path) -> Result<Option<crate::Image>, FormatError> {
         ContainerKind::Vhdx => crate::Format::Vhdx,
         ContainerKind::Isz => crate::Format::Isz,
         ContainerKind::Aaru => crate::Format::Aaru,
+        ContainerKind::Qcow2 => crate::Format::Qcow2,
+        ContainerKind::Vmdk => crate::Format::Vmdk,
+        ContainerKind::Vdi => crate::Format::Vdi,
+        ContainerKind::Ewf => crate::Format::Ewf,
     };
     let mut notes = vec![format!(
         "{} container ({}): {} bytes decoded on the fly from {} stored",
@@ -429,9 +475,17 @@ pub fn open_image(path: &Path) -> Result<Option<crate::Image>, FormatError> {
         ));
         crate::iso::single_track(file, mode, SectorFormat::Raw2352, &mut notes)?
     } else {
-        if matches!(info.kind, ContainerKind::Vhd | ContainerKind::Vhdx) {
+        if matches!(
+            info.kind,
+            ContainerKind::Vhd
+                | ContainerKind::Vhdx
+                | ContainerKind::Qcow2
+                | ContainerKind::Vmdk
+                | ContainerKind::Vdi
+                | ContainerKind::Ewf
+        ) {
             notes.push(
-                "a virtual hard disk: shown as one track of 2048-byte sectors; use `convert \
+                "a virtual or forensic disk image: shown as one track of 2048-byte sectors; use `convert \
                  --to raw` for the plain disk image"
                     .into(),
             );
@@ -507,7 +561,7 @@ pub fn decode_to(
 ) -> Result<DecodeReport, FormatError> {
     let (info, mut r) = open(input)?.ok_or_else(|| {
         FormatError::Unsupported(format!(
-            "{} is not a DMG, VHD, VHDX, ISZ or AaruFormat container",
+            "{} is not a DMG, VHD, VHDX, ISZ, AaruFormat, qcow2, VMDK, VDI or E01 container",
             input.display()
         ))
     })?;
@@ -530,7 +584,7 @@ pub fn decode_to(
 pub fn check(path: &Path, progress: Progress) -> Result<CheckReport, FormatError> {
     let kind = detect(path)?.ok_or_else(|| {
         FormatError::Unsupported(format!(
-            "{} is not a DMG, VHD, VHDX, ISZ or AaruFormat container",
+            "{} is not a DMG, VHD, VHDX, ISZ, AaruFormat, qcow2, VMDK, VDI or E01 container",
             path.display()
         ))
     })?;
@@ -569,6 +623,11 @@ pub fn check(path: &Path, progress: Progress) -> Result<CheckReport, FormatError
             }
             n
         }
+        ContainerKind::Ewf => {
+            let d = ewf::Ewf::open(path)
+                .map_err(|e| FormatError::Layout(format!("{}: {e}", path.display())))?;
+            d.check(&mut r, info.size, &mut checks, progress)?
+        }
         _ => {
             let mut sink = io::sink();
             copy_all(&mut r, &mut sink, info.size, Path::new("-"), progress)?
@@ -581,6 +640,119 @@ pub fn check(path: &Path, progress: Progress) -> Result<CheckReport, FormatError
         decoded,
         ok,
     })
+}
+
+/// Like [`pread`], but bytes past the end of the file read as zeros (a
+/// truncated image).
+pub(crate) fn pread_lax(f: &File, off: u64, buf: &mut [u8]) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    let mut got = 0;
+    while got < buf.len() {
+        match f.read_at(&mut buf[got..], off + got as u64) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    buf[got..].fill(0);
+    Ok(())
+}
+
+/// A backing (parent) image of a copy-on-write disk: a qcow2, VMDK or VDI
+/// file opened one level deeper, another container, or a raw file.
+pub(crate) struct Backing {
+    r: Reader,
+    size: u64,
+    /// The path, then its own parents.
+    pub(crate) chain: Vec<String>,
+}
+
+/// Deepest chain of backing files followed (qcow2, VMDK, VDI).
+pub(crate) const MAX_BACKING_DEPTH: usize = 16;
+
+impl Backing {
+    /// Opens `path` as the backing file at `depth` (1 for the user's file's
+    /// parent).
+    pub(crate) fn open(path: &Path, depth: usize) -> io::Result<Backing> {
+        if depth > MAX_BACKING_DEPTH {
+            return Err(bad(format!(
+                "more than {MAX_BACKING_DEPTH} levels of backing files"
+            )));
+        }
+        let m = std::fs::metadata(path)?;
+        if !m.is_file() {
+            return Err(bad(format!(
+                "backing file {} is not a regular file",
+                path.display()
+            )));
+        }
+        let f = File::open(path)?;
+        let kind = detect_file(&f, m.len())?;
+        let mut chain = vec![path.display().to_string()];
+        let (r, size): (Reader, u64) = match kind {
+            Some(ContainerKind::Qcow2) => {
+                let d = qcow2::Qcow2::open(path, f, m.len(), depth)?;
+                chain.extend(d.info().parents);
+                (Box::new(Stream::new(d)), 0)
+            }
+            Some(ContainerKind::Vmdk) => {
+                let d = vmdk::Vmdk::open(path, depth)?;
+                chain.extend(d.info().parents);
+                (Box::new(Stream::new(d)), 0)
+            }
+            Some(ContainerKind::Vdi) => {
+                let d = vdi::Vdi::open(path, f, m.len(), depth)?;
+                chain.extend(d.info().parents);
+                (Box::new(Stream::new(d)), 0)
+            }
+            Some(k) => {
+                let (info, r) = open_kind(path, k).map_err(|e| bad(e.to_string()))?;
+                chain.extend(info.parents);
+                (r, info.size)
+            }
+            None => (Box::new(f), m.len()),
+        };
+        let mut b = Backing { r, size, chain };
+        if b.size == 0 {
+            b.size = b.r.seek(SeekFrom::End(0))?;
+        }
+        Ok(b)
+    }
+
+    /// Fills `buf` from `off`; past the backing file's end: zeros.
+    pub(crate) fn read_at(&mut self, off: u64, buf: &mut [u8]) -> io::Result<()> {
+        buf.fill(0);
+        if off >= self.size {
+            return Ok(());
+        }
+        let n = (self.size - off).min(buf.len() as u64) as usize;
+        self.r.seek(SeekFrom::Start(off))?;
+        let mut got = 0;
+        while got < n {
+            match self.r.read(&mut buf[got..n]) {
+                Ok(0) => break,
+                Ok(k) => got += k,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Adler-32 (RFC 1950 section 8.2).
+pub(crate) fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for c in data.chunks(5552) {
+        for &x in c {
+            a += u32::from(x);
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
+    }
+    (b << 16) | a
 }
 
 /// Resolves a parent path named inside a differencing disk: relative names are

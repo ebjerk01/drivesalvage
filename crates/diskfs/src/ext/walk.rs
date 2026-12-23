@@ -217,7 +217,7 @@ pub(crate) fn entry_for<R: Read + Seek>(
             e.size = Some(i.size);
             if i.flags & FL_ENCRYPT != 0 {
                 e.notes
-                    .push("encrypted directory (fscrypt): its names are not readable".into());
+                    .push("encrypted directory (fscrypt): its names are not readable; entries are shown as #inode".into());
             }
         }
         EntryKind::Symlink => {
@@ -407,10 +407,10 @@ impl<R: Read + Seek> Vol<'_, R> {
                 continue;
             }
             w.dir_paths.insert(ino, comps.clone());
-            if i.flags & FL_ENCRYPT != 0 {
-                continue;
-            }
-            let d = self.read_dir(&i, Pick::Live, slack);
+            // Encrypted folders (fscrypt): the entry records are plain, only
+            // the names are ciphertext, so the children are listed as #inode.
+            let enc = i.flags & FL_ENCRYPT != 0;
+            let d = self.read_dir(&i, Pick::Live, slack && !enc);
             for b in &d.blocks {
                 w.dir_blocks.insert(*b, ino);
             }
@@ -420,7 +420,9 @@ impl<R: Read + Seek> Vol<'_, R> {
                 w.entries.push(en);
             }
             for x in d.deleted {
-                w.slack.push((ino, x));
+                if !enc {
+                    w.slack.push((ino, x));
+                }
             }
             let mut kids: Vec<Dirent> = d
                 .entries
@@ -429,7 +431,11 @@ impl<R: Read + Seek> Vol<'_, R> {
                 .collect();
             kids.sort_by(|a, b| b.name.cmp(&a.name));
             for k in kids {
-                let (name, _) = name_text(&k.name);
+                let name = if enc {
+                    format!("#{}", k.ino)
+                } else {
+                    name_text(&k.name).0
+                };
                 let mut c = comps.clone();
                 c.push(name);
                 stack.push((c, k.ino, k.ftype, false));

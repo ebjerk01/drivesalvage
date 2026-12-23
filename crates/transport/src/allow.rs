@@ -72,6 +72,14 @@ pub enum Matcher {
         cdb_len: u8,
         shape: crate::allow_burn::BurnShape,
     },
+    /// Plain SCSI command for a disk or a tape drive. Fields are validated
+    /// per [`ScsiShape`](crate::allow_scsi::ScsiShape); the entries live in
+    /// [`crate::allow_scsi`].
+    Scsi {
+        opcode: u8,
+        cdb_len: u8,
+        shape: crate::allow_scsi::ScsiShape,
+    },
 }
 
 const LBA_ALL: u64 = 0xffff_ffff_ffff;
@@ -239,7 +247,10 @@ impl AllowEntry {
                     && (c.lba & !LBA_ALL) == 0
                     && (c.lba & lba_mask) == lba_value
             }
-            Matcher::NvmeAdmin { .. } | Matcher::Mmc { .. } | Matcher::Burn { .. } => false,
+            Matcher::NvmeAdmin { .. }
+            | Matcher::Mmc { .. }
+            | Matcher::Burn { .. }
+            | Matcher::Scsi { .. } => false,
         }
     }
 
@@ -248,7 +259,10 @@ impl AllowEntry {
             Matcher::NvmeAdmin { opcode, select, .. } => {
                 c.opcode == opcode && (c.cdw10 & 0xff) as u8 == select
             }
-            Matcher::Ata { .. } | Matcher::Mmc { .. } | Matcher::Burn { .. } => false,
+            Matcher::Ata { .. }
+            | Matcher::Mmc { .. }
+            | Matcher::Burn { .. }
+            | Matcher::Scsi { .. } => false,
         }
     }
 }

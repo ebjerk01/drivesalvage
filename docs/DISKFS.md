@@ -14,6 +14,8 @@ come back.
 | exFAT | SDXC cards (64 GB and up), newer USB sticks | [diskfs/fat.md](diskfs/fat.md) |
 | NTFS | Windows disks | [diskfs/ntfs.md](diskfs/ntfs.md) |
 | ext2, ext3, ext4 | Linux disks | [diskfs/ext.md](diskfs/ext.md) |
+| F2FS, EROFS | Android phones and tablets (userdata, system, vendor) | [ANDROID.md](ANDROID.md) |
+| ZFS | NAS and server disks (pool members) | recognized here; read with `drivesalvage zfs` ([ZFS.md](ZFS.md)) |
 
 Partition tables: MBR (with extended and logical partitions), GPT (with its
 backup at the end of the disk), and disks without a table (a memory card

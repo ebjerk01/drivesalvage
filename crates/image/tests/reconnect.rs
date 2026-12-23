@@ -103,11 +103,22 @@ fn run_rc(
     ro: ReconnectOptions,
     stop: &AtomicBool,
 ) -> Run {
+    run_rc_as(src, finder, o, ro, stop, me())
+}
+
+fn run_rc_as(
+    src: &mut FaultSource,
+    finder: &mut FakeFinder,
+    o: &RescueOptions,
+    ro: ReconnectOptions,
+    stop: &AtomicBool,
+    want: DriveIdentity,
+) -> Run {
     let clock = finder.clock.clone();
     let mut sink = MemSink::default();
     let mut store = MemMapStore::default();
     let mut rec = Rec::default();
-    let mut rc = Reconnector::new(finder, me(), SIZE as u64, "/dev/sdb".into(), ro).unwrap();
+    let mut rc = Reconnector::new(finder, want, SIZE as u64, "/dev/sdb".into(), ro).unwrap();
     let result = rescue_with(
         Rescue {
             source: src,
@@ -499,6 +510,67 @@ fn identities_that_cannot_tell_drives_apart_are_refused() {
         ..links
     };
     assert!(Reconnector::new(&mut f, links, 1, "/dev/sdb".into(), ropts()).is_ok());
+}
+
+fn scsi(serial: &str, naa: &str) -> DriveIdentity {
+    DriveIdentity {
+        method: IdentityMethod::ScsiVpd,
+        model: "SEAGATE ST373455LW".into(),
+        serial: serial.into(),
+        reported_bytes: Some(SIZE as u128),
+        namespace: None,
+        links: if naa.is_empty() {
+            Vec::new()
+        } else {
+            vec![format!("naa:{naa}")]
+        },
+    }
+}
+
+#[test]
+fn a_scsi_disk_is_found_again_by_its_vpd_identity() {
+    let me = scsi("3LQ0ABCD", "5000c50012345678");
+    // Same model, size and serial but another logical unit name: not adopted.
+    let twin = scsi("3LQ0ABCD", "5000c50087654321");
+    let mut src = FaultSource::new(SIZE, 512).vanish_at(4096);
+    let mut finder = FakeFinder {
+        disks: vec![
+            disk("/dev/sdd", SIZE as u64, twin, 1),
+            disk("/dev/sdf", SIZE as u64, me.clone(), 3),
+        ],
+        ..FakeFinder::default()
+    };
+    let r = run_rc_as(
+        &mut src,
+        &mut finder,
+        &opts(),
+        ropts(),
+        &AtomicBool::new(false),
+        me,
+    );
+    assert_eq!(r.result.unwrap().end, RunEnd::Finished);
+    assert_eq!(src.reopened(), [PathBuf::from("/dev/sdf")]);
+    let ignored = r.rec.text(EventKind::SourceIgnored);
+    assert!(
+        ignored
+            .iter()
+            .any(|m| m.contains("/dev/sdd") && m.contains("87654321")),
+        "{ignored:?}"
+    );
+    // Neither a serial nor a designator: refused up front.
+    let mut f = FakeFinder::default();
+    let e = Reconnector::new(&mut f, scsi("  ", ""), 1, "/dev/sdb".into(), ropts())
+        .err()
+        .unwrap();
+    assert!(e.contains("VPD 80h"), "{e}");
+    assert!(Reconnector::new(
+        &mut f,
+        scsi("", "5000c500aa"),
+        1,
+        "/dev/sdb".into(),
+        ropts()
+    )
+    .is_ok());
 }
 
 // ---- read timeouts ----------------------------------------------------------

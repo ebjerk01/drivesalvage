@@ -156,6 +156,38 @@ with the given retries, with a speed-method quality scan of each.
   --accuraterip` and `--names` (MusicBrainz) on a pressed audio CD. The kit's
   generated audio is in neither database, so these need a commercial disc.
 
+## SCSI disks and tapes
+
+`scripts/hwtest/scsi.sh` is the kit for the USB-to-SCSI adapter, SCSI
+disks (for example in a 5-bay enclosure) and SCSI tape drives (for
+example Tandberg LTO-2 and LTO-4). It never writes to a disk or a tape.
+
+| Step | Command |
+|---|---|
+| adapter | `scsi.sh adapter`: every SCSI host with its driver (`usb-storage`, `uas`, `aic7xxx`, `sym53c8xx`, `mpt*`), the USB VID:PID and speed, and the devices behind it, from sysfs only (no command sent) |
+| disk | `scsi.sh disk --vendor V --product P [--serial S]`: identify (`--type scsi` and auto), logs, `sg_inq`/`sg_vpd`/`sg_readcap`/`sg_logs` as oracles, a read-only surface sample (`--sample N` reads of 1 MiB, O_DIRECT, timed) |
+| disk image | add `--image-to DIR`: `image` with SG_IO READ (16), a 30 s command timeout and `--wait-reconnect=300`, into DIR only (new or empty, not on the disk) |
+| tape | `scsi.sh tape --vendor V --product P`: `tape identify` (density, cartridge memory, TapeAlert 12h), `sg_inq`, `sg_logs` |
+| tape read | add `--read-to DIR [--max-files N] [--rewind]`: `tape read` of one cartridge into DIR (`--rewind` adds `--allow-tape-motion`) |
+
+Guards: the device is found by its sysfs vendor and product (and the VPD
+serial with `--serial`), exactly one must match (`--dev` narrows it), a
+disk with anything mounted or swapped on it is refused, `scsi_debug` is
+accepted only with `--mock` and nothing else then. Without `--run` it is a
+dry run that prints the commands. Results: `OUT/scsi-KIND-UTCTIME/` with
+one log per step, `steps.jsonl` and `manifest.sha256`.
+
+Order for a new adapter and enclosure: `adapter` (is the HBA or bridge
+seen, at which speed, with which LUNs), then `disk` dry runs, then `disk
+--run` on each disk, then `--image-to` for a disk worth keeping. For the
+tape drives: `tape --run` with an empty drive, then with a cartridge whose
+content is known, then `--read-to` with `--max-files 1`, then the whole
+cartridge. Check that the cartridge's write-protect tab is set first; the
+tool never writes, but the tab protects against everything else.
+
+Tried on `scsi_debug` disks (with injected medium errors) and a
+`scsi_debug` tape with `--mock`; not yet on real hardware.
+
 ## Mock mode
 
 ```sh

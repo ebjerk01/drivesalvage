@@ -1,0 +1,30 @@
+[package]
+name = "drivesalvage-android"
+description = "Read-only readers for Android storage images: sparse images, dynamic partitions (super/LP), boot images, AVB vbmeta, Android backups and GPT naming (drivesalvage)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesalvage-discfs = { path = "../discfs" }
+drivesalvage-diskfs = { path = "../diskfs" }
+# MIT OR Apache-2.0
+serde = { version = "1", features = ["derive"] }
+# MIT OR Apache-2.0 (miniz_oxide backend, pure Rust): gzip ramdisks/kernels,
+# zlib streams of Android backups.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# MIT, pure Rust (no unsafe by default): LZ4 legacy-frame ramdisks and kernels.
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-decode", "std"] }
+# MIT OR Apache-2.0: AVB hash descriptors, LP metadata checksums.
+sha2 = "0.10"
+# MIT OR Apache-2.0: sparse image CRC32 chunks.
+crc32fast = "1"
+
+[dev-dependencies]
+# MIT OR Apache-2.0
+serde_json = "1"
+
+[lints]
+workspace = true

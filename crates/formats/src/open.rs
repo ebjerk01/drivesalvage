@@ -72,6 +72,14 @@ pub enum Format {
     Isz,
     /// AaruFormat image (decoded on the fly).
     Aaru,
+    /// QEMU qcow2 disk (decoded on the fly).
+    Qcow2,
+    /// VMware VMDK disk (decoded on the fly).
+    Vmdk,
+    /// VirtualBox VDI disk (decoded on the fly).
+    Vdi,
+    /// EWF/E01 forensic image (decoded on the fly).
+    Ewf,
 }
 
 impl Format {
@@ -91,6 +99,10 @@ impl Format {
             Format::Vhdx => "vhdx",
             Format::Isz => "isz",
             Format::Aaru => "aaruformat",
+            Format::Qcow2 => "qcow2",
+            Format::Vmdk => "vmdk",
+            Format::Vdi => "vdi",
+            Format::Ewf => "e01",
         }
     }
 }
@@ -192,8 +204,8 @@ fn sibling(p: &Path, ext: &str) -> Option<PathBuf> {
 /// Opens the image at `path`.
 pub fn open(path: &Path) -> Result<Image, FormatError> {
     fsio::regular_input(path)?;
-    // Containers (DMG, VHD, VHDX, ISZ, AaruFormat) are recognised by signature,
-    // not by name.
+    // Containers (DMG, VHD, VHDX, ISZ, AaruFormat, qcow2, VMDK, VDI, E01) are
+    // recognised by signature, not by name.
     if let Some(img) = crate::container::open_image(path)? {
         return Ok(img);
     }

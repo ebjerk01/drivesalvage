@@ -8,8 +8,8 @@
 //! FAT, exFAT and the other disk file systems, each written from its public
 //! specification) and `drivesalvage-image` (GNU ddrescue mapfiles). The image
 //! and the mapfile are opened read-only, only after `stat` shows regular
-//! files; VHD, VHDX, DMG and ISZ containers are read through
-//! `drivesalvage-formats`.
+//! files; VHD, VHDX, DMG, ISZ, qcow2, VMDK, VDI and E01 containers are read
+//! through `drivesalvage-formats`.
 
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
@@ -57,8 +57,8 @@ USAGE:
     drivesalvage disk info <IMAGE> [--map MAPFILE] [--search] [--json]
 
 IMAGE is a disk image: what `drivesalvage image` (or GNU ddrescue) rescued, a
-raw .img/.dd of a disk, memory card or USB stick, or a VHD, VHDX, DMG or ISZ
-container. The mapfile says which bytes were rescued; without --map, a
+raw .img/.dd of a disk, memory card or USB stick, or a VHD, VHDX, DMG, ISZ,
+qcow2, VMDK, VDI or E01 (EnCase) image. The mapfile says which bytes were rescued; without --map, a
 mapfile next to the image (IMAGE.map, or the same name ending in .map) is
 used when there is one (--no-map: none).
 
@@ -303,6 +303,35 @@ pub fn find_map(image: &Path) -> Option<PathBuf> {
 /// next to it when `auto_map`).
 pub fn open(image: &Path, map: Option<&Path>, auto_map: bool) -> Result<Opened, String> {
     regular_input("image", image)?;
+    // A volume file (`raid assemble --volume`): the array or LV it names,
+    // read through its members, with what cannot be rebuilt as bad ranges.
+    if drivesalvage_raid::volume::is_volume_file(image) {
+        if map.is_some() {
+            return Err(format!(
+                "--map applies to a raw image; {} is a volume file (its members' mapfiles are used)",
+                image.display()
+            ));
+        }
+        let spec = drivesalvage_raid::volume::read_file(image)?;
+        let v = drivesalvage_raid::volume::open(&spec)?;
+        let bad = v.source.bad().clone();
+        let rescued = v
+            .source
+            .size()
+            .saturating_sub(bad.total_below(v.source.size()));
+        let reader: Reader = Box::new(drivesalvage_raid::Reader::new(v.source));
+        let img = DiscImage::new(reader, 0, bad)
+            .map_err(|e| format!("cannot read volume {}: {e}", image.display()))?;
+        let size = img.size();
+        return Ok(Opened {
+            img,
+            map: None,
+            map_found: false,
+            container: Some("volume"),
+            size,
+            rescued_bytes: Some(rescued),
+        });
+    }
     let (reader, container): (Reader, Option<&'static str>) =
         match drivesalvage_formats::container::open(image)
             .map_err(|e| format!("cannot open image {}: {e}", image.display()))?
@@ -585,6 +614,12 @@ pub fn extract(
             }
             continue;
         }
+        // Compressed EROFS files are decompressed only now (android).
+        let mut ready = e.clone();
+        if let Err(err) = drivesalvage_diskfs::prepare_entry(&mut vol, &mut ready) {
+            ready.set_unknown(format!("cannot decompress: {err}"));
+        }
+        let e = &ready;
         let r = extract_entries(&mut vol, std::slice::from_ref(e), out, eo, None)
             .map_err(|err| format!("cannot write into {}: {err}", out.display()))?;
         if e.deleted {

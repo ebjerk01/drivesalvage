@@ -509,6 +509,17 @@ and long reads get interrupted.
   cdrom driver (`CDROMEJECT`, `CDROMCLOSETRAY` ioctls, no MMC command) after
   a simulation, so the drive reads the disc afresh. It only runs when asked.
 
+## ZFS recovery (`zfs`)
+
+`drivesalvage zfs` reads pool members from images: opened read-only, never
+written, never imported. Block devices are refused unless `--allow-device`
+is given, and are then opened read-only too; no command is sent to them.
+drivesalvage never calls `zpool` or `zfs`. Bytes a mapfile marks as not
+rescued are never used as data. Encrypted datasets are listed, never
+decrypted, and no key or passphrase is asked for. `extract` creates new
+files only (`--force` to replace) and refuses to write through symlinks
+([ZFS.md](ZFS.md)).
+
 ## Quality scans (`quality`)
 
 `quality` reads the disc with READ CD (raw, with or without C2 error
@@ -517,6 +528,85 @@ identify commands of `optical identify`. It sends no MODE SELECT or SET
 speed command, so the drive keeps its own settings, and no vendor command:
 C1 counts, DVD PI/PO and BD LDC/BIS are therefore not available
 ([QUALITY.md](QUALITY.md)).
+
+## SCSI disks and tapes
+
+SCSI disks and tape drives ([SCSI.md](SCSI.md)) have their own
+compile-time allow-list, `crates/transport/src/allow_scsi.rs`, checked
+every field of the CDB against the buffer before any I/O; a `const`
+assertion keeps each entry's effect what its table says. Disks and tapes
+have separate lists (`ScsiTarget::Block`, `ScsiTarget::Tape`), and the
+Linux transport sends tape commands only to a tape node and disk commands
+only to a disk node.
+
+- **Disks, `Effect::Read` only:** TEST UNIT READY, REQUEST SENSE, INQUIRY
+  (standard; VPD 00h/80h/83h/89h/B0h/B1h), READ CAPACITY (10)/(16), LOG
+  SENSE of pages 00h/02h/03h/05h/06h/0Dh/0Eh/10h/11h/15h/2Fh with PC=01b
+  and SP=PPC=0 (nothing saved or reset), READ DEFECT DATA (10)/(12) of the
+  grown list header only (the count), and READ (16) with RDPROTECT, DPO,
+  FUA and the group number zero, 512 to 4096-byte blocks. ATA commands
+  through a SAT layer keep using the ATA allow-list.
+- **Tapes, `Effect::Read`:** TEST UNIT READY, REQUEST SENSE, INQUIRY, READ
+  BLOCK LIMITS, MODE SENSE (6) of pages 0Fh/10h/3Fh (current values), REPORT
+  DENSITY SUPPORT, READ ATTRIBUTE (attribute values, partitions 0-3), READ
+  POSITION (short form), LOG SENSE of pages 00h/02h/03h/0Ch/0Dh/11h/12h/14h/
+  17h/2Fh, READ (6) with SILI=0, and SPACE (6) **forward** over blocks or
+  filemarks (it moves the tape the way reading does, never backwards and
+  never to end of data).
+- **Tapes, `Effect::DriveState` (opt-in, `--allow-drive-state`):** LOG
+  SENSE of the TapeAlert page 2Eh, because reading it clears the drive's
+  flags. Page 12h (TapeAlert response) is read instead when the drive has
+  it.
+- **Tapes, `Effect::TapeMotion` (opt-in, `--allow-tape-motion`,
+  `Policy::ReadOnlyWithTapeMotion`):** REWIND and LOAD UNLOAD (load or
+  unload only, no retension, no EOT). They move the tape without reading
+  it.
+- **Never sent** (refused before any I/O under every policy; tested with a
+  list of such CDBs and 20 000 random ones): WRITE, WRITE FILEMARKS, ERASE,
+  FORMAT UNIT / FORMAT MEDIUM, MODE SELECT (partitioning, block size,
+  compression), LOCATE, SPACE backwards or to end of data, WRITE ATTRIBUTE,
+  SEND DIAGNOSTIC (self-tests), LOG SELECT, background scans, REASSIGN
+  BLOCKS, START STOP UNIT, PREVENT ALLOW MEDIUM REMOVAL, vendor commands.
+- The rewinding tape node `/dev/stN` is refused (closing it rewinds the
+  tape); `/dev/nstN` or the drive's `/dev/sgN` is required.
+- `tape read` writes only into a new or empty directory; nothing on the
+  tape or in the cartridge memory changes.
+- `identify --type scsi` and auto-detection send ATA IDENTIFY DEVICE
+  through ATA PASS-THROUGH once to a disk (a read on the ATA allow-list);
+  a native SCSI disk refuses it with ILLEGAL REQUEST.
+
+Tested on the kernel's `scsi_debug` (disks with injected medium errors, a
+disk deleted and rescanned mid-run, a tape) and, read-only, on a JMicron
+JM20337 USB bridge with a SATA SSD. **Not yet run on a native SCSI/SAS disk
+or a real tape drive.**
+
+## Android images and dumps (`android`)
+
+`android` only reads its input (an image file, or with
+`--allow-device-source` a block device opened `O_RDONLY`) and sends no
+command to any device. Outputs are created new; an existing file is
+replaced only with `--force`, and an output that is the input is refused.
+Encryption is detected and reported, never decrypted: no keys, no
+passwords, no attempts (FDE, FBE, metadata encryption, encrypted `adb
+backup` files). vbmeta and boot images are parsed and hashed, never
+patched or re-signed ([ANDROID.md](ANDROID.md)).
+## Multi-disk volumes (`raid`)
+
+`raid` reads its members and writes only new files (`-o` image and its
+mapfile, `--volume` volume file; no overwrite without `--force`). It never
+writes to a member, never assembles anything in the kernel (no md or
+device-mapper ioctl, no mdadm or lvm call), and never changes md or LVM
+metadata, so a degraded array is not resynced or marked.
+
+- Members are image files by default. A **block device** is read only when
+  `--allow-device-members` is given (in a volume file: `allow-devices =
+  yes`), opened `O_RDONLY` with plain reads, no ioctl or SCSI/ATA command.
+  Otherwise `raid` refuses it and says to image the disk first: a failing
+  disk should be read once, by `image`, not again on every `disk files`.
+- A volume file is only a list of members and how to put them together:
+  `disk` reading one reads the members, with the same rules.
+- Metadata is parsed bounds-checked from bytes read into memory; hostile
+  and random members are fuzz-tested (`md`, `lvm`, `guess`).
 
 ## Out of scope, permanently
 

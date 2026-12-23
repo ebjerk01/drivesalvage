@@ -228,6 +228,33 @@ impl Transport for MockTransport {
         self.raw_mmc_in(proof, cmd, buf, true)
     }
 
+    fn raw_scsi_cmd(
+        &mut self,
+        proof: Checked,
+        _target: crate::ScsiTarget,
+        cmd: &MmcCommand,
+        buf: &mut [u8],
+        _timeout_ms: u32,
+    ) -> Result<crate::ScsiResponse, TransportError> {
+        self.sent.push(proof.entry().name);
+        let reply = match &mut self.mmc {
+            Some(dev) => dev.0.execute(cmd.cdb(), buf),
+            None => MmcReply::sense(mmc::KEY_ILLEGAL_REQUEST, 0x20, 0x00),
+        };
+        Ok(match reply {
+            MmcReply::Good { transferred } => crate::ScsiResponse {
+                status: 0,
+                transferred: transferred.min(buf.len()),
+                sense_bytes: Vec::new(),
+            },
+            MmcReply::Check { sense, transferred } => crate::ScsiResponse {
+                status: 2,
+                transferred: transferred.min(buf.len()),
+                sense_bytes: sense,
+            },
+        })
+    }
+
     fn raw_mmc_out(
         &mut self,
         proof: Checked,

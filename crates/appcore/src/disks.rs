@@ -7,7 +7,9 @@
 //! `queue/rotational`, `queue/logical_block_size`, `device/model`,
 //! `device/vendor`), SPC-4 VPD page 80h (unit serial number: 4-byte header,
 //! then the serial) and the udev database (`/run/udev/data/bMAJ:MIN`,
-//! `E:ID_SERIAL_SHORT=`). Nothing here sends a command to a device.
+//! `E:ID_SERIAL_SHORT=`), and the SCSI transport path from sysfs
+//! (`drivesalvage::scsidisk::transport_path`: host, host driver, USB bridge).
+//! Nothing here sends a command to a device.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +23,8 @@ pub enum Bus {
     Sata,
     Nvme,
     Mmc,
+    /// Behind a SCSI host adapter: SAS/RAID HBA or parallel SCSI.
+    Scsi,
     Virtual,
     Other,
 }
@@ -32,6 +36,7 @@ impl Bus {
             Bus::Sata => "SATA/SAS",
             Bus::Nvme => "NVMe",
             Bus::Mmc => "SD/MMC",
+            Bus::Scsi => "SCSI/SAS",
             Bus::Virtual => "virtual",
             Bus::Other => "other",
         }
@@ -57,6 +62,9 @@ pub struct Disk {
     pub mounts: Vec<String>,
     /// The running system lives on it (/, /boot, /home, /usr, /var, swap).
     pub system: bool,
+    /// The SCSI transport path in one line (`sd*` disks): bus, USB bridge
+    /// and speed, host driver, host and H:C:T:L.
+    pub transport: Option<String>,
 }
 
 impl Disk {
@@ -84,6 +92,8 @@ impl Disk {
         match (self.bus, self.rotational) {
             (Bus::Nvme, _) => "NVMe SSD",
             (Bus::Mmc, _) => "memory card",
+            (Bus::Scsi, true) => "SCSI hard disk",
+            (Bus::Scsi, false) => "SCSI SSD",
             (_, true) => "hard disk",
             (Bus::Usb, false) => "USB flash or SSD",
             (_, false) => "SSD",
@@ -133,12 +143,21 @@ pub fn scan(sys: &Path, udev: &Path, mounts: &str, swaps: &str) -> Vec<Disk> {
         let base = e.path();
         let real = fs::canonicalize(&base).unwrap_or_else(|_| base.clone());
         let real_s = real.to_string_lossy();
+        let path = name
+            .starts_with("sd")
+            .then(|| drivesalvage::scsidisk::transport_path(sys, &name))
+            .flatten();
+        let scsi_hba = path
+            .as_ref()
+            .is_some_and(|p| matches!(p.bus, "SAS/RAID HBA" | "parallel SCSI (SPI)"));
         let bus = if real_s.contains("/usb") {
             Bus::Usb
         } else if name.starts_with("nvme") {
             Bus::Nvme
         } else if name.starts_with("mmcblk") {
             Bus::Mmc
+        } else if scsi_hba {
+            Bus::Scsi
         } else if real_s.contains("/virtual/") || real_s.contains("/pseudo") {
             Bus::Virtual
         } else if real_s.contains("/ata") || name.starts_with("sd") {
@@ -214,6 +233,7 @@ pub fn scan(sys: &Path, udev: &Path, mounts: &str, swaps: &str) -> Vec<Disk> {
             bus,
             mounts: mounts_of,
             system,
+            transport: path.map(|p| p.summary()),
             name,
         });
     }
@@ -295,7 +315,8 @@ impl Health {
 /// the conventional ATA attributes for reallocated (5), reported
 /// uncorrectable (187), pending (197) and offline-uncorrectable (198)
 /// sectors, the last self-test result, and the NVMe critical warnings and
-/// media errors.
+/// media errors. SCSI disks carry their own verdict (`health.verdict`:
+/// good, watch, failing, unknown), used as it is.
 pub fn health(logs: &Value) -> Health {
     let r = &logs["result"];
     let mut reasons = Vec::new();
@@ -304,6 +325,29 @@ pub fn health(logs: &Value) -> Health {
         level = level.max(l);
         reasons.push(why);
     };
+    if let Some(v) = r["health"]["verdict"].as_str() {
+        // SCSI (`logs --type scsi`): the verdict is already made.
+        let level = match v {
+            "good" => Level::Good,
+            "watch" => Level::Warning,
+            "failing" => Level::Failing,
+            _ => Level::Unknown,
+        };
+        let why: Vec<&str> = r["health"]["reasons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        return Health {
+            level,
+            text: if why.is_empty() {
+                "no warnings".into()
+            } else {
+                why.join("; ")
+            },
+        };
+    }
     if let Some(h) = r.get("smart_health").filter(|h| !h.is_null()) {
         let warnings: Vec<&str> = h["critical_warnings"]
             .as_array()
@@ -444,6 +488,8 @@ mod tests {
         assert_eq!(s.mounts, vec!["/media/x y"]);
         assert!(!s.system);
         assert_eq!(s.kind(), "USB flash or SSD");
+        // No sys/class/block in this tree: no transport path.
+        assert_eq!(s.transport, None);
         assert!(s.title().starts_with("Samsung Portable SSD (sdb, "));
         assert_eq!(n.bus, Bus::Nvme);
         assert_eq!(n.serial.as_deref(), Some("NV123"));
@@ -479,5 +525,40 @@ mod tests {
         assert_eq!(h.level, Level::Failing);
         assert!(h.text.contains("2 media errors"));
         assert_eq!(health(&json!({"result": {}})).level, Level::Unknown);
+        // SCSI: the verdict of `logs --type scsi` is used as it is.
+        let scsi = |v: &str, why: &[&str]| json!({"result": {"vendor": "SEAGATE", "health": {"verdict": v, "reasons": why}}});
+        let h = health(&scsi("watch", &["4 grown defects", "temperature 62 C"]));
+        assert_eq!(h.level, Level::Warning);
+        assert_eq!(h.text, "4 grown defects; temperature 62 C");
+        assert_eq!(
+            health(&scsi("failing", &["failure predicted"])).level,
+            Level::Failing
+        );
+        let h = health(&scsi("good", &[]));
+        assert_eq!((h.level, h.text.as_str()), (Level::Good, "no warnings"));
+        assert_eq!(health(&scsi("unknown", &[])).level, Level::Unknown);
+    }
+
+    #[test]
+    fn scsi_disks_have_their_own_kind() {
+        let mut d = Disk {
+            name: "sdc".into(),
+            node: "/dev/sdc".into(),
+            model: "ST373455LW".into(),
+            vendor: "SEAGATE".into(),
+            serial: None,
+            size: 73 << 30,
+            logical_block: 512,
+            rotational: true,
+            removable: false,
+            bus: Bus::Scsi,
+            mounts: Vec::new(),
+            system: false,
+            transport: Some("parallel SCSI (SPI), aic7xxx, host2 2:0:3:0".into()),
+        };
+        assert_eq!(d.kind(), "SCSI hard disk");
+        assert_eq!(d.bus.name(), "SCSI/SAS");
+        d.rotational = false;
+        assert_eq!(d.kind(), "SCSI SSD");
     }
 }

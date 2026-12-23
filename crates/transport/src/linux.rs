@@ -68,6 +68,17 @@ pub enum DeviceKind {
     /// Optical drive speaking MMC: `/dev/srN`, or its `/dev/sgN` node when chosen
     /// explicitly.
     Mmc,
+    /// Tape drive (SSC): the non-rewinding `/dev/nstN`, or its `/dev/sgN` node
+    /// when chosen explicitly. The rewinding `/dev/stN` nodes are refused by
+    /// [`LinuxDevice::open`]: closing one rewinds the tape.
+    Tape,
+}
+
+/// A rewinding st node (`st0`, `st0l`, `st0m`, `st0a`): the st driver
+/// rewinds the tape when it is closed.
+pub fn is_rewinding_tape_name(name: &str) -> bool {
+    name.strip_prefix("st")
+        .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 impl DeviceKind {
@@ -80,6 +91,8 @@ impl DeviceKind {
             Some(DeviceKind::Nvme)
         } else if name.starts_with("sr") || name.starts_with("scd") {
             Some(DeviceKind::Mmc)
+        } else if name.starts_with("nst") || is_rewinding_tape_name(name) {
+            Some(DeviceKind::Tape)
         } else if name.starts_with("sd") || name.starts_with("sg") {
             Some(DeviceKind::AtaSat)
         } else {
@@ -148,6 +161,20 @@ impl LinuxDevice {
     /// Open `path` read-only and non-blocking. Fails unless it is a block or
     /// character device.
     pub fn open(path: &Path, kind: DeviceKind) -> io::Result<LinuxDevice> {
+        if kind == DeviceKind::Tape {
+            let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let name = real.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if is_rewinding_tape_name(name) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "{} is a rewinding tape node: closing it rewinds the tape; use the \
+                         non-rewinding /dev/n{name} or the drive's /dev/sgN",
+                        path.display()
+                    ),
+                ));
+            }
+        }
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
@@ -363,6 +390,43 @@ impl Transport for LinuxDevice {
         mmc::evaluate(&st, &sense[..sense_len], buf.len(), true)
     }
 
+    fn raw_scsi_cmd(
+        &mut self,
+        _proof: Checked,
+        target: crate::ScsiTarget,
+        cmd: &MmcCommand,
+        buf: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<crate::ScsiResponse, TransportError> {
+        let ok = match target {
+            crate::ScsiTarget::Block => self.kind == DeviceKind::AtaSat,
+            crate::ScsiTarget::Tape => self.kind == DeviceKind::Tape,
+        };
+        if !ok {
+            return Err(TransportError::NotSupported(
+                "SCSI disk commands need a disk node (/dev/sdX, /dev/sgN), tape commands a tape \
+                 node (/dev/nstN, /dev/sgN opened as a tape)",
+            ));
+        }
+        let mut sense = [0u8; 96];
+        let out = sys::sg_io(self.file.as_fd(), cmd.cdb(), buf, &mut sense, timeout_ms)?;
+        // DRIVER_SENSE (08h) only says sense data is present; low bits are errors.
+        if out.host_status != 0 || out.driver_status & 0x07 != 0 {
+            return Err(TransportError::Host {
+                scsi_status: out.status,
+                host_status: out.host_status,
+                driver_status: out.driver_status,
+            });
+        }
+        let sense_len = usize::from(out.sb_len_wr).min(sense.len());
+        let resid = usize::try_from(out.resid.max(0)).unwrap_or(0);
+        Ok(crate::ScsiResponse {
+            status: out.status,
+            transferred: buf.len().saturating_sub(resid),
+            sense_bytes: sense[..sense_len].to_vec(),
+        })
+    }
+
     fn raw_mmc_out(
         &mut self,
         _proof: Checked,
@@ -421,6 +485,22 @@ mod tests {
             DeviceKind::from_path(Path::new("/nonexistent/sr0")),
             Some(DeviceKind::Mmc)
         );
+        assert_eq!(
+            DeviceKind::from_path(Path::new("/nonexistent/nst0")),
+            Some(DeviceKind::Tape)
+        );
+        assert_eq!(
+            DeviceKind::from_path(Path::new("/nonexistent/st0")),
+            Some(DeviceKind::Tape)
+        );
+        assert!(is_rewinding_tape_name("st0l") && !is_rewinding_tape_name("nst0"));
+        assert!(!is_rewinding_tape_name("stdin"));
+    }
+
+    #[test]
+    fn rewinding_tape_nodes_are_refused() {
+        let r = LinuxDevice::open(Path::new("/nonexistent/st0"), DeviceKind::Tape);
+        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]

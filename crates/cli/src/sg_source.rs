@@ -9,15 +9,18 @@
 //! may reset the device; the next command then sees UNIT ATTENTION (reset),
 //! which is retried once.
 //!
-//! Outcomes: GOOD is data; MEDIUM ERROR, HARDWARE ERROR, ABORTED COMMAND and
-//! other sense are a media failure of that command (the engine trims and
-//! scrapes); the host adapter's DID_TIME_OUT is a timeout (left for later);
+//! Outcomes: GOOD is data; RECOVERED ERROR is good data, counted; MEDIUM
+//! ERROR, HARDWARE ERROR and other sense are a media failure of that command
+//! (the engine trims and scrapes), reported with the sense explained and the
+//! failing LBA from the INFORMATION field; UNIT ATTENTION after a reset and
+//! ABORTED COMMAND are sent again once; the host adapter's DID_TIME_OUT is a timeout (left for later);
 //! DID_NO_CONNECT / DID_BAD_TARGET, ENODEV, ENXIO and NOT READY with MEDIUM
 //! NOT PRESENT mean the device went away; ILLEGAL REQUEST stops the run (the
 //! disk does not take READ (16), or a wrong sector size).
 //!
-//! Every command goes through the transport's SBC allow-list (READ (16),
-//! `Effect::Read`): no other command can be sent this way.
+//! Every command goes through the transport's SCSI disk allow-list
+//! (`allow_scsi::BLOCK_LIST`, READ (16), `Effect::Read`), which keeps the
+//! complete sense data: no other command can be sent this way.
 //!
 //! Provenance: original code; SBC-3 5.13 (READ (16)), SPC-4 4.5 (sense), the
 //! Linux SCSI generic driver's documented SG_IO interface (host status codes
@@ -25,9 +28,11 @@
 
 use std::io;
 
+use drivesalvage_core::Policy;
 use drivesalvage_image::{BlockSource, ReadError};
-use drivesalvage_transport::allow_ext::read16;
-use drivesalvage_transport::{Transport, TransportError};
+use drivesalvage_transport::mmc::SenseData;
+use drivesalvage_transport::scsi::{explain, explain_within, read16, status_name};
+use drivesalvage_transport::{ScsiResponse, ScsiTarget, Transport, TransportError};
 
 /// SG_IO host status: the command timed out.
 const DID_TIME_OUT: u16 = 0x03;
@@ -47,10 +52,17 @@ pub struct SgSource<T: Transport> {
     sector: u32,
     timeout_ms: u32,
     max_blocks: u32,
-    /// Commands sent, timeouts seen, unit attentions retried.
+    /// Commands sent, timeouts seen, unit attentions and aborted commands
+    /// retried, recovered errors (good data the disk had to work for),
+    /// medium errors.
     pub commands: u64,
     pub timeouts: u64,
     pub retried_unit_attentions: u64,
+    pub retried_aborted: u64,
+    pub recovered: u64,
+    pub medium_errors: u64,
+    /// The explanation of the most recent sense data.
+    pub last_sense: Option<String>,
 }
 
 fn err(kind: io::ErrorKind, msg: String) -> io::Error {
@@ -88,6 +100,10 @@ impl<T: Transport> SgSource<T> {
             commands: 0,
             timeouts: 0,
             retried_unit_attentions: 0,
+            retried_aborted: 0,
+            recovered: 0,
+            medium_errors: 0,
+            last_sense: None,
         })
     }
 
@@ -96,6 +112,7 @@ impl<T: Transport> SgSource<T> {
         self.timeout_ms
     }
 
+    /// A transport failure (no SCSI reply): timeout, device gone, ioctl error.
     fn classify(&mut self, e: TransportError, good: usize) -> ReadError {
         let io_e = |m: String| err(io::ErrorKind::Other, m);
         match e {
@@ -122,19 +139,50 @@ impl<T: Transport> SgSource<T> {
             TransportError::Io(e) if drivesalvage_image::source::is_media_error(&e) => {
                 ReadError::Media { good, error: e }
             }
-            TransportError::Sense {
-                key: 2, asc: 0x3a, ..
-            } => ReadError::Gone(io_e("medium not present".into())),
-            TransportError::Sense { key: 5, asc, ascq } => ReadError::Fatal(io_e(format!(
-                "the disk refused READ (16): ILLEGAL REQUEST {asc:02x}h/{ascq:02x}h"
-            ))),
-            e @ (TransportError::Sense { .. }
-            | TransportError::Host { .. }
-            | TransportError::ShortTransfer { .. }) => ReadError::Media {
-                good,
-                error: err(io::ErrorKind::Other, e.to_string()),
-            },
+            e @ (TransportError::Host { .. } | TransportError::ShortTransfer { .. }) => {
+                ReadError::Media {
+                    good,
+                    error: err(io::ErrorKind::Other, e.to_string()),
+                }
+            }
             e => ReadError::Fatal(io_e(e.to_string())),
+        }
+    }
+
+    /// A SCSI reply with sense data: decided from the sense key, with the
+    /// explanation (and the failing LBA from the INFORMATION field) in the
+    /// error. `lba`/`blocks`: the command; `done`: good bytes before it.
+    fn classify_sense(
+        &mut self,
+        s: &SenseData,
+        r: &ScsiResponse,
+        lba: u64,
+        blocks: u64,
+        done: usize,
+    ) -> ReadError {
+        let ss = self.sector as usize;
+        // An INFORMATION field outside this command's blocks is not trusted.
+        let named = s.information.filter(|&i| i >= lba && i < lba + blocks);
+        let text = explain_within(s, lba, lba + blocks - 1);
+        self.last_sense = Some(text.clone());
+        let io_e = |m: String| err(io::ErrorKind::Other, m);
+        match (s.key, s.asc) {
+            (2, 0x3a) => ReadError::Gone(io_e(text)),
+            (5, _) => ReadError::Fatal(io_e(format!("the disk refused READ (16): {text}"))),
+            _ => {
+                // Data before the failing block counts only when the device
+                // both names that block and transferred up to it.
+                let before = named.map_or(0, |i| {
+                    ((i - lba) as usize * ss).min(r.transferred / ss * ss)
+                });
+                if s.key == 3 {
+                    self.medium_errors += 1;
+                }
+                ReadError::Media {
+                    good: done + before,
+                    error: io_e(text),
+                }
+            }
         }
     }
 }
@@ -162,21 +210,59 @@ impl<T: Transport> BlockSource for SgSource<T> {
             let lba = (pos + done as u64) / ss as u64;
             let cmd = read16(lba, n as u32);
             let part = &mut buf[done..done + n * ss];
-            let mut r = self.dev.scsi_read16(&cmd, part, self.timeout_ms);
-            self.commands += 1;
-            // A reset (after an earlier timeout) is reported once; the command
-            // was not executed.
-            if let Err(TransportError::Sense { key: 6, asc, .. }) = r {
-                if asc != 0x28 && asc != 0x3a {
-                    self.retried_unit_attentions += 1;
-                    r = self.dev.scsi_read16(&cmd, part, self.timeout_ms);
-                    self.commands += 1;
+            let mut tries = 0;
+            let r = loop {
+                tries += 1;
+                self.commands += 1;
+                let r = match self.dev.scsi(
+                    ScsiTarget::Block,
+                    Policy::ReadOnly,
+                    &cmd,
+                    part,
+                    self.timeout_ms,
+                ) {
+                    Ok(r) => r,
+                    Err(e) => return Err(self.classify(e, done)),
+                };
+                // A reset (after an earlier timeout, a bus or USB bridge
+                // reset) is reported once and the command did not run; an
+                // ABORTED COMMAND is usually the connection. Both are sent
+                // again once.
+                let again = r.sense().is_some_and(|s| {
+                    (s.key == 6 && s.asc != 0x28 && s.asc != 0x3a) || s.key == 0xb
+                });
+                if again && tries == 1 && !r.is_success() {
+                    if r.sense().is_some_and(|s| s.key == 6) {
+                        self.retried_unit_attentions += 1;
+                    } else {
+                        self.retried_aborted += 1;
+                    }
+                    continue;
                 }
+                break r;
+            };
+            if r.is_success() {
+                if let Some(s) = r.recovered() {
+                    self.recovered += 1;
+                    self.last_sense = Some(explain(&s));
+                }
+                done += n * ss;
+                continue;
             }
-            match r {
-                Ok(_) => done += n * ss,
-                Err(e) => return Err(self.classify(e, done)),
-            }
+            return Err(match r.sense() {
+                Some(s) => self.classify_sense(&s, &r, lba, n as u64, done),
+                None => ReadError::Media {
+                    good: done,
+                    error: err(
+                        io::ErrorKind::Other,
+                        format!(
+                            "READ (16) ended with SCSI status {:02x}h ({})",
+                            r.status,
+                            status_name(r.status)
+                        ),
+                    ),
+                },
+            });
         }
         Ok(())
     }
@@ -285,5 +371,83 @@ mod tests {
             Err(ReadError::Fatal(_))
         ));
         assert!(SgSource::new(MockTransport::new(), 0, 520, 500, None).is_err());
+    }
+
+    /// Blocks 0-99 read; 50 is RECOVERED, 60 aborts once, 70 is a medium error
+    /// with the LBA in the INFORMATION field and the data before it transferred.
+    struct Sensing {
+        aborted: bool,
+    }
+
+    impl MmcDevice for Sensing {
+        fn execute(&mut self, cdb: &[u8], buf: &mut [u8]) -> MmcReply {
+            let lba = u64::from_be_bytes(cdb[2..10].try_into().unwrap());
+            let n = u32::from_be_bytes(cdb[10..14].try_into().unwrap()) as u64;
+            buf.fill(0x33);
+            let r = lba..lba + n;
+            if r.contains(&60) && !self.aborted {
+                self.aborted = true;
+                return MmcReply::sense(0xb, 0x47, 0);
+            }
+            if r.contains(&90) {
+                // A fixed INFORMATION value outside the command (scsi_debug
+                // reports 0x1234 for every injected medium error).
+                return MmcReply::Check {
+                    sense: drivesalvage_transport::mmc::fixed_sense(3, 0x11, 0, Some(0x1234)),
+                    transferred: buf.len(),
+                };
+            }
+            if r.contains(&70) {
+                return MmcReply::Check {
+                    sense: drivesalvage_transport::mmc::fixed_sense(3, 0x11, 0, Some(70)),
+                    transferred: ((70 - lba) * 512) as usize,
+                };
+            }
+            if r.contains(&50) {
+                return MmcReply::Check {
+                    sense: drivesalvage_transport::mmc::fixed_sense(1, 0x18, 0, Some(50)),
+                    transferred: buf.len(),
+                };
+            }
+            MmcReply::Good {
+                transferred: buf.len(),
+            }
+        }
+    }
+
+    #[test]
+    fn sense_is_explained_with_the_failing_lba() {
+        let t = MockTransport::new().with_mmc(Sensing { aborted: false });
+        let mut s = SgSource::new(t, 100 * 512, 512, 500, Some(16 * 512)).unwrap();
+        let mut buf = vec![0u8; 16 * 512];
+        s.read_at(48 * 512, &mut buf).unwrap();
+        assert_eq!(s.recovered, 1);
+        assert!(s
+            .last_sense
+            .as_deref()
+            .unwrap()
+            .contains("recovered error at LBA 50"));
+        s.read_at(56 * 512, &mut buf[..8 * 512]).unwrap();
+        assert_eq!(s.retried_aborted, 1);
+        match s.read_at(64 * 512, &mut buf) {
+            Err(ReadError::Media { good, error }) => {
+                assert_eq!(good, 6 * 512, "blocks 64-69 were transferred before LBA 70");
+                let m = error.to_string();
+                assert!(m.contains("medium error at LBA 70"), "{m}");
+            }
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(s.medium_errors, 1);
+        match s.read_at(88 * 512, &mut buf[..8 * 512]) {
+            Err(ReadError::Media { good, error }) => {
+                assert_eq!(good, 0, "an INFORMATION outside the read names no block");
+                let m = error.to_string();
+                assert!(
+                    m.starts_with("medium error in LBA 88-95 (the device named LBA 4660"),
+                    "{m}"
+                );
+            }
+            o => panic!("{o:?}"),
+        }
     }
 }

@@ -42,12 +42,14 @@ pub mod allow;
 pub mod allow_burn;
 pub mod allow_ext;
 pub mod allow_mmc;
+pub mod allow_scsi;
 pub mod ata;
 pub mod blockdev;
 pub mod error;
 pub mod mmc;
 pub mod mock;
 pub mod nvme;
+pub mod scsi;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -60,6 +62,7 @@ pub use ata::{AtaCommand, AtaOutcome, AtaRegisters};
 pub use error::TransportError;
 pub use mmc::{MmcCommand, MmcOutcome};
 pub use nvme::{NvmeAdminCommand, NvmeOutcome};
+pub use scsi::{ScsiResponse, ScsiTarget};
 
 mod sealed {
     /// Proof that a command passed the allow-list and policy check. It can only be
@@ -266,6 +269,65 @@ pub trait Transport {
         Ok((
             reference.page().to_vec(),
             data[mmc::MODE_HEADER10_LEN..].to_vec(),
+        ))
+    }
+
+    /// Send a plain SCSI command from the allow-list of `target`
+    /// ([`allow_scsi::BLOCK_LIST`] for disks, [`allow_scsi::TAPE_LIST`] for
+    /// tape drives) under `policy`, filling `buf` (empty for commands without
+    /// data), with its own timeout. The policy and every CDB field are checked
+    /// before any I/O; [`Policy::ReadOnly`] permits only reads.
+    ///
+    /// The reply keeps its status and complete sense data (CHECK CONDITION is
+    /// not an `Err` here: a tape reports filemarks and block lengths that
+    /// way); use [`ScsiResponse::into_result`] where only success counts.
+    /// `Err` means the command was refused, or the host, driver or ioctl
+    /// failed. Reads ([`ScsiShape::Read16`](allow_scsi::ScsiShape)) must
+    /// transfer the whole buffer.
+    fn scsi(
+        &mut self,
+        target: ScsiTarget,
+        policy: Policy,
+        cmd: &MmcCommand,
+        buf: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<ScsiResponse, TransportError> {
+        let checked = allow_scsi::check(target, policy, cmd, buf.len())?;
+        let r = self.raw_scsi_cmd(checked.proof, target, cmd, buf, timeout_ms)?;
+        if checked.exact && r.is_success() && r.transferred != buf.len() {
+            return Err(TransportError::ShortTransfer {
+                expected: buf.len(),
+                got: r.transferred,
+            });
+        }
+        Ok(r)
+    }
+
+    /// [`Transport::scsi`] under the read-only policy with the default
+    /// timeout, where only success counts.
+    fn scsi_read(
+        &mut self,
+        target: ScsiTarget,
+        cmd: &MmcCommand,
+        buf: &mut [u8],
+    ) -> Result<ScsiResponse, TransportError> {
+        self.scsi(target, Policy::ReadOnly, cmd, buf, 30_000)?
+            .into_result()
+    }
+
+    /// A SCSI command for a disk or tape drive; data-in or no data.
+    #[doc(hidden)]
+    fn raw_scsi_cmd(
+        &mut self,
+        proof: Checked,
+        target: ScsiTarget,
+        cmd: &MmcCommand,
+        buf: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<ScsiResponse, TransportError> {
+        let _ = (proof, target, cmd, buf, timeout_ms);
+        Err(TransportError::NotSupported(
+            "this transport does not carry SCSI disk or tape commands",
         ))
     }
 

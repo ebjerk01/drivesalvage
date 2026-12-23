@@ -22,8 +22,12 @@ while IFS= read -r -d '' f; do
     echo "blob guard: forbidden file type: $f"; bad=1
   fi
   size=$(wc -c <"$f")
-  if (( size > 524288 )); then
-    echo "blob guard: file over 512 KiB: $f ($size bytes)"; bad=1
+  limit=524288
+  # The generated licence list is plain text from scripts/third-party.sh and
+  # grows with the dependency tree (the Slint app alone adds ~300 KiB).
+  [[ "$f" == THIRD-PARTY-LICENSES.md ]] && limit=2097152
+  if (( size > limit )); then
+    echo "blob guard: file over $((limit / 1024)) KiB: $f ($size bytes)"; bad=1
   fi
 done < <(list_files)
 (( bad == 0 )) || exit 1

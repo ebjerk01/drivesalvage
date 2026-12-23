@@ -412,6 +412,9 @@ pub fn collect_disk<T: Transport>(
         Kind::Nvme => Interface::Nvme,
         Kind::Optical => return collect_optical(t, device),
     };
+    if iface == Interface::Scsi {
+        return Err("diagnose does not read SCSI disks yet; use identify/logs --type scsi".into());
+    }
     let fail = |e: collect::StepError| {
         format!(
             "{} failed: {}. The drive does not answer the identify command, so nothing can be \
@@ -438,6 +441,7 @@ pub fn collect_disk<T: Transport>(
                 ),
             ]
         }
+        Interface::Scsi => Vec::new(),
         Interface::Nvme => {
             let id = collect::nvme_identify(t, nsid).map_err(fail)?;
             let logs = collect::nvme_logs_for(t, id.controller.clone());
@@ -524,7 +528,7 @@ fn live_facts(dev: &Path, kind: Option<Kind>, timeout_s: u32) -> Result<DriveFac
             (Some(DeviceKind::Mmc), _) | (_, Some(5)) => Kind::Optical,
             (Some(DeviceKind::Nvme), _) => Kind::Nvme,
             (Some(DeviceKind::AtaSat), _) => Kind::Ata,
-            (None, _) => {
+            (Some(DeviceKind::Tape), _) | (None, _) => {
                 return Err(format!(
                     "cannot tell what kind of device {} is; use --type ata|nvme|optical",
                     dev.display()

@@ -34,6 +34,7 @@ pub mod udisks;
 pub mod vdrives;
 pub mod worklog;
 pub mod xa;
+pub mod zfs;
 
 pub use settings::Settings;
 

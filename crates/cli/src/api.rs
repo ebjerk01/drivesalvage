@@ -33,6 +33,8 @@ pub fn run(argv: &[String]) -> Done {
         Ok(Command::Disc(a)) => crate::disc::run(&a),
         // No signal handlers in the caller's process: no cancel, no progress.
         Ok(Command::Disk(a)) => crate::disk::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Android(a)) => crate::android::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Raid(a)) => crate::raid::run_with(&a, &|| false, &mut std::io::sink()),
         Ok(Command::Inspect(a)) => crate::convert::inspect_cmd(&a),
         Ok(Command::Convert(a)) => crate::convert::convert_cmd(&a),
         Ok(Command::Master(a)) => crate::master::master_cmd(&a),
@@ -66,6 +68,10 @@ pub fn run(argv: &[String]) -> Done {
             Done::fail("dv capture/recover/convert: use api::dv")
         }
         Ok(Command::Dv(a)) => crate::dv::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Tape(a)) if a.first().map(String::as_str) == Some("read") => {
+            Done::fail("tape read: run it from the command line")
+        }
+        Ok(Command::Tape(a)) => crate::scsitape::run_with(&a, &|| false, &mut std::io::sink()),
         Ok(Command::Archive(a)) => match crate::archive::parse(&a) {
             Ok(Some(crate::archive::ArchiveCmd::Run(..))) => {
                 Done::fail("archive run/retry: use api::archive_batch")
@@ -99,6 +105,8 @@ pub fn run(argv: &[String]) -> Done {
         Ok(Command::Burn(a)) => crate::burn::run(&a),
         Ok(Command::Quality(a)) => crate::quality::run(&a),
         Ok(Command::WriteImage(a)) => crate::write_image::run(&a),
+        // No signal handlers in the caller's process: no cancel, no progress.
+        Ok(Command::Zfs(a)) => crate::zfs::run_with(&a, &|| false, &mut std::io::sink()),
         Err(msg) => Done {
             out: String::new(),
             err: msg,
@@ -133,6 +141,15 @@ pub fn dv(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
 pub fn disk(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
     use std::sync::atomic::Ordering;
     crate::disk::run_with(argv, &|| stop.load(Ordering::Relaxed), live)
+}
+
+/// `zfs info|labels|uberblocks|datasets|ls|extract|scan ...` (arguments
+/// after `zfs`). `stop` ends a verification, extraction or scan after the
+/// current file or chunk. With `--progress jsonl`, `live` receives JSON
+/// Lines (`progress`). For typed results use [`crate::zfs`] directly.
+pub fn zfs(argv: &[String], stop: &AtomicBool, live: &mut dyn Write) -> Done {
+    use std::sync::atomic::Ordering;
+    crate::zfs::run_with(argv, &|| stop.load(Ordering::Relaxed), live)
 }
 
 /// `archive run|retry` on a real drive in process, for the Disc library page:
@@ -219,43 +236,20 @@ pub fn ecc(
 /// `identify` / `logs` on an ATA or NVMe device, returned instead of printed.
 #[cfg(target_os = "linux")]
 fn target(t: &args::Target) -> Done {
-    use crate::args::Interface;
-    use drivesalvage_transport::linux::{DeviceKind, LinuxDevice};
-
-    let kind = match t.interface {
-        Some(Interface::Ata) => DeviceKind::AtaSat,
-        Some(Interface::Nvme) => DeviceKind::Nvme,
-        None => match DeviceKind::from_path(&t.device) {
-            Some(k) => k,
-            None => {
-                return Done::fail(format!(
-                    "cannot tell whether {} is ATA or NVMe; use --type ata|nvme",
-                    t.device.display()
-                ))
+    match crate::open_and_execute(t) {
+        Ok((iface, outcome)) => {
+            let (text, code) = crate::finish(t, iface, &outcome);
+            Done {
+                out: text,
+                err: String::new(),
+                code,
             }
-        },
-    };
-    let iface = match kind {
-        DeviceKind::AtaSat => Interface::Ata,
-        DeviceKind::Nvme => Interface::Nvme,
-        DeviceKind::Mmc => {
-            return Done::fail(format!(
-                "{} is an optical drive; use optical identify",
-                t.device.display()
-            ))
         }
-    };
-    let mut dev = match LinuxDevice::open(&t.device, kind) {
-        Ok(d) => d,
-        Err(e) => return Done::fail(format!("cannot open {} read-only: {e}", t.device.display())),
-    };
-    let nsid = dev.nvme_namespace_id();
-    let outcome = crate::collect::execute(&mut dev, t.op, iface, nsid);
-    let (text, code) = crate::finish(t, iface, &outcome);
-    Done {
-        out: text,
-        err: String::new(),
-        code,
+        Err((msg, code)) => Done {
+            out: String::new(),
+            err: msg,
+            code,
+        },
     }
 }
 

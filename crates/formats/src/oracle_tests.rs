@@ -271,3 +271,185 @@ fn seven_zip_differencing_vhdx() {
         _ => eprintln!("7z does not extract differencing VHDX files; compared nothing"),
     }
 }
+
+/// Converts `src` with `qemu-img` to `fmt` (extra `opts`), then compares our
+/// decoding of `out` with qemu-img's own conversion back to raw.
+fn qemu_round_trip(d: &Path, src: &Path, name: &str, fmt: &str, opts: &[&str]) -> Vec<u8> {
+    let out = d.join(name);
+    let _ = std::fs::remove_file(&out);
+    run(Command::new("qemu-img")
+        .args(["convert", "-f", "raw", "-O", fmt])
+        .args(opts)
+        .arg(src)
+        .arg(&out));
+    let back = d.join(format!("{name}.back.raw"));
+    let _ = std::fs::remove_file(&back);
+    run(Command::new("qemu-img")
+        .args(["convert", "-O", "raw"])
+        .arg(&out)
+        .arg(&back));
+    let want = std::fs::read(&back).unwrap();
+    let got = decode(&out);
+    assert_eq!(got.len(), want.len(), "{name}: size");
+    assert!(got == want, "{name}: decoded bytes differ from qemu-img's");
+    got
+}
+
+#[test]
+fn qemu_img_qcow2() {
+    if !have("qemu-img") {
+        eprintln!("skipped: qemu-img not installed");
+        return;
+    }
+    let d = tmp("oracle-qcow2");
+    let data = raw();
+    let src = d.join("src.raw");
+    std::fs::write(&src, &data).unwrap();
+    let cases: [(&str, &[&str]); 7] = [
+        ("plain.qcow2", &[]),
+        ("v2.qcow2", &["-o", "compat=0.10"]),
+        ("zlib.qcow2", &["-c"]),
+        ("zstd.qcow2", &["-c", "-o", "compression_type=zstd"]),
+        ("c512.qcow2", &["-o", "cluster_size=512"]),
+        ("c2m.qcow2", &["-o", "cluster_size=2M"]),
+        ("ext.qcow2", &["-o", "extended_l2=on,cluster_size=128k"]),
+    ];
+    for (name, opts) in cases {
+        let got = qemu_round_trip(&d, &src, name, "qcow2", opts);
+        assert_eq!(
+            &got[..data.len()],
+            &data[..],
+            "{name}: differs from the source"
+        );
+    }
+    // A chain: top.qcow2 over a raw backing file, with writes in the top.
+    if have("qemu-io") {
+        let top = d.join("top.qcow2");
+        run(Command::new("qemu-img")
+            .args(["create", "-f", "qcow2", "-F", "raw", "-b"])
+            .arg(&src)
+            .arg(&top));
+        for (cmd, fmt) in [
+            ("write -P 0x5a 1M 64k", "qcow2"),
+            ("write -z 3M 8k", "qcow2"),
+        ] {
+            run(Command::new("qemu-io")
+                .args(["-f", fmt, "-c", cmd])
+                .arg(&top));
+        }
+        let back = d.join("top.back.raw");
+        let _ = std::fs::remove_file(&back);
+        run(Command::new("qemu-img")
+            .args(["convert", "-O", "raw"])
+            .arg(&top)
+            .arg(&back));
+        let want = std::fs::read(&back).unwrap();
+        let got = decode(&top);
+        assert!(got == want, "top.qcow2 over a backing file differs");
+        assert!(got[(1 << 20)..(1 << 20) + 65536].iter().all(|&b| b == 0x5a));
+    }
+}
+
+#[test]
+fn qemu_img_vmdk_and_vdi() {
+    if !have("qemu-img") {
+        eprintln!("skipped: qemu-img not installed");
+        return;
+    }
+    let d = tmp("oracle-vmdk");
+    let data = raw();
+    let src = d.join("src.raw");
+    std::fs::write(&src, &data).unwrap();
+    let cases: [(&str, &str, &[&str]); 7] = [
+        ("ms.vmdk", "vmdk", &["-o", "subformat=monolithicSparse"]),
+        ("mf.vmdk", "vmdk", &["-o", "subformat=monolithicFlat"]),
+        ("ts.vmdk", "vmdk", &["-o", "subformat=twoGbMaxExtentSparse"]),
+        ("tf.vmdk", "vmdk", &["-o", "subformat=twoGbMaxExtentFlat"]),
+        ("so.vmdk", "vmdk", &["-o", "subformat=streamOptimized"]),
+        ("dyn.vdi", "vdi", &[]),
+        ("fix.vdi", "vdi", &["-o", "static=on"]),
+    ];
+    for (name, fmt, opts) in cases {
+        let got = qemu_round_trip(&d, &src, name, fmt, opts);
+        assert_eq!(
+            &got[..data.len()],
+            &data[..],
+            "{name}: differs from the source"
+        );
+    }
+    // A VMDK child over a VMDK parent.
+    if have("qemu-io") {
+        let child = d.join("child.vmdk");
+        run(Command::new("qemu-img")
+            .args(["create", "-f", "vmdk", "-F", "vmdk", "-b"])
+            .arg(d.join("ms.vmdk"))
+            .arg(&child));
+        run(Command::new("qemu-io")
+            .args(["-f", "vmdk", "-c", "write -P 0x33 2M 128k"])
+            .arg(&child));
+        let back = d.join("child.back.raw");
+        let _ = std::fs::remove_file(&back);
+        run(Command::new("qemu-img")
+            .args(["convert", "-O", "raw"])
+            .arg(&child)
+            .arg(&back));
+        let want = std::fs::read(&back).unwrap();
+        let got = decode(&child);
+        assert!(got == want, "child.vmdk over its parent differs");
+    }
+}
+
+#[test]
+fn ewfacquire_e01() {
+    if !have("ewfacquire") {
+        eprintln!("skipped: ewfacquire not installed");
+        return;
+    }
+    let d = tmp("oracle-ewf");
+    let data = raw();
+    let src = d.join("src.raw");
+    std::fs::write(&src, &data).unwrap();
+    for (name, comp, fmt, seg) in [
+        ("fast", "deflate:fast", "encase6", "1MiB"),
+        ("none", "none", "encase6", "4MiB"),
+        ("best5", "deflate:best", "encase5", "100MiB"),
+        ("ftk", "deflate:fast", "ftk", "2MiB"),
+    ] {
+        let target = d.join(name);
+        run(Command::new("ewfacquire")
+            .args(["-u", "-q", "-c", comp, "-f", fmt, "-S", seg, "-d", "sha1"])
+            .args([
+                "-C", "DSTEST-7", "-E", "ev1", "-e", "dstest", "-D", "oracle", "-N", "n",
+            ])
+            .arg("-t")
+            .arg(&target)
+            .arg(&src));
+        let e01 = d.join(format!("{name}.E01"));
+        let got = decode(&e01);
+        assert_eq!(got.len(), data.len(), "{name}: size");
+        assert!(got == data, "{name}: decoded bytes differ from the source");
+        let rep = crate::container::check(&e01, &mut |_, _| true).unwrap();
+        assert!(rep.ok, "{name}: {rep:?}");
+        assert!(!rep.checks.is_empty(), "{name}: no stored hash found");
+        let (info, _) = open(&e01).unwrap().unwrap();
+        if fmt != "ftk" {
+            assert!(
+                info.fields
+                    .iter()
+                    .any(|(k, v)| k == "case number" && v == "DSTEST-7"),
+                "{name}: {:?}",
+                info.fields
+            );
+        }
+        // ewfexport's raw output must agree too.
+        if have("ewfexport") {
+            let out = d.join(format!("{name}.export"));
+            run(Command::new("ewfexport")
+                .args(["-u", "-q", "-f", "raw", "-t"])
+                .arg(&out)
+                .arg(&e01));
+            let exported = std::fs::read(d.join(format!("{name}.export.raw"))).unwrap();
+            assert!(exported == got, "{name}: differs from ewfexport");
+        }
+    }
+}

@@ -35,6 +35,7 @@ pub mod mmc;
 pub mod nvme;
 pub mod parse;
 pub mod pcm;
+pub mod scsi;
 
 pub use parse::ParseError;
 

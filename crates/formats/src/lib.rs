@@ -24,8 +24,9 @@
 //! - [`inspect`]: a summary of an image, with optional per-sector verification.
 //! - [`container`]: container formats decoded on the fly to the plain image they
 //!   hold: [`dmg`] (Apple UDIF), [`vhd`], [`vhdx`], [`isz`], [`aaruf`]
-//!   (AaruFormat 1 and 2, CDs as raw sectors with their track table). Apple `.cdr`
-//!   masters are plain images and open like ISO files.
+//!   (AaruFormat 1 and 2, CDs as raw sectors with their track table), and the
+//!   virtual-machine and forensic disk formats [`qcow2`], [`vmdk`], [`vdi`] and
+//!   [`ewf`] (E01). Apple `.cdr` masters are plain images and open like ISO files.
 //! - [`redumper`]: import of a redumper dump (`.scram`, `.subcode`, `.toc`) to
 //!   BIN/CUE.
 //! - [`hash`] and [`dat`]: redump-style per-track CRC32/MD5/SHA-1, clrmamepro/Logiqx
@@ -61,6 +62,7 @@ pub mod cue;
 pub mod dat;
 pub mod dmg;
 pub mod error;
+pub mod ewf;
 pub mod fsio;
 pub mod hash;
 pub mod inspect;
@@ -72,12 +74,15 @@ pub mod msf;
 pub mod nrg;
 pub mod open;
 pub mod qcode;
+pub mod qcow2;
 pub mod redumper;
 pub mod source;
 pub mod subq;
 pub mod userdata;
+pub mod vdi;
 pub mod vhd;
 pub mod vhdx;
+pub mod vmdk;
 mod wave;
 
 #[cfg(test)]

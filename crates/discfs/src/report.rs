@@ -34,6 +34,10 @@ pub enum Source {
     Ntfs,
     /// ext2, ext3 or ext4.
     Ext,
+    /// F2FS.
+    F2fs,
+    /// EROFS.
+    Erofs,
 }
 
 impl Source {
@@ -50,6 +54,8 @@ impl Source {
             Source::ExFat => "exFAT",
             Source::Ntfs => "NTFS",
             Source::Ext => "ext2/3/4",
+            Source::F2fs => "F2FS",
+            Source::Erofs => "EROFS",
         }
     }
 }

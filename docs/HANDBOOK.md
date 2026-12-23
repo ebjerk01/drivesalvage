@@ -709,6 +709,17 @@ If no partition shows up (a wiped or damaged partition table), add
 whose records are gone can still be found by content with the **Salvage**
 page's PhotoRec option. Details: [DISKFS.md](DISKFS.md).
 
+A disk from a ZFS pool shows up as *ZFS* with its pool name. Its files are
+read with `drivesalvage zfs`, from the images of all the members you have,
+also when the pool will not import or was destroyed:
+
+```sh
+drivesalvage zfs info disk1.img disk2.img            # pool, members, state
+drivesalvage zfs extract disk1.img disk2.img --dataset tank/home -o recovered
+```
+
+Details: [ZFS.md](ZFS.md).
+
 ## 8. Images and conversion
 
 **App:** the **Images** page opens an image and shows its layout, the map

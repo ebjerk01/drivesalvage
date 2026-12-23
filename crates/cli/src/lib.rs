@@ -11,6 +11,7 @@
 
 /// In-process entry points for the desktop app (feat/ui2).
 pub mod alert;
+pub mod android;
 pub mod api;
 pub mod archive;
 pub mod archive_check;
@@ -42,8 +43,11 @@ mod master;
 mod nand;
 pub mod optical;
 pub mod quality;
+pub mod raid;
 mod render;
 pub mod salvage;
+pub mod scsidisk;
+pub mod scsitape;
 #[cfg(unix)]
 pub mod service;
 pub mod sg_source;
@@ -51,6 +55,7 @@ mod vdrive;
 #[cfg(target_os = "linux")]
 pub mod vdrive_os;
 pub mod write_image;
+pub mod zfs;
 
 use std::process::ExitCode;
 
@@ -179,6 +184,8 @@ pub fn main() -> ExitCode {
         Ok(Command::CdCheck(a)) => cd::check(&a).emit(),
         Ok(Command::Disc(a)) => disc::run(&a).emit(),
         Ok(Command::Disk(a)) => disk::run(&a).emit(),
+        Ok(Command::Android(a)) => android::run(&a).emit(),
+        Ok(Command::Raid(a)) => raid::run(&a).emit(),
         Ok(Command::Inspect(a)) => convert::inspect_cmd(&a).emit(),
         Ok(Command::Convert(a)) => convert::convert_cmd(&a).emit(),
         Ok(Command::Master(a)) => master::master_cmd(&a).emit(),
@@ -187,6 +194,7 @@ pub fn main() -> ExitCode {
         Ok(Command::Vdrive(a)) => vdrive::run(&a).emit(),
         Ok(Command::Audio(a)) => audio::run(&a).emit(),
         Ok(Command::Dv(a)) => dv::run(&a).emit(),
+        Ok(Command::Tape(a)) => scsitape::run(&a).emit(),
         Ok(Command::Archive(a)) => archive::run(&a).emit(),
         Ok(Command::ArchiveCheck(a)) => archive_check::run(&a).emit(),
         Ok(Command::Alert(a)) => alert::run(&a).emit(),
@@ -203,6 +211,7 @@ pub fn main() -> ExitCode {
         Ok(Command::Burn(a)) => burn::run(&a).emit(),
         Ok(Command::Quality(a)) => quality::run(&a).emit(),
         Ok(Command::WriteImage(a)) => write_image::run(&a).emit(),
+        Ok(Command::Zfs(a)) => zfs::run(&a).emit(),
         Err(msg) => {
             eprintln!("drivesalvage: {msg}\n\n{}", args::HELP);
             ExitCode::from(2)
@@ -236,6 +245,7 @@ fn finish(t: &Target, iface: Interface, outcome: &Result<Report, StepError>) -> 
             match iface {
                 Interface::Ata => "ATA via SAT",
                 Interface::Nvme => "NVMe",
+                Interface::Scsi => "SCSI",
             }
         );
         match outcome {
@@ -246,47 +256,82 @@ fn finish(t: &Target, iface: Interface, outcome: &Result<Report, StepError>) -> 
     (text, code)
 }
 
+/// Opens the device of `identify`/`logs` read-only, works out the interface
+/// (an sd/sg node without `--type` is classified by
+/// [`scsidisk::detect`]) and runs the queries. `Err` is a message and an
+/// exit code for a failure before any query.
 #[cfg(target_os = "linux")]
-fn run(t: &Target) -> ExitCode {
+pub(crate) fn open_and_execute(
+    t: &Target,
+) -> Result<(Interface, Result<Report, StepError>), (String, u8)> {
     use drivesalvage_transport::linux::{DeviceKind, LinuxDevice};
 
     let kind = match t.interface {
-        Some(Interface::Ata) => DeviceKind::AtaSat,
+        Some(Interface::Ata | Interface::Scsi) => DeviceKind::AtaSat,
         Some(Interface::Nvme) => DeviceKind::Nvme,
         None => match DeviceKind::from_path(&t.device) {
             Some(k) => k,
             None => {
-                eprintln!(
-                    "drivesalvage: cannot tell whether {} is ATA or NVMe; use --type ata|nvme",
-                    t.device.display()
-                );
-                return ExitCode::from(2);
+                return Err((
+                    format!(
+                        "cannot tell whether {} is ATA, NVMe or SCSI; use --type ata|nvme|scsi",
+                        t.device.display()
+                    ),
+                    2,
+                ))
             }
         },
     };
-    let iface = match kind {
-        DeviceKind::AtaSat => Interface::Ata,
-        DeviceKind::Nvme => Interface::Nvme,
+    match kind {
         DeviceKind::Mmc => {
-            eprintln!(
-                "drivesalvage: {} is an optical drive; use drivesalvage optical identify",
-                t.device.display()
-            );
-            return ExitCode::from(2);
+            return Err((
+                format!(
+                    "{} is an optical drive; use drivesalvage optical identify",
+                    t.device.display()
+                ),
+                2,
+            ))
         }
-    };
-    let mut dev = match LinuxDevice::open(&t.device, kind) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!(
-                "drivesalvage: cannot open {} read-only: {e}",
-                t.device.display()
-            );
-            return ExitCode::FAILURE;
+        DeviceKind::Tape => {
+            return Err((
+                format!(
+                    "{} is a tape drive; use drivesalvage tape identify",
+                    t.device.display()
+                ),
+                2,
+            ))
         }
+        _ => {}
+    }
+    let mut dev = LinuxDevice::open(&t.device, kind).map_err(|e| {
+        (
+            format!("cannot open {} read-only: {e}", t.device.display()),
+            1,
+        )
+    })?;
+    let iface = match (t.interface, kind) {
+        (Some(i), _) => i,
+        (None, DeviceKind::Nvme) => Interface::Nvme,
+        (None, _) => scsidisk::detect(&mut dev).interface,
     };
     let nsid = dev.nvme_namespace_id();
-    let outcome = collect::execute(&mut dev, t.op, iface, nsid);
+    let mut outcome = collect::execute(&mut dev, t.op, iface, nsid);
+    if let Ok(Report::ScsiIdentify(r)) = &mut outcome {
+        r.transport = scsidisk::node_name(&t.device)
+            .and_then(|n| scsidisk::transport_path(std::path::Path::new("/sys"), &n));
+    }
+    Ok((iface, outcome))
+}
+
+#[cfg(target_os = "linux")]
+fn run(t: &Target) -> ExitCode {
+    let (iface, outcome) = match open_and_execute(t) {
+        Ok(x) => x,
+        Err((msg, code)) => {
+            eprintln!("drivesalvage: {msg}");
+            return ExitCode::from(code);
+        }
+    };
     let (text, code) = finish(t, iface, &outcome);
     if outcome.is_err() && !t.json {
         eprintln!("{text}");

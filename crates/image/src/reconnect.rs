@@ -73,6 +73,10 @@ pub enum IdentityMethod {
     AtaIdentify,
     /// NVMe Identify Controller and Identify Namespace.
     NvmeIdentify,
+    /// SCSI INQUIRY with the unit serial number (VPD 80h), the logical
+    /// unit's designators (VPD 83h: NAA, EUI-64, SCSI name) and READ
+    /// CAPACITY: native SCSI disks (SAS, parallel SCSI, USB-to-SCSI).
+    ScsiVpd,
     /// `/dev/disk/by-id` link names (the `--reconnect-by-link` override).
     ByIdLink,
 }
@@ -91,7 +95,9 @@ pub struct DriveIdentity {
     pub reported_bytes: Option<u128>,
     /// NVMe namespace ID.
     pub namespace: Option<u32>,
-    /// `/dev/disk/by-id` link names, sorted ([`IdentityMethod::ByIdLink`] only).
+    /// `/dev/disk/by-id` link names, sorted ([`IdentityMethod::ByIdLink`]),
+    /// or the logical unit's VPD 83h designators as `kind:value`, sorted
+    /// ([`IdentityMethod::ScsiVpd`]).
     pub links: Vec<String>,
 }
 
@@ -103,6 +109,18 @@ impl DriveIdentity {
                 .links
                 .is_empty()
                 .then(|| "no /dev/disk/by-id link names the source".to_string()),
+            IdentityMethod::ScsiVpd => {
+                let s = self.serial.trim();
+                if (s.is_empty() || s.chars().all(|c| c == '0')) && self.links.is_empty() {
+                    Some(
+                        "the SCSI device reports neither a unit serial number (VPD 80h) nor a \
+                         logical unit designator (VPD 83h)"
+                            .into(),
+                    )
+                } else {
+                    None
+                }
+            }
             _ => {
                 let s = self.serial.trim();
                 if s.is_empty() || s.chars().all(|c| c == '0') {
@@ -124,6 +142,21 @@ impl fmt::Display for DriveIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.method {
             IdentityMethod::ByIdLink => write!(f, "by-id link(s) {}", self.links.join(", ")),
+            IdentityMethod::ScsiVpd => {
+                write!(
+                    f,
+                    "SCSI model {:?} serial {:?}",
+                    self.model.trim(),
+                    self.serial.trim()
+                )?;
+                if !self.links.is_empty() {
+                    write!(f, " designators [{}]", self.links.join(", "))?;
+                }
+                if let Some(b) = self.reported_bytes {
+                    write!(f, " capacity {b} bytes")?;
+                }
+                Ok(())
+            }
             m => {
                 let kind = if m == IdentityMethod::AtaIdentify {
                     "ATA"

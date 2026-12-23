@@ -24,11 +24,14 @@
 //! from bytes the mapfile marks as rescued (`DiscImage::read_meta`); parsing
 //! is bounds-checked and must not panic on garbage (fuzz tests per module).
 
+pub mod erofs;
 pub mod exfat;
 pub mod ext;
+pub mod f2fs;
 pub mod fat;
 pub mod ntfs;
 pub mod partition;
+pub mod zfs;
 
 use std::collections::BTreeMap;
 use std::io::{Read, Seek};
@@ -56,6 +59,12 @@ pub enum FsKind {
     Ext3,
     /// ext4.
     Ext4,
+    /// F2FS (Android userdata).
+    F2fs,
+    /// EROFS (Android system images).
+    Erofs,
+    /// A ZFS pool member (read with `drivesalvage zfs`).
+    Zfs,
 }
 
 impl FsKind {
@@ -70,6 +79,9 @@ impl FsKind {
             FsKind::Ext2 => "ext2",
             FsKind::Ext3 => "ext3",
             FsKind::Ext4 => "ext4",
+            FsKind::F2fs => "F2FS",
+            FsKind::Erofs => "EROFS",
+            FsKind::Zfs => "ZFS",
         }
     }
 }
@@ -126,7 +138,27 @@ pub fn analyze_volume<R: Read + Seek>(img: &mut DiscImage<R>, opts: FsOptions) -
     if ext::probe(img) {
         return Some(ext::analyze(img, opts));
     }
+    if f2fs::probe(img) {
+        return Some(f2fs::analyze(img, opts));
+    }
+    if erofs::probe(img) {
+        return Some(erofs::analyze(img, opts));
+    }
+    if zfs::probe(img) {
+        return Some(zfs::analyze(img, opts));
+    }
     None
+}
+
+/// Make an entry from [`analyze_volume`] ready for the generic extraction
+/// (`drivesalvage_discfs::extract_entries`): EROFS compressed files are
+/// decompressed into [`Entry::synthetic`] here, one at a time, rather than
+/// while listing. Other entries are left as they are.
+pub fn prepare_entry<R: Read + Seek>(img: &mut DiscImage<R>, e: &mut Entry) -> Result<(), String> {
+    if e.source == drivesalvage_discfs::Source::Erofs {
+        return erofs::materialize(img, e);
+    }
+    Ok(())
 }
 
 /// The file system at byte 0 of `img`, without reading the whole volume.
@@ -142,6 +174,15 @@ pub fn probe_volume<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
     }
     if ext::probe(img) {
         return ext::kind(img);
+    }
+    if f2fs::probe(img) {
+        return Some(FsKind::F2fs);
+    }
+    if erofs::probe(img) {
+        return Some(FsKind::Erofs);
+    }
+    if zfs::probe(img) {
+        return Some(FsKind::Zfs);
     }
     None
 }

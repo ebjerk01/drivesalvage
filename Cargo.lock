@@ -528,6 +528,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.2",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -885,6 +898,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -954,6 +976,15 @@ name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "cpufeatures"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
 dependencies = [
  "libc",
 ]
@@ -1161,6 +1192,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 name = "drivesalvage"
 version = "1.0.0-rc2"
 dependencies = [
+ "drivesalvage-android",
  "drivesalvage-archive",
  "drivesalvage-audio",
  "drivesalvage-burn",
@@ -1180,13 +1212,29 @@ dependencies = [
  "drivesalvage-merge",
  "drivesalvage-nand",
  "drivesalvage-notify",
+ "drivesalvage-raid",
  "drivesalvage-salvage",
  "drivesalvage-transport",
  "drivesalvage-vdrive",
  "drivesalvage-vhba",
+ "drivesalvage-zfs",
  "serde",
  "serde_json",
  "serde_yaml",
+]
+
+[[package]]
+name = "drivesalvage-android"
+version = "1.0.0-rc2"
+dependencies = [
+ "crc32fast",
+ "drivesalvage-discfs",
+ "drivesalvage-diskfs",
+ "flate2",
+ "lz4_flex",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1297,6 +1345,10 @@ version = "1.0.0-rc2"
 dependencies = [
  "drivesalvage-discfs",
  "drivesalvage-image",
+ "drivesalvage-zfs",
+ "flate2",
+ "lz4_flex",
+ "lzma-rs",
  "serde",
  "serde_json",
 ]
@@ -1452,6 +1504,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "drivesalvage-raid"
+version = "1.0.0-rc2"
+dependencies = [
+ "drivesalvage-discfs",
+ "drivesalvage-diskfs",
+ "drivesalvage-image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "drivesalvage-salvage"
 version = "1.0.0-rc2"
 dependencies = [
@@ -1509,6 +1572,21 @@ dependencies = [
  "serde",
  "serde_json",
  "zbus 4.4.0",
+]
+
+[[package]]
+name = "drivesalvage-zfs"
+version = "1.0.0-rc2"
+dependencies = [
+ "blake3",
+ "drivesalvage-discfs",
+ "drivesalvage-image",
+ "lz4_flex",
+ "miniz_oxide 0.8.9",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -3441,6 +3519,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+
+[[package]]
 name = "lzfse_rust"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4917,6 +5001,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ruzstd"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5089,7 +5182,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.2.17",
  "digest",
 ]
 
@@ -5100,7 +5193,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.2.17",
  "digest",
 ]
 
@@ -5839,6 +5932,12 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "typed-index-collections"

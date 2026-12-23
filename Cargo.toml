@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/transport", "crates/cli", "crates/image", "crates/nand", "crates/cdsector", "crates/merge", "crates/discfs", "crates/formats", "crates/dsr", "crates/vdrive", "crates/vhba", "crates/master", "crates/ui", "crates/appcore", "crates/gui", "crates/ecc", "crates/diag", "crates/audio", "crates/burn", "crates/salvage", "crates/firewire", "crates/dv", "crates/diskfs", "crates/archive", "crates/net", "crates/notify", "crates/loader"]
+members = ["crates/core", "crates/transport", "crates/cli", "crates/image", "crates/nand", "crates/cdsector", "crates/merge", "crates/discfs", "crates/formats", "crates/dsr", "crates/vdrive", "crates/vhba", "crates/master", "crates/ui", "crates/appcore", "crates/gui", "crates/ecc", "crates/diag", "crates/audio", "crates/burn", "crates/salvage", "crates/firewire", "crates/dv", "crates/diskfs", "crates/archive", "crates/net", "crates/notify", "crates/loader", "crates/android", "crates/zfs", "crates/raid"]
 
 [workspace.package]
 version = "1.0.0-rc2"

@@ -140,6 +140,10 @@ name, and decodes them on the fly, read-only. Every command that reads an image
 | PowerISO `.daa` | no | | only a partial public description exists (version 0x100); the rest is known only from other tools' source code, which this clean-room project does not read |
 | MagicISO `.uif` | no | | no public documentation; known only from source code |
 | AaruFormat `.aaruf` / `.aif` | yes, versions 1 and 2 (see [AaruFormat](#aaruformat-formats-c)) | uncompressed, LZMA, FLAC, Zstandard blocks; DDT v1, DDT2 with one or two levels; CDs as raw sectors with their tracks; other media as their user data | Mode 2 sectors stored without their subheader (refused when read); subchannel, tags, flux and negative/overflow sectors are not exported (noted); unknown incompatible feature bits; more than two DDT levels |
+| QEMU qcow2 | yes | versions 2 and 3; zero clusters; extended L2 entries (subclusters); compressed clusters (deflate and Zstandard); backing files (qcow2, raw or any container here, found beside the image); internal snapshots listed (the current state is read) | encrypted images (AES or LUKS: detected and refused, never decrypted); an external data file |
+| VMware VMDK | yes | `monolithicSparse`, `streamOptimized` (zlib grains, footer grain directory), `monolithicFlat`, `twoGbMaxExtentSparse` / `twoGbMaxExtentFlat` (open the descriptor `.vmdk`), `ZERO` and `NOACCESS` extents, differencing disks through `parentFileNameHint` | ESXi `vmfsSparse` (COWD) and `seSparse` snapshots, raw device mappings |
+| VirtualBox VDI | yes | version 1.1: dynamic, fixed; differencing and undo images, whose parent is the `.vdi` beside them with the matching UUID (without it the child's own blocks are read and a note says the rest reads as zeros) | the pre-1.1 header |
+| EWF / EnCase `.E01` (and SMART `.S01`) | yes | one or more segments (`.E01`...`.E99`, `.EAA`...), zlib and stored chunks with their Adler-32, `table2` used when a table is damaged, case data (case number, examiner, notes...) shown, `error2` acquisition errors listed as notes, the stored MD5/SHA-1 verified by `inspect --verify` | EWF2 `.Ex01`, logical evidence files `.L01` / `.Lx01`; a damaged chunk is a read error naming its bytes (never silently zeros) |
 | redumper dump | import to BIN/CUE | `.scram` + `.subcode` (or a raw `.toc`) | `.state` is not used (its values are not documented) |
 
 ### How a container is shown
@@ -153,8 +157,9 @@ sectors when it starts with a CD sync pattern, otherwise one data track of
 way, with a note.
 
 `inspect IMAGE --verify` also decodes the whole container once and checks the
-checksums it stores (DMG: the CRC32 of each partition and of the data fork; VHD
-and VHDX header checksums are checked whenever the file is opened). A chunk that
+checksums it stores (DMG: the CRC32 of each partition and of the data fork; E01:
+the MD5 and SHA-1 of the media and every chunk's Adler-32; VHD and VHDX header
+checksums are checked whenever the file is opened). A chunk that
 does not decode, or a checksum that does not match, exits with status 1.
 
 With `--json` the container section is a `container` object beside `result`.

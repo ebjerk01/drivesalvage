@@ -90,6 +90,8 @@ pub enum Report {
     NvmeIdentify(NvmeIdentify),
     AtaLogs(AtaLogs),
     NvmeLogs(NvmeLogs),
+    ScsiIdentify(Box<crate::scsidisk::ScsiIdentify>),
+    ScsiLogs(Box<crate::scsidisk::ScsiLogs>),
 }
 
 impl Report {
@@ -100,6 +102,8 @@ impl Report {
             Report::NvmeIdentify(r) => &r.errors,
             Report::AtaLogs(r) => &r.errors,
             Report::NvmeLogs(r) => &r.errors,
+            Report::ScsiIdentify(r) => &r.errors,
+            Report::ScsiLogs(r) => &r.errors,
         }
     }
 }
@@ -118,6 +122,10 @@ pub fn execute<T: Transport>(
         (Op::Identify, Interface::Nvme) => Report::NvmeIdentify(nvme_identify(t, nsid)?),
         (Op::Logs, Interface::Ata) => Report::AtaLogs(ata_logs(t)?),
         (Op::Logs, Interface::Nvme) => Report::NvmeLogs(nvme_logs(t)?),
+        (Op::Identify, Interface::Scsi) => {
+            Report::ScsiIdentify(Box::new(crate::scsidisk::scsi_identify(t, None)?))
+        }
+        (Op::Logs, Interface::Scsi) => Report::ScsiLogs(Box::new(crate::scsidisk::scsi_logs(t)?)),
     })
 }
 

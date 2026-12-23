@@ -284,6 +284,12 @@ fn smart_snapshot(dev: &Path) -> Result<SmartSnapshot, String> {
                 dev.display()
             ))
         }
+        DeviceKind::Tape => {
+            return Err(format!(
+                "{} is a tape drive: use drivesalvage tape",
+                dev.display()
+            ))
+        }
     };
     let mut d = LinuxDevice::open(dev, kind)
         .map_err(|e| format!("cannot open {} read-only: {e}", dev.display()))?;
@@ -592,12 +598,18 @@ fn run_native(
     if let NativeSource::Sg(s) = &src {
         notes.push(format!(
             "SG_IO reads: {} READ (16) commands, {} timed out after {} ms, {} retried after a \
-             reset",
+             reset, {} retried after ABORTED COMMAND, {} medium errors, {} recovered errors",
             s.commands,
             s.timeouts,
             a.run.command_timeout_ms.unwrap_or(0),
-            s.retried_unit_attentions
+            s.retried_unit_attentions,
+            s.retried_aborted,
+            s.medium_errors,
+            s.recovered
         ));
+        if let Some(l) = &s.last_sense {
+            notes.push(format!("last sense: {l}"));
+        }
     }
     notes.extend(obs.log_errors.drain(..).map(|e| format!("case log: {e}")));
     if let Some(f) = finder {
@@ -1094,6 +1106,13 @@ impl Host for LinuxHost {
     fn identify(&self, path: &Path, method: IdentityMethod) -> Result<DriveIdentity, String> {
         match method {
             IdentityMethod::ByIdLink => by_id_identity(Path::new("/dev/disk/by-id"), path),
+            // A disk node that does not answer ATA IDENTIFY may be a native
+            // SCSI disk: identify it by its VPD 80h/83h identity instead.
+            IdentityMethod::AtaIdentify => identify_device(path, IdentityMethod::AtaIdentify)
+                .or_else(|ata| {
+                    identify_device(path, IdentityMethod::ScsiVpd)
+                        .map_err(|scsi| format!("{ata}; as a SCSI disk: {scsi}"))
+                }),
             m => identify_device(path, m),
         }
     }
@@ -1121,7 +1140,7 @@ fn identity_method_of(path: &Path) -> Option<IdentityMethod> {
     match DeviceKind::from_path(path)? {
         DeviceKind::AtaSat => Some(IdentityMethod::AtaIdentify),
         DeviceKind::Nvme => Some(IdentityMethod::NvmeIdentify),
-        DeviceKind::Mmc => None,
+        DeviceKind::Mmc | DeviceKind::Tape => None,
     }
 }
 
@@ -1136,7 +1155,7 @@ fn identity_method_of(_path: &Path) -> Option<IdentityMethod> {
 fn identify_device(path: &Path, method: IdentityMethod) -> Result<DriveIdentity, String> {
     use drivesalvage_transport::linux::{DeviceKind, LinuxDevice};
     let kind = match method {
-        IdentityMethod::AtaIdentify => DeviceKind::AtaSat,
+        IdentityMethod::AtaIdentify | IdentityMethod::ScsiVpd => DeviceKind::AtaSat,
         _ => DeviceKind::Nvme,
     };
     let mut d = LinuxDevice::open(path, kind)
@@ -1144,6 +1163,9 @@ fn identify_device(path: &Path, method: IdentityMethod) -> Result<DriveIdentity,
     // Do not keep a sick drive busy for the default 30 s.
     d.set_timeout_ms(10_000);
     let step = |e: crate::collect::StepError| format!("{}: {}", e.step, e.error);
+    if method == IdentityMethod::ScsiVpd {
+        return scsi_vpd_identity(&mut d).map_err(step);
+    }
     if method == IdentityMethod::AtaIdentify {
         let r = crate::collect::ata_identify(&mut d).map_err(step)?;
         Ok(DriveIdentity {
@@ -1166,6 +1188,48 @@ fn identify_device(path: &Path, method: IdentityMethod) -> Result<DriveIdentity,
             links: Vec::new(),
         })
     }
+}
+
+/// The VPD identity of a SCSI disk: INQUIRY vendor and product, VPD 80h
+/// serial, VPD 83h logical unit designators and the READ CAPACITY size.
+pub(crate) fn scsi_vpd_identity<T: drivesalvage_transport::Transport>(
+    d: &mut T,
+) -> Result<DriveIdentity, crate::collect::StepError> {
+    use crate::scsidisk;
+    use drivesalvage_core::scsi::vpd;
+    let q = scsidisk::inquiry(d)?;
+    let mut errors = Vec::new();
+    let pages = scsidisk::vpd_pages(d, &mut errors);
+    let get = |d: &mut T, page: u8, len: u16| {
+        pages
+            .contains(&page)
+            .then(|| {
+                scsidisk::send(
+                    d,
+                    &drivesalvage_transport::scsi::inquiry_vpd(page, len),
+                    usize::from(len),
+                    "INQUIRY VPD",
+                )
+                .ok()
+            })
+            .flatten()
+    };
+    let serial = get(d, vpd::UNIT_SERIAL, 252)
+        .and_then(|b| vpd::unit_serial(&b).ok().flatten())
+        .unwrap_or_default();
+    let links = get(d, vpd::DEVICE_ID, 1024)
+        .and_then(|b| vpd::DeviceIdentification::parse(&b).ok())
+        .map(|i| i.lu_identity())
+        .unwrap_or_default();
+    let reported_bytes = scsidisk::capacity(d, q.version, &mut errors).map(|c| c.bytes);
+    Ok(DriveIdentity {
+        method: IdentityMethod::ScsiVpd,
+        model: q.model(),
+        serial,
+        reported_bytes,
+        namespace: None,
+        links,
+    })
 }
 
 #[cfg(not(target_os = "linux"))]

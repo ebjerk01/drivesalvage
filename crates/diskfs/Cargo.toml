@@ -10,8 +10,15 @@ publish.workspace = true
 [dependencies]
 drivesalvage-discfs = { path = "../discfs" }
 drivesalvage-image = { path = "../image" }
+drivesalvage-zfs = { path = "../zfs" }
 # MIT OR Apache-2.0
 serde = { version = "1", features = ["derive"] }
+# EROFS decompression (android). MIT, pure Rust.
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-decode", "std"] }
+# MIT, pure Rust (MicroLZMA clusters).
+lzma-rs = "0.3"
+# MIT OR Apache-2.0 (miniz_oxide backend, pure Rust; DEFLATE clusters).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [dev-dependencies]
 # MIT OR Apache-2.0

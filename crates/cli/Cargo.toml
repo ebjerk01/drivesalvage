@@ -16,6 +16,9 @@ drivesalvage-cdsector = { path = "../cdsector" }
 drivesalvage-discfs = { path = "../discfs" }
 # GPL-3.0-or-later (this workspace): disk partitions and file systems (disk).
 drivesalvage-diskfs = { path = "../diskfs" }
+# GPL-3.0-or-later (this workspace): Android images and dumps (android).
+drivesalvage-android = { path = "../android" }
+drivesalvage-zfs = { path = "../zfs" }
 drivesalvage-formats = { path = "../formats" }
 drivesalvage-merge = { path = "../merge" }
 drivesalvage-dsr = { path = "../dsr" }
@@ -38,6 +41,8 @@ drivesalvage-archive = { path = "../archive" }
 drivesalvage-notify = { path = "../notify" }
 # GPL-3.0-or-later (this workspace): robot disc loaders (loader).
 drivesalvage-loader = { path = "../loader" }
+# GPL-3.0-or-later (this workspace): md RAID, LVM2 and RAID guessing (raid).
+drivesalvage-raid = { path = "../raid" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"

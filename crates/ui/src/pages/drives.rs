@@ -146,12 +146,17 @@ pub fn page(ctx: &Ctx) -> Page {
                                     .use_markup(false)
                                     .title(k.title())
                                     .subtitle(format!(
-                                        "{} · {}{}",
+                                        "{} · {}{}{}",
                                         k.kind(),
                                         k.bus.name(),
                                         k.serial
                                             .as_ref()
                                             .map(|s| format!(" · serial {s}"))
+                                            .unwrap_or_default(),
+                                        // SCSI path: bridge or HBA, driver, H:C:T:L.
+                                        k.transport
+                                            .as_ref()
+                                            .map(|t| format!(" · {t}"))
                                             .unwrap_or_default()
                                     ))
                                     .build();

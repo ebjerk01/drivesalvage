@@ -1,0 +1,26 @@
+[package]
+name = "drivesalvage-raid"
+description = "Read-only virtual assembly of multi-disk volumes for drivesalvage: Linux md RAID (0.90 and 1.x superblocks; linear, RAID0/1/4/5/6/10 with parity rebuild of missing members), LVM2 (PV labels, text metadata and its history, linear and striped LVs), and RAID parameter guessing without metadata"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): byte ranges and bad-area bookkeeping.
+drivesalvage-discfs = { path = "../discfs" }
+# GPL-3.0-or-later (this workspace): ddrescue mapfiles of member images.
+drivesalvage-image = { path = "../image" }
+# GPL-3.0-or-later (this workspace): partition tables of members and volumes,
+# file system probes for the layout guesser.
+drivesalvage-diskfs = { path = "../diskfs" }
+# MIT OR Apache-2.0
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# MIT OR Apache-2.0
+serde_json = "1"
+
+[lints]
+workspace = true
