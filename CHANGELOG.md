@@ -8,11 +8,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Desktop app: while a drive does not answer, the stall toast has a **Stop
+  waiting** button, as the GTK app's banner had: the run stops waiting for
+  the stalled command, saves what it has and ends (`appcore::stall`). The
+  toast stays while the stall lasts.
+- Desktop app: `--screenshot DIR --size WxH` renders the states at other
+  window sizes.
+
+### Removed
+
+- **The GTK app `drivesalvage-ui`** (`crates/ui`), deprecated in 1.0.0-rc3:
+  the Slint app `drivesalvage-gui` is the only desktop app. Building from
+  source no longer needs the GTK 4 or libadwaita development files. Its
+  settings, job index, work logs, alerts, library and timers were already
+  shared with `drivesalvage-gui` and keep working unchanged. Upgrading from
+  rc1 or rc2: if the **Drivesalvage** menu entry does nothing, log out and
+  back in once. `scripts/ui-screenshots-gtk.sh` and
+  `scripts/vtest/ui-burntest.sh` (which drove the GTK app's test hooks) are
+  gone with it.
+
+### Changed
+
+- Docs describe the Slint app: the handbook's walkthroughs follow its pages,
+  panels and buttons (and now cover Virtual drives, Error correction, File
+  backup, Diagnose and the colour scheme); docs/UI.md (the GTK app's guide)
+  is removed, its developer notes moved to docs/GUI.md; README and
+  HANDBOOK have a note on upgrading from rc1 or rc2.
+
 ### Fixed
 
+- Desktop app: the Disc library's catalogue no longer runs past its panel
+  at 1280x800: the selected disc's record scrolls in its own column, "Read
+  again" has a row of its own, and in the narrow layout the panel grows
+  with its tab.
+- `drivesalvage quality --graph`: the x axis is labelled at round steps (1,
+  2 or 5 x 10^n sectors, shown as 50k or 1.5M) from 0, with the exact last
+  LBA at the right edge, in place of raw zone edges such as 189807; labels
+  never overlap, from a few sectors to a BD-XL.
 - Release: the package file is named as GitHub serves it (`.rc` in place of
   `~rc`), so `sha256sum -c SHA256SUMS` works on downloaded files, and the
   install commands in README and HANDBOOK name the file people download.
+- Desktop app: Settings › Opt-in said the drive-state helper was "not in
+  this version"; it shipped in rc3. The panel now shows whether the helper
+  and pkexec are installed, and how the helper is used.
+- The package's copyright file said `drivesalvage-gui` was not part of the
+  package; it now says the app is included and that it is GPL-3.0-only as a
+  whole (Slint).
 
 ## [1.0.0-rc3] - 2026-12-23
 

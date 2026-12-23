@@ -96,6 +96,182 @@ fn y_axis(o: &mut String, top: f64, h: f64, max: f64, unit: &str) {
     }
 }
 
+/// Where `lba` falls on the x axis: zones are equal shares of the scan
+/// (gaps between scanned ranges left out), so the position is interpolated
+/// within the zone that holds it.
+fn lba_x(zones: &[super::Zone], zw: f64, lba: i64) -> f64 {
+    let Some(last) = zones.last() else {
+        return LEFT;
+    };
+    if lba >= last.end_lba {
+        return LEFT + zw * zones.len() as f64;
+    }
+    for (i, z) in zones.iter().enumerate() {
+        let end = zones.get(i + 1).map_or(z.end_lba, |n| n.first_lba);
+        if lba < end {
+            let span = (end - z.first_lba).max(1) as f64;
+            let f = ((lba - z.first_lba) as f64 / span).clamp(0.0, 1.0);
+            return LEFT + zw * (i as f64 + f);
+        }
+    }
+    LEFT + zw * zones.len() as f64
+}
+
+/// Most intervals between x labels.
+const MAX_STEPS: i64 = 8;
+/// Least room between two x labels, px.
+const LABEL_GAP: f64 = 10.0;
+
+/// The width of an x label in the SVG's 12 px sans-serif, generously.
+fn label_w(t: &str) -> f64 {
+    t.chars()
+        .map(|c| match c {
+            ',' | '.' => 3.5,
+            'M' => 10.5,
+            _ => 7.0,
+        })
+        .sum()
+}
+
+/// The tick step for LBAs `lo..hi` on an axis `px` wide: the smallest
+/// 1, 2 or 5 x 10^n sectors that gives at most [`MAX_STEPS`] intervals with
+/// room for their labels.
+pub(crate) fn tick_step(lo: i64, hi: i64, px: f64) -> i64 {
+    let span = (hi - lo).max(1);
+    let mut p: i64 = 1;
+    loop {
+        for m in [1, 2, 5] {
+            let step = m * p;
+            if step >= span {
+                // One interval: only the edges.
+                return span;
+            }
+            if (span + step - 1) / step > MAX_STEPS {
+                continue;
+            }
+            let (unit, dec) = tick_unit(hi, step);
+            let widest = label_w(&fmt_tick(hi - hi % step, unit, dec));
+            if px * step as f64 / span as f64 >= widest + LABEL_GAP {
+                return step;
+            }
+        }
+        match p.checked_mul(10) {
+            Some(n) if n <= span => p = n,
+            _ => return span,
+        }
+    }
+}
+
+/// The unit of tick labels (1, 1000 or 1 000 000 sectors, by the largest
+/// LBA) and the decimals `step` needs in it.
+fn tick_unit(hi: i64, step: i64) -> (i64, usize) {
+    let unit = if hi >= 1_000_000 {
+        1_000_000
+    } else if hi >= 10_000 {
+        1_000
+    } else {
+        1
+    };
+    let mut dec = 0;
+    let mut d = unit;
+    while d > 1 && step % d != 0 {
+        d /= 10;
+        dec += 1;
+    }
+    (unit, dec)
+}
+
+/// A tick label: "0", "250", "50k", "1.5M".
+fn fmt_tick(v: i64, unit: i64, dec: usize) -> String {
+    if v == 0 {
+        return "0".into();
+    }
+    let suffix = match unit {
+        1_000_000 => "M",
+        1_000 => "k",
+        _ => return v.to_string(),
+    };
+    format!("{:.*}{suffix}", dec, v as f64 / unit as f64)
+}
+
+/// An LBA with thousands separators (the axis' end): "2,295,104".
+fn fmt_lba(v: i64) -> String {
+    let d = v.unsigned_abs().to_string();
+    let mut o = String::new();
+    for (i, c) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i).is_multiple_of(3) {
+            o.push(',');
+        }
+        o.push(c);
+    }
+    if v < 0 {
+        o.insert(0, '-');
+    }
+    o
+}
+
+/// One x-axis label.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct XLabel {
+    pub x: f64,
+    pub text: String,
+    pub anchor: &'static str,
+}
+
+/// The x labels for LBAs `lo..hi`, placed by `at`: the start (0, or the
+/// first scanned LBA), nice steps, and the exact last LBA at the right
+/// edge; a step label that would touch an edge's label is left out.
+pub(crate) fn x_labels(lo: i64, hi: i64, at: &dyn Fn(i64) -> f64) -> Vec<XLabel> {
+    let (x0, x1) = (at(lo), at(hi));
+    let edge = |x: f64, anchor: &'static str, text: String| XLabel { x, text, anchor };
+    let mut out = Vec::new();
+    if hi <= lo {
+        out.push(edge(x0, "start", fmt_lba(lo)));
+        return out;
+    }
+    let step = tick_step(lo, hi, x1 - x0);
+    let (unit, dec) = tick_unit(hi, step);
+    let start_text = if lo % step == 0 {
+        fmt_tick(lo, unit, dec)
+    } else {
+        fmt_lba(lo)
+    };
+    let end_text = if hi % step == 0 {
+        fmt_tick(hi, unit, dec)
+    } else {
+        fmt_lba(hi)
+    };
+    let start = edge(x0, "start", start_text);
+    let end = edge(x1, "end", end_text);
+    // Extents of what is placed so far.
+    let mut taken = vec![
+        (x0, x0 + label_w(&start.text)),
+        (x1 - label_w(&end.text), x1),
+    ];
+    out.push(start);
+    let mut v = lo.div_euclid(step) * step + step;
+    while v < hi {
+        let text = fmt_tick(v, unit, dec);
+        let x = at(v);
+        let w = label_w(&text);
+        let (a, b) = (x - w / 2.0, x + w / 2.0);
+        if taken
+            .iter()
+            .all(|&(l, r)| b + LABEL_GAP <= l || r + LABEL_GAP <= a)
+        {
+            taken.push((a, b));
+            out.push(XLabel {
+                x,
+                text,
+                anchor: "middle",
+            });
+        }
+        v += step;
+    }
+    out.push(end);
+    out
+}
+
 /// The SVG document.
 pub fn render(q: &QualityReport, title: &str) -> String {
     let n = q.zones.len().max(1);
@@ -227,25 +403,20 @@ pub fn render(q: &QualityReport, title: &str) -> String {
         x2 = W - RIGHT
     );
 
-    // X axis: disc position by LBA.
-    let ticks = 4.min(n);
-    for k in 0..=ticks {
-        let zi = (k * n / ticks.max(1)).min(n);
-        let lba = if zi == n {
-            q.zones.last().map_or(0, |z| z.end_lba)
-        } else {
-            q.zones[zi].first_lba
-        };
-        let x = LEFT + zw * zi as f64;
-        let anchor = match k {
-            0 => "start",
-            k if k == ticks => "end",
-            _ => "middle",
-        };
+    // X axis: disc position by LBA, at "nice" steps from 0 (or the first
+    // scanned LBA) with the last scanned LBA at the right edge.
+    let lo = q.zones.first().map_or(0, |z| z.first_lba);
+    let hi = q.zones.last().map_or(0, |z| z.end_lba);
+    let at = |lba: i64| lba_x(&q.zones, zw, lba);
+    for l in x_labels(lo, hi, &at) {
         let _ = write!(
             o,
-            r#"<text x="{x:.1}" y="{y}" text-anchor="{anchor}" fill="{MUTED}">{lba}</text>"#,
-            y = base + 16.0
+            r#"<line x1="{x:.1}" x2="{x:.1}" y1="{base}" y2="{y2}" stroke="{MUTED}" stroke-width="1"/><text class="x-label" x="{x:.1}" y="{y}" text-anchor="{a}" fill="{MUTED}">{t}</text>"#,
+            x = l.x,
+            y2 = base + 4.0,
+            y = base + 16.0,
+            a = l.anchor,
+            t = l.text,
         );
     }
     let _ = write!(
@@ -285,4 +456,206 @@ pub fn render(q: &QualityReport, title: &str) -> String {
     }
     o.push_str("</svg>\n");
     o
+}
+
+#[cfg(test)]
+mod tick_tests {
+    use super::super::{Level, Method, QualityReport, Total, Verdict, Zone};
+    use super::*;
+    use drivesalvage_core::mmc::MediaFamily;
+
+    const PW: f64 = W - LEFT - RIGHT;
+
+    /// The labels for `lo..hi` on a plot where position is linear in LBA.
+    fn texts(lo: i64, hi: i64) -> Vec<String> {
+        let at = |v: i64| LEFT + PW * (v - lo) as f64 / (hi - lo).max(1) as f64;
+        x_labels(lo, hi, &at).into_iter().map(|l| l.text).collect()
+    }
+
+    #[test]
+    fn steps_are_one_two_five_times_a_power_of_ten() {
+        for (lo, hi, want) in [
+            (0, 1, 1),
+            (0, 5, 1),
+            (0, 100, 20),
+            (0, 189_807, 50_000),
+            (0, 359_846, 50_000),
+            (0, 2_295_104, 500_000),
+            (0, 4_173_824, 1_000_000),
+            (0, 62_500_864, 10_000_000),
+            (310, 390, 10),
+        ] {
+            let s = tick_step(lo, hi, PW);
+            assert_eq!(s, want, "{lo}..{hi}");
+            let mut m = s;
+            while m % 10 == 0 {
+                m /= 10;
+            }
+            assert!([1, 2, 5].contains(&m), "{s}");
+            assert!((hi - lo + s - 1) / s <= MAX_STEPS);
+        }
+        // A plot too narrow for any step: only the edges.
+        assert_eq!(tick_step(0, 1_000_000, 20.0), 1_000_000);
+    }
+
+    #[test]
+    fn labels_start_at_zero_and_end_at_the_last_lba() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // A few sectors.
+        assert_eq!(texts(0, 1), s(&["0", "1"]));
+        assert_eq!(texts(0, 5), s(&["0", "1", "2", "3", "4", "5"]));
+        // The chart that showed 189807 and its odd quarters.
+        assert_eq!(
+            texts(0, 189_807),
+            s(&["0", "50k", "100k", "150k", "189,807"])
+        );
+        // A full CD (80 min).
+        assert_eq!(
+            texts(0, 359_846),
+            s(&["0", "50k", "100k", "150k", "200k", "250k", "300k", "359,846"])
+        );
+        // DVD, DVD-DL, BD-XL (three layers).
+        assert_eq!(
+            texts(0, 2_295_104),
+            s(&["0", "0.5M", "1.0M", "1.5M", "2.0M", "2,295,104"])
+        );
+        assert_eq!(
+            texts(0, 4_173_824),
+            s(&["0", "1M", "2M", "3M", "4,173,824"])
+        );
+        // 60M would touch the end label: left out.
+        assert_eq!(
+            texts(0, 48_878_592),
+            s(&["0", "10M", "20M", "30M", "40M", "48,878,592"])
+        );
+        assert_eq!(
+            texts(0, 62_500_864),
+            s(&["0", "10M", "20M", "30M", "40M", "50M", "62,500,864"])
+        );
+        // A range that does not start at 0, and one that ends on a step.
+        assert_eq!(
+            texts(310, 390),
+            s(&["310", "320", "330", "340", "350", "360", "370", "380", "390"])
+        );
+        assert_eq!(texts(1_003, 2_000)[0], "1,003");
+        assert_eq!(texts(0, 12_000).last().unwrap(), "12k");
+        // Nothing scanned.
+        assert_eq!(texts(0, 0), s(&["0"]));
+    }
+
+    #[test]
+    fn labels_never_overlap() {
+        for hi in (1..400).chain((0..60).map(|k| 1_000 + k * 1_234_567)) {
+            for lo in [0, 7, hi / 3] {
+                if lo >= hi {
+                    continue;
+                }
+                let at = |v: i64| LEFT + PW * (v - lo) as f64 / (hi - lo) as f64;
+                let l = x_labels(lo, hi, &at);
+                let ext: Vec<(f64, f64)> = l
+                    .iter()
+                    .map(|l| {
+                        let w = label_w(&l.text);
+                        match l.anchor {
+                            "start" => (l.x, l.x + w),
+                            "end" => (l.x - w, l.x),
+                            _ => (l.x - w / 2.0, l.x + w / 2.0),
+                        }
+                    })
+                    .collect();
+                for w in ext.windows(2) {
+                    assert!(w[0].1 < w[1].0, "{lo}..{hi}: {l:?}");
+                }
+                assert!(ext[0].0 >= LEFT - 0.01 && ext.last().unwrap().1 <= W - RIGHT + 0.01);
+            }
+        }
+    }
+
+    /// A clean scan of `lo..hi` in `n` zones.
+    fn report(lo: i64, hi: i64, n: i64) -> QualityReport {
+        let zones = (0..n)
+            .map(|i| Zone {
+                first_lba: lo + i * (hi - lo) / n,
+                end_lba: lo + (i + 1) * (hi - lo) / n,
+                sectors: ((i + 1) * (hi - lo) / n - i * (hi - lo) / n) as u64,
+                planned_sectors: ((i + 1) * (hi - lo) / n - i * (hi - lo) / n) as u64,
+                speed_x: Some(8.0),
+                ..Zone::default()
+            })
+            .collect();
+        QualityReport {
+            media: MediaFamily::Dvd,
+            method: Method::Speed,
+            read_command: "READ(10)",
+            drive: "DSTEST".into(),
+            ranges: vec![[lo, hi]],
+            zones,
+            total: Total::default(),
+            slow_zones: Vec::new(),
+            verdict: Verdict {
+                level: Level::Good,
+                text: "good".into(),
+            },
+            notes: Vec::new(),
+            stopped: false,
+        }
+    }
+
+    fn svg_labels(svg: &str) -> Vec<String> {
+        svg.split("<text class=\"x-label\"")
+            .skip(1)
+            .map(|t| {
+                let t = &t[t.find('>').unwrap() + 1..];
+                t[..t.find('<').unwrap()].to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_svg_shows_the_nice_labels() {
+        for (hi, n, want) in [
+            (189_807, 50, &["0", "50k", "100k", "150k", "189,807"][..]),
+            (
+                2_295_104,
+                64,
+                &["0", "0.5M", "1.0M", "1.5M", "2.0M", "2,295,104"][..],
+            ),
+            (5, 5, &["0", "1", "2", "3", "4", "5"][..]),
+        ] {
+            let svg = render(&report(0, hi, n), "t");
+            assert_eq!(svg_labels(&svg), want, "{hi}");
+            assert!(!svg.contains(">189807<"));
+            assert!(svg.contains("LBA (disc position)"));
+        }
+        // The edges sit at the plot's edges, a step in proportion.
+        let svg = render(&report(0, 200_000, 50), "t");
+        assert!(
+            svg.contains(r##"x="64.0" y="436" text-anchor="start" fill="#666666">0<"##),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(r#"x="876.0" y="436" text-anchor="end""#),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(r##"x="267.0" y="436" text-anchor="middle" fill="#666666">50k<"##),
+            "{svg}"
+        );
+    }
+
+    #[test]
+    fn lba_positions_follow_the_zones() {
+        let z = |a, b| Zone {
+            first_lba: a,
+            end_lba: b,
+            ..Zone::default()
+        };
+        // Two zones over a gap (a CD's second session): 0..100, 1000..1100.
+        let zones = [z(0, 100), z(1000, 1100)];
+        assert_eq!(lba_x(&zones, 100.0, 0), LEFT);
+        assert_eq!(lba_x(&zones, 100.0, 1000), LEFT + 100.0);
+        assert_eq!(lba_x(&zones, 100.0, 1050), LEFT + 150.0);
+        assert_eq!(lba_x(&zones, 100.0, 1100), LEFT + 200.0);
+        assert_eq!(lba_x(&[], 100.0, 5), LEFT);
+    }
 }

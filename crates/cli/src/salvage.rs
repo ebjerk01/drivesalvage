@@ -352,7 +352,7 @@ fn check_output(o: &SalvageOptions) -> Result<(), String> {
     }
 }
 
-/// Run the salvage analysis (the library entry point for the GTK app).
+/// Run the salvage analysis (the library entry point for the desktop app).
 pub fn salvage(
     o: &SalvageOptions,
     progress: &mut dyn FnMut(Progress),

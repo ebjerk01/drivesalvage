@@ -8,9 +8,8 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# No GUI toolkit here, directly or through features: no gtk, glib, gio or
-# libadwaita (scripts/check.sh checks `cargo tree`). The GTK app
-# (crates/ui) and later the Slint app drive this crate.
+# No GUI toolkit here, directly or through features (scripts/check-appcore.sh
+# checks `cargo tree`). The desktop app (crates/gui, Slint) drives this crate.
 [dependencies]
 drivesalvage = { path = "../cli" }
 drivesalvage-archive = { path = "../archive" }

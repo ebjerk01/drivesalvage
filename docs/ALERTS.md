@@ -101,7 +101,7 @@ Keys for `alert config set`: `desktop on|off|auto`, `storage-min-gb N`,
 
 The senders are the `drivesalvage-notify` crate: `Target::load(dir)` reads
 the settings and `send(&Alert)` sends to every way that is on, one
-`Outcome` per way. It blocks (each way has a time limit) and needs no GTK
+`Outcome` per way. It blocks (each way has a time limit) and needs no UI
 main loop, so a batch engine, a background service or a script can call it
 from any thread. `alert send` and `alert test --json` are the same from
 the shell.

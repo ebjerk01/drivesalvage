@@ -3,7 +3,7 @@
 //!
 //!   drivesalvage-gui                 the app
 //!   drivesalvage-gui --demo          made-up drives and disc, no device I/O
-//!   drivesalvage-gui --screenshot DIR [--only NAME]
+//!   drivesalvage-gui --screenshot DIR [--only NAME] [--size WxH]
 //!                                    render the named states to PNG with the
 //!                                    software renderer (no window, no display)
 //!
@@ -23,7 +23,7 @@ const HELP: &str = "drivesalvage-gui: the drivesalvage desktop app
 
 Usage:
   drivesalvage-gui [--demo] [--gallery]
-  drivesalvage-gui --screenshot DIR [--only NAME]
+  drivesalvage-gui --screenshot DIR [--only NAME] [--size WxH]...
   drivesalvage-gui --version
 
 Options:
@@ -34,6 +34,8 @@ Options:
                      scale 1 and 2, to DIR/NAME-WxH@Sx.png with the software
                      renderer (no window), then exit.
   --only NAME        With --screenshot: only states whose name contains NAME.
+  --size WxH         With --screenshot: this window size (logical pixels) in
+                     place of 1280x800 and 420x800; may be given again.
 
 Environment:
   DRIVESALVAGE_GUI_VENDOR   Use only drives with this INQUIRY vendor (sysfs).
@@ -88,6 +90,7 @@ fn main() -> ExitCode {
     let mut gallery = false;
     let mut shots: Option<PathBuf> = None;
     let mut only: Option<String> = None;
+    let mut sizes: Vec<(u32, u32)> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -101,6 +104,11 @@ fn main() -> ExitCode {
                 Some(n) => only = Some(n.clone()),
                 None => return usage("--only needs a name"),
             },
+            "--size" => match it.next().map(|v| drivesalvage_gui::shots::parse_size(v)) {
+                Some(Ok(s)) => sizes.push(s),
+                Some(Err(e)) => return usage(&e),
+                None => return usage("--size needs WIDTHxHEIGHT"),
+            },
             "--version" | "-V" => {
                 println!("drivesalvage-gui {}", drivesalvage::version_line());
                 return ExitCode::SUCCESS;
@@ -113,7 +121,10 @@ fn main() -> ExitCode {
         }
     }
     if let Some(dir) = shots {
-        return match drivesalvage_gui::shots::run(&dir, only.as_deref()) {
+        if sizes.is_empty() {
+            sizes.extend_from_slice(drivesalvage_gui::shots::SIZES);
+        }
+        return match drivesalvage_gui::shots::run_sized(&dir, only.as_deref(), &sizes) {
             Ok(files) => {
                 for f in files {
                     println!("{}", f.display());

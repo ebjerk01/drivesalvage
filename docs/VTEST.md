@@ -96,10 +96,6 @@ writable recorder instead of an image (see
 `scripts/vtest/burntest.sh [WORKDIR]` burns with `drivesalvage burn`, wodim,
 cdrdao, growisofs and xorriso and checks every result. See
 [BURN.md](BURN.md#through-the-kernel-with-other-burners-as-oracles).
-`scripts/vtest/ui-burntest.sh TARGET_DIR [WORKDIR] [SHOTS_DIR]` does the
-same from the desktop app's Burn page on a private headless Weston (dry run,
-confirmed burn with verify, Cancel, Writing off) and backs up a two-session
-CD-R on its Disc backup page; see [UI.md](UI.md#for-developers-and-testers).
 `DRIVESALVAGE=target/debug/drivesalvage scripts/vtest/archivetest.sh [WORKDIR]`
 feeds a box of discs to `archive run` on one DSTEST drive (a new disc is
 loaded each time the tray opens) and checks the library, the retry list,

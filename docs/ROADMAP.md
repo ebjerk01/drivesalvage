@@ -8,7 +8,7 @@ These stay the same whatever is added:
 
 - **Native application.** Rust with native OS interfaces (SG_IO, ioctls, the
   kernel's block, SCSI and FireWire interfaces) and a native desktop app
-  (Slint, drawn by the app itself; GTK 4 before 1.0.0-rc3). No Electron,
+  (Slint, drawn by the app itself). No Electron,
   webview or browser-based UI. Core work (imaging, error
   correction, image formats, mastering, burning) is implemented in Rust;
   external tools such as GNU ddrescue, xorriso or PhotoRec are optional
@@ -22,11 +22,17 @@ These stay the same whatever is added:
 - **Recovery only.** No decryption and no protection defeat (see
   [Out of scope](#out-of-scope)).
 
+## Done (after 1.0.0-rc3)
+
+| What | Guide |
+|---|---|
+| The GTK app `drivesalvage-ui` (`crates/ui`), deprecated in rc3, is removed; the Slint app is the only desktop app and the handbook describes it | [HANDBOOK](HANDBOOK.md), [GUI](GUI.md) |
+
 ## Done (1.0.0-rc3)
 
 | What | Guide |
 |---|---|
-| The desktop app `drivesalvage-gui` (Slint): every page of the GTK app plus File backup and About; it is the app the package installs. The GTK app `drivesalvage-ui` is deprecated, no longer packaged, and is removed after 1.0.0-rc3 | [GUI](GUI.md), [UI](UI.md) |
+| The desktop app `drivesalvage-gui` (Slint): every page of the GTK app plus File backup and About; it is the app the package installs. The GTK app `drivesalvage-ui` is deprecated and no longer packaged | [GUI](GUI.md) |
 | Drive-state helper: drive speed and retry settings without root, through polkit, sandboxed, restored when the client dies | [HELPER](HELPER.md) |
 | A drive that stops answering is reported and the read can be stopped | [STALLS](STALLS.md) |
 | ZFS pool recovery (damaged labels, rewind, RAID-Z, destroyed pools and datasets, zvols) | [ZFS](ZFS.md) |
@@ -68,7 +74,7 @@ under [Needs hardware](#needs-hardware).
 | M12.1 | Firmware identification with standard commands; matching against hashes of vendor update packages the user provides | [DIAGNOSE](DIAGNOSE.md) |
 | | Secure audio CD ripping (offsets, AccurateRip, CD-TEXT, FLAC) | [AUDIO](AUDIO.md) |
 | | DV and HDV tape capture from camcorders over FireWire | [DV-CAPTURE](DV-CAPTURE.md) |
-| | Desktop app for disc backup, disk rescue, images, burning, tape capture and work logs | [UI](UI.md) |
+| | Desktop app for disc backup, disk rescue, images, burning, tape capture and work logs (GTK 4; replaced by the Slint app in rc3) | [HANDBOOK](HANDBOOK.md) |
 
 Drive types with special firmware (LibreDrive, OmniDrive) are detected
 conservatively: only by a method that the firmware project's own public
@@ -87,7 +93,6 @@ used like any other ([DIAGNOSE](DIAGNOSE.md), `db/optical/`).
 
 - Disk rescue reads through SG_IO READ (10)/(16) with per-command timeouts, if
   the per-disk timeout proves too coarse.
-- Removing the deprecated GTK app (`crates/ui`) after 1.0.0-rc3.
 - More recovery workflows in the desktop app, and an optional terminal
   interface for use over SSH.
 - Virtual drives as a USB gadget (`f_mass_storage` with `cdrom=1`), so a small

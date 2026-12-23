@@ -77,7 +77,7 @@ component AppearancePanel inherits Panel {
         current <=> SettingsState.scheme;
         chosen(i) => { SettingsState.set-choice("scheme", i); }
     }
-    Small { text: "Follow the system, light or dark; the deprecated GTK app uses the same setting."; color: Theme.text-faint; }
+    Small { text: "Follow the system, light or dark."; color: Theme.text-faint; }
 }
 
 component NotifyPanel inherits Panel {
@@ -418,7 +418,7 @@ component HelperPanel inherits Panel {
     title: "DRIVE-STATE HELPER";
     HorizontalLayout {
         spacing: Theme.s2;
-        VerticalLayout { alignment: start; Badge { text: "NOT IN THIS VERSION"; tone: Tone.unknown; } }
+        VerticalLayout { alignment: start; Badge { text: SettingsState.helper-badge; tone: SettingsState.helper-tone; } }
         Small { text: SettingsState.helper-text; horizontal-stretch: 1; }
     }
 }
@@ -504,7 +504,7 @@ export component SettingsPage {
         PageTitle {
             title: "Settings";
             narrow: root.narrow;
-            subtitle: "Shared with the GTK app and the command line. A change is saved at once. Everything under Opt-in is off by default.";
+            subtitle: "Shared with the command line. A change is saved at once. Everything under Opt-in is off by default.";
         }
         Tabs { }
         if SettingsState.save-error != "": Banner { text: SettingsState.save-error; tone: Tone.bad; }

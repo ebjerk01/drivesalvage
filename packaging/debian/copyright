@@ -9,10 +9,11 @@ Comment:
  licence text are listed in
  /usr/share/doc/drivesalvage/THIRD-PARTY-LICENSES.md.gz, generated from the
  source tree's Cargo.lock (scripts/third-party.sh); deny.toml in the source
- tree lists the licences that are accepted. GTK 4, libadwaita and the other
- system libraries the desktop app uses are linked dynamically and are not
- part of this package. The Slint preview app (drivesalvage-gui, which uses
- Slint under its GPL-3.0-only option) is not part of this package.
+ tree lists the licences that are accepted. The desktop app drivesalvage-gui
+ contains the Slint toolkit, used under its GPL-3.0-only option, so that
+ binary as a whole is distributed under GPL-3.0 only. The system libraries
+ the desktop app uses (Wayland, X11, xkbcommon, fontconfig, OpenGL) are
+ loaded at run time and are not part of this package.
 
 Files: *
 Copyright: 2026 The drivesalvage contributors

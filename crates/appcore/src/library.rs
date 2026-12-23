@@ -5,7 +5,7 @@
 //! and live sector map, keeps the view-model of the page's drive cards and
 //! queue ([`BatchView`]), writes each disc's work log in the app's format,
 //! reads presets and batch reports, and reads, searches and exports the
-//! catalogue. No GTK here: every state and text the page shows is made here,
+//! catalogue. No toolkit here: every state and text the page shows is made here,
 //! so another front end (or a remote client of a batch service) can reuse it.
 //!
 //! Provenance: original code over the CLI library (`drivesalvage::archive`)

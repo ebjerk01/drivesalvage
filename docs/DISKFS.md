@@ -98,4 +98,4 @@ cleanly on Ctrl-C. `drivesalvage disk --help` lists every option.
 - Each file system page lists its own limits.
 
 See also: [RECOVERY.md](RECOVERY.md) (rescuing the disk), [HANDBOOK.md](HANDBOOK.md),
-[UI.md](UI.md).
+[GUI.md](GUI.md).

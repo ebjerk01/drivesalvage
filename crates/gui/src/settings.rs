@@ -5,7 +5,7 @@
 //! they are when it saves.
 //!
 //! Provenance: original code; key names are those of the GTK app's settings
-//! file (docs/UI.md, Settings).
+//! file (docs/GUI.md, History).
 #![forbid(unsafe_code)]
 
 use std::fs;

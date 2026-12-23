@@ -6,7 +6,7 @@
 //! held by the user's vdrive daemon (started on demand; `--foreground` serves
 //! the drive from this process instead, for scripts and tests). `data-mount`
 //! exposes a data track's user data as a file (FUSE) and attaches it read-only
-//! through udisks2. Every function here is a library call the GTK app can use.
+//! through udisks2. Every function here is a library call the desktop app can use.
 //!
 //! Provenance: original code over `drivesalvage-vhba`.
 

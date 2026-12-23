@@ -7,7 +7,7 @@ insert a disc, close the tray, and the batch does the rest: it identifies
 the disc, checks whether the library already has it, backs it up, verifies
 and extracts its files, catalogues it and opens the tray for the next one.
 The desktop app's **Disc library** page runs the same engine
-([UI.md](UI.md#disc-library)).
+([HANDBOOK.md](HANDBOOK.md#archiving-a-box-of-discs)).
 
 Nothing is written to a disc. The batch sends the same read-only commands
 as a disc backup, plus the tray commands described under

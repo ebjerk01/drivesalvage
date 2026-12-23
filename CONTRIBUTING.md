@@ -11,14 +11,12 @@ Please read [docs/CLEANROOM.md](docs/CLEANROOM.md) and
 ## Building and testing
 
 drivesalvage is a Rust workspace (current stable Rust; 1.93 or later, 1.96
-for the desktop app `drivesalvage-gui`). The deprecated GTK app still in the
-workspace (`drivesalvage-ui`, removed after 1.0.0-rc3) needs the GTK 4 (4.10
-or later) and libadwaita (1.5 or later) development files; on Debian or
-Ubuntu:
+for the desktop app `drivesalvage-gui`). The desktop app (Slint) needs the
+fontconfig development files; on Debian or Ubuntu:
 
 ```sh
-sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev
-cargo build --release        # drivesalvage, drivesalvage-gui, drivesalvage-helper, drivesalvage-ui
+sudo apt install build-essential pkg-config libfontconfig-dev
+cargo build --release        # drivesalvage, drivesalvage-gui, drivesalvage-helper
 ```
 
 Before you send a change, run the same gate as CI:

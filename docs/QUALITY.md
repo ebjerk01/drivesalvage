@@ -69,7 +69,9 @@ retries, with unreadable sectors stacked in red). Slow zones are shaded.
 Sectors that were **not scanned** (bad areas jumped over, or the rest of the
 disc after a stop) are a grey hatched band in both panels, with a "Not
 scanned" legend entry, so they read neither as "no errors" nor as damage; a
-zone's band is as wide as its unscanned share. The file is new; an existing
+zone's band is as wide as its unscanned share. The x axis counts sectors
+from 0 in round steps (1, 2 or 5 × 10ⁿ, labelled like `50k` or `1.5M`) and
+ends with the exact last sector at the right edge. The file is new; an existing
 file is never overwritten. The JSON report (`--json`) has the same zone table
 (`planned_sectors` per zone; planned minus `sectors` were not scanned).
 

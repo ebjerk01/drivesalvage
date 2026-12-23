@@ -30,7 +30,7 @@ rustix = { version = "1", default-features = false, features = ["std", "event", 
 # MIT. Pure-Rust FUSE (no libfuse; mounts through fusermount3) for data mounts.
 fuser = { version = "0.23", default-features = false }
 # MIT. D-Bus client for udisks2 Loop.Setup and Filesystem.Mount; already used by
-# drivesalvage-ui.
+# drivesalvage-appcore and drivesalvage-notify.
 zbus = "4"
 
 # This crate cannot inherit the workspace's `unsafe_code = "forbid"`: the vhba

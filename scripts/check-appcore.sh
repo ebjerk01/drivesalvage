@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Toolkit guard: drivesalvage-appcore (crates/appcore) is the toolkit-free
-# core shared by the desktop front ends. Its dependency tree (normal, build
+# core of the desktop app (crates/gui). Its dependency tree (normal, build
 # and dev dependencies, all features) must not contain GTK, GDK, glib, gio,
 # libadwaita or their -sys/-macros crates, nor Slint.
 set -euo pipefail
@@ -14,7 +14,7 @@ bad=$(grep -E '^(gtk|gtk4|gdk|gdk4|gdk-pixbuf|gsk4|glib|gio|gobject|libadwaita|p
 if [[ -n "$bad" ]]; then
   echo "appcore guard: drivesalvage-appcore depends on a GUI toolkit:"
   echo "$bad"
-  echo "  move the toolkit code into the front end (crates/ui) behind a trait"
+  echo "  move the toolkit code into the front end (crates/gui) behind a trait"
   exit 1
 fi
 echo "appcore guard: $(sed "s| (\*)$||" <<<"$tree" | sort -u | wc -l) crates, no GUI toolkit"

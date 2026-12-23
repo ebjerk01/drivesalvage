@@ -10,7 +10,7 @@
 //! eject is refused while a job runs.
 //!
 //! Provenance: original code; the behaviour follows the GTK app's Disc
-//! backup page (docs/UI.md).
+//! backup page (docs/GUI.md, History).
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

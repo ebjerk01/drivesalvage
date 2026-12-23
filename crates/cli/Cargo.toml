@@ -58,7 +58,7 @@ workspace = true
 
 # Debian package (cargo-deb): one package with the CLI, the desktop app
 # (drivesalvage-gui, Slint), the drive-state helper and the desktop
-# integration. The GTK app (drivesalvage-ui) is deprecated and not packaged.
+# integration.
 # Build it with scripts/release.sh, which builds the binaries with the git
 # commit embedded and generates the man pages first.
 [package.metadata.deb]

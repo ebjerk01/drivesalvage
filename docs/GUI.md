@@ -1,24 +1,22 @@
 # drivesalvage-gui: the desktop app
 
 `crates/gui` builds `drivesalvage-gui`, the desktop app of drivesalvage
-(Slint). Since 1.0.0-rc3 it is the app the package installs, shown in the
-app grid as **Drivesalvage** (`/usr/bin/drivesalvage-gui`, app ID
-`org.drivesalvage.Backup`, `man drivesalvage-gui`). It has every page of
-the earlier GTK 4 app (Disc backup, Audio CD, Disc library, Disk rescue,
-Files, Diagnose, Images, Salvage, Create image, Burn, Error correction,
-Virtual drives, Drives, Work log, Tape capture, Settings), plus File backup
-and About.
+(Slint), shown in the app grid as **Drivesalvage**
+(`/usr/bin/drivesalvage-gui`, app ID `org.drivesalvage.Backup`,
+`man drivesalvage-gui`). Its pages: Disc backup, Audio CD, Disc library,
+File backup, Disk rescue, Files, Diagnose, Images, Salvage, Create image,
+Burn, Error correction, Virtual drives, Drives, Work log, Tape capture,
+Settings and About. How to use each page: [HANDBOOK.md](HANDBOOK.md);
+this file is the developer's view.
 
-The GTK app (`crates/ui`, `drivesalvage-ui`, docs/UI.md) is deprecated: it
-is no longer packaged, stays in the workspace (built and tested) for one
-more release candidate as a fallback, and will be removed after
-1.0.0-rc3. Both apps share settings, the job index and work logs.
-
-The app logic is shared with the GTK app through `crates/appcore`: the
+The app logic is the toolkit-free `crates/appcore` (its README.md): the
 Disc backup page drives appcore's drive worker (`appcore::backup`), so a
-backup made here is the same job, with the same job folder, work log, job
-index entry, image, map, checksum and file report. `crates/gui` holds only
-the Slint UI, the page state machines and a thin adapter.
+backup made here is the same job as `crates/appcore/examples/backup.rs`,
+with the same job folder, work log, job index entry, image, map, checksum
+and file report. `crates/gui` holds only the Slint UI, the page state
+machines and a thin adapter. Settings, the job index and work logs keep
+the paths and formats of 1.0.0-rc1 and rc2, whose desktop app was a GTK 4
+app (`drivesalvage-ui`, removed after rc3; see History below).
 
 ## Pages
 
@@ -40,7 +38,7 @@ the Slint UI, the page state machines and a thin adapter.
 | Error correction | ECC files for images (`appcore::ecc`): verify, repair to a new file (the image is never changed), protect (create `IMAGE.ecc`, low / normal / high), augment for a disc, repair a recovery project; live steps, stop (asks first), verdict and details. Folders are not supported by the ECC format |
 | Virtual drives | the vdrive daemon's drives and data views (`appcore::vdrives`): add an image or project (replaying damage off by default), change disc, eject or close, remove (asks first); open a data track's files; start and stop the service, start at login; the list kept current every two seconds while the page is shown; errors in plain words |
 | Tape capture | a DV camcorder over FireWire (`appcore::tape`): the camera's state (no FireWire card, no camera, no access with the udev fix and Copy commands, connected, simulated), tape status and transport, capture settings, live capture with scenes, stop (asks first), recover damaged frames, MP4 copies, open an earlier project; `DRIVESALVAGE_UI_DV_SIM` uses the simulator |
-| Settings | every setting shared with the GTK app (`appcore::settings`), saved at once, in four tabs: General (reduce motion, the colour scheme of both apps, notifications, the language slot), Jobs (Disc backup, Disk rescue, Audio CD, Disc library and its background service), Alerts (desktop, ntfy, webhook, e-mail, passwords and tokens kept in the secrets file; save and a test alert, `appcore::alerts`), Opt-in (the grey preservation options, drive speed and retries, writing, the drive-state helper slot): each marked "off by default" |
+| Settings | every setting (`appcore::settings`), saved at once, in four tabs: General (reduce motion, the colour scheme, notifications, the language slot), Jobs (Disc backup, Disk rescue, Audio CD, Disc library and its background service), Alerts (desktop, ntfy, webhook, e-mail, passwords and tokens kept in the secrets file; save and a test alert, `appcore::alerts`), Opt-in (the grey preservation options, drive speed and retries, writing, whether the drive-state helper and pkexec are installed): each marked "off by default" |
 | About | version, licence (GPL-3.0-or-later; Slint under GPL-3.0), the project page, every third-party crate with its licence text (from `THIRD-PARTY-LICENSES.md`, searchable), and a diagnostics bundle: a new folder of plain-text facts (version and system, settings with secret-looking keys blanked, which alert channels are on, the drives, the last jobs; `appcore::diagnostics`) |
 
 Each page has a toolkit-free state machine (`src/audio.rs`,
@@ -84,7 +82,7 @@ on them (`crates/cli/Cargo.toml`, `[package.metadata.deb]`). Fonts come from the
 `fonts-inter` and `fonts-jetbrains-mono`, falling back to Cantarell / Noto
 Sans / DejaVu Sans and Noto Sans Mono / DejaVu Sans Mono / Liberation Mono
 (`src/theme.rs`). The folder chooser uses the XDG desktop portal (`rfd`
-with its `xdg-portal` backend; no GTK).
+with its `xdg-portal` backend; no toolkit library).
 
 Which drives the app sees (sysfs, no device I/O):
 
@@ -94,6 +92,22 @@ Which drives the app sees (sysfs, no device I/O):
 | `DRIVESALVAGE_GUI_DRIVES` | only these device nodes, colon-separated |
 
 The backend refuses a probe, read or eject of any device outside that list.
+
+For tests, appcore reads these (the names keep the `DRIVESALVAGE_UI_`
+prefix of rc1 and rc2):
+
+| Variable | Effect |
+| --- | --- |
+| `DRIVESALVAGE_UI_SYSROOT` | read `sys/` and `dev/` under this fake root (Disk rescue's disk list) |
+| `DRIVESALVAGE_UI_VDRIVE_VENDOR` | INQUIRY vendor of new virtual drives (e.g. `DSTEST`) |
+| `DRIVESALVAGE_UI_CLI` | the program that runs a confirmed write (default: the app itself) |
+| `DRIVESALVAGE_UI_ALERTS_DIR` | where the alert settings and secrets are read and saved |
+| `DRIVESALVAGE_UI_DV_SIM=PRESET` | Tape capture without hardware: `--sim PRESET` for every camera command (`demo`, `damaged`, `demo-ntsc`, `hdv`, ...; `:SECONDS` per scene, e.g. `damaged:4`); the page says it is simulated |
+| `DRIVESALVAGE_UI_DV_LIST=FILE` | a saved `dv list --json` instead of the FireWire bus (the no-card, no-camera and permission states) |
+| `DRIVESALVAGE_UI_TAPE_DIR` | where new tape projects go |
+
+`crates/appcore/examples/backup.rs` runs a disc backup without a window
+(`cargo run --example backup -p drivesalvage-appcore -- /dev/sr0 FOLDER LABEL`).
 
 ## Layout of the crate
 
@@ -126,7 +140,7 @@ size and font from `Theme`; none is written into a component.
 | `bg` / `panel` / `raised` / `sunken` | #0d0f12 / #15191e / #1c2128 / #0a0c0e | window, panels, cards and inputs, map and log wells |
 | `line` / `line-strong` | #2a313a / #3b444f | borders |
 | `text` / `text-dim` / `text-faint` | #e7e9ec / #9aa4af / #8a94a0 | text levels |
-| `accent` (+ hover, pressed, `on-accent`, tint) | #eda81a | the brand amber (the GTK map's "pending" amber): selection, focus, primary action, the drive at work |
+| `accent` (+ hover, pressed, `on-accent`, tint) | #eda81a | the brand amber: selection, focus, primary action, the drive at work |
 | `good` / `warn` / `bad` / `unknown` | #45c27a / #ff9a52 / #ff6b66 / #8e99a6 | semantic states, with tints for badges |
 | `danger` / `on-danger` | #b93431 / #fff | destructive buttons |
 | `map-*` | read #2a8a50, retried #36aec4, not tried #2c333c, pending #ff9a52, unreadable #ff4d4a, gap #6f62a8 | sector map cells |
@@ -158,7 +172,8 @@ unreadable cells must also differ in luminance, not only in hue.
 zoom with click/Return/+, out with Backspace/-, reset with 0/Home, arrow
 keys move a cursor, hover/cursor describes the cell); `StatGrid`;
 `TreeTable` (virtualised: the Rust side fills only the visible window);
-`LogConsole` (follows the end until scrolled); `Toast`; `Dialog` (modal,
+`LogConsole` (follows the end until scrolled); `Toast` (with an optional
+action button; a toast with an action stays until its cause ends); `Dialog` (modal,
 keeps Tab inside, Escape cancels, the safe button has the focus in a
 destructive question); `Sidebar`. The gallery page (`--demo`, or
 `--gallery`) shows them all. The pages beyond Disc backup add
@@ -168,7 +183,8 @@ destructive question); `Sidebar`. The gallery page (`--demo`, or
 
 Behaviour: every control is reachable with Tab in reading order and shows
 a focus ring only for keyboard focus; Return/Space activate; Ctrl+1…9 open
-pages (the GTK app's), Ctrl+, Settings, Ctrl+O an image, Ctrl+? the
+Disc backup, Audio CD, Disc library, Disk rescue, Files, Diagnose, Images,
+Salvage and Create image (each sidebar row shows its key), Ctrl+, Settings, Ctrl+O an image, Ctrl+? the
 shortcuts, Ctrl+Q quit, F10 the main menu, Ctrl+Return starts and Ctrl+. cancels the page's job, F5 checks the
 drives again, F9 opens the page drawer in the narrow layout. Below 760 px
 the sidebar becomes a drawer and the page stacks in one scrolling column
@@ -178,7 +194,7 @@ results are live regions.
 
 ## Screenshot harness
 
-    drivesalvage-gui --screenshot DIR [--only NAME]
+    drivesalvage-gui --screenshot DIR [--only NAME] [--size WxH]...
 
 renders, with Slint's software renderer and no window or display, the
 states `backup-idle`, `backup-reading`, `backup-cancel-confirm`,
@@ -196,13 +212,14 @@ and `create-done`, `ecc-*` plus `ecc-repaired`, `vdrives-*`, `tape-*` plus
 `fbackup-restore`, `fbackup-check`, `fbackup-prune`, `fbackup-new`,
 `fbackup-browse`, `fbackup-edit` and `fbackup-delete`, `library-map`,
 `library-presets`, `library-notes`, `library-service`, `audio-choose`,
-`files-marked`, `app-menu`, `app-shortcuts`, `app-close-guard`,
+`files-marked`, `app-menu`, `app-shortcuts`, `app-close-guard`, `app-stall`,
 `backup-files-filter`, `backup-repair-ecc`, `library-contents`,
 `library-read-again`, `library-kind`, `library-duplicates`,
 `library-weekly`, `audio-verified`, `salvage-preview`, `files-zvol`,
 `backup-light`, `library-light`, `files-light`,
-`settings-*` plus `settings-general`, `about-*`; `--only` takes a part of the name) at 1280x800 and 420x800, scale 1 and 2, to
-`DIR/NAME-WxH@Sx.png`. Demo data only: no device is opened and no file is
+`settings-*` plus `settings-general`, `about-*`; `--only` takes a part of the name) at 1280x800 and 420x800 (or each `--size`,
+e.g. `--size 2560x1440 --size 420x2400` for a large window and the whole
+narrow column), scale 1 and 2, to `DIR/NAME-WxH@Sx.png`. Demo data only: no device is opened and no file is
 written except the PNGs. `scripts/check.sh` renders one state as a smoke
 test; `scripts/ui-screenshots.sh TARGET_DIR|BINARY OUT_DIR [NAME]` runs
 the harness on a build or an installed binary (the release container test
@@ -236,13 +253,19 @@ runs it on the installed package).
   schedule through the demo backend only), Settings, About, and the links
   Drives → Diagnose → Disc backup and the one-txg rule of Files;
   `tests/parity5.rs` covers the last parity pass from the keyboard: the
-  GTK page keys and their hints, the main menu, the shortcuts sheet and
+  page keys and their hints, the main menu, the shortcuts sheet and
   Ctrl+Q, the close guard and the job-end notification (recorded, not
   sent, in tests), the backup file filter, Open file, Save damaged files
   and Repair with ECC, the library's kinds, thumbnails, contents, Read
   again, Duplicates and the weekly check (the demo backend installs no
   timer), Verify a rip, tape polling, salvage previews, a ZFS volume
-  copied out, Show in its folder and the colour scheme.
+  copied out, Show in its folder and the colour scheme;
+  `tests/layout.rs` checks that the Disc library's catalogue (the list,
+  the disc's record, its contents and buttons) stays inside its panel at
+  1280x800, 1366x700, 2560x1440 and in the narrow layout; `tests/stall.rs` stalls a
+  watched mock drive and checks the stall toast, "Stop waiting" (the read
+  is abandoned) and that the toast and the stop request go with the
+  stall.
 - `scripts/vtest/guitest.sh` (needs vhba and xorriso): a DSTEST virtual
   drive with replayed damage; backup, retry and re-export driven from the
   keyboard with the real backend, limited to that drive; then a two-track
@@ -257,16 +280,20 @@ runs it on the installed package).
   and its snapshot restored through File backup (`tests/fbackup_e2e.rs`),
   compared with `diff -r`. No timer is installed and nothing is burned.
 
-## Parity with the GTK app
+## History: parity with the GTK app
 
-What the GTK app (`crates/ui`) does, page by page, and whether the Slint
-app does it too (December 2026). Features only the Slint app has (File
-backup, About, ZFS and Android sources in Files, the sector maps of Audio
-CD and Disc library, the work-log filters and others) are not listed.
+1.0.0-rc1 and rc2 shipped a GTK 4 + libadwaita app, `drivesalvage-ui`
+(`crates/ui`). rc3 made this Slint app the packaged one and the GTK app was
+removed after rc3. The table below is the parity check made before the
+removal (December 2026): what the GTK app did, page by page, and how the
+Slint app does it. Features only the Slint app has (File backup, About,
+ZFS and Android sources in Files, the sector maps of Audio CD and Disc
+library, the work-log filters and others) are not listed. The GTK app's
+source is in the git history (the 1.0.0-rc3 release).
 
 | Page | Done in Slint | Missing or different in Slint |
 | --- | --- | --- |
-| App window | sidebar with a drawer on narrow windows; Ctrl+Return, Ctrl+., F5; Ctrl+1…9 open the GTK app's pages in its order (Disc backup, Audio CD, Disc library, Disk rescue, Files, Diagnose, Images, Salvage, Create image; each sidebar row shows its key, File backup has none); Ctrl+, Settings, Ctrl+O open an image, Ctrl+? the shortcuts sheet, Ctrl+Q quit, F10 and the ⋮ button the main menu (Settings, Keyboard shortcuts, About, Quit); closing or quitting while a job runs asks first ("Show the job" / "Keep running"); a desktop notification when a job ends (Settings "notify when a job ends", `drivesalvage-notify` as the GTK app); the Settings colour scheme (system, light, dark) | the sidebar keeps its own order (File backup 4th) |
+| App window | sidebar with a drawer on narrow windows; Ctrl+Return, Ctrl+., F5; Ctrl+1…9 open the GTK app's pages in its order (Disc backup, Audio CD, Disc library, Disk rescue, Files, Diagnose, Images, Salvage, Create image; each sidebar row shows its key, File backup has none); Ctrl+, Settings, Ctrl+O open an image, Ctrl+? the shortcuts sheet, Ctrl+Q quit, F10 and the ⋮ button the main menu (Settings, Keyboard shortcuts, About, Quit); closing or quitting while a job runs asks first ("Show the job" / "Keep running"); a desktop notification when a job ends (Settings "notify when a job ends", `drivesalvage-notify` as the GTK app); the Settings colour scheme (system, light, dark); a drive that stops answering (`drivesalvage::stall`) shows as a toast with the time so far and **Stop waiting**, which ends the wait as the GTK banner does (the run saves what it has; `appcore::stall`); the toast stays while the stall lasts | the sidebar keeps its own order (File backup 4th) |
 | Disc backup | drive, disc, eject, polling; folder, read passes, extract files, eject when finished, the error-correction switch; start, open project, cancel, read damaged areas again, re-export, open folder; live map; verdict; file list with a filter (all, damaged and lost, intact), Open file and Open files folder; Save damaged files… (every file, damaged ones with zeros, into a new folder); Repair with ECC… (an ECC file or the built-in data, then re-export) | — |
 | Audio CD | drive, read disc, tracks with CD-TEXT, ISRC, MCN; folder, name, mode, FLAC/WAV, read offset; AccurateRip; MusicBrainz names with a chooser for several releases; live rip, results, open folder; Verify a rip… checks an earlier rip's `NAME.json` | — |
 | Disc library | library folder, drives, batch name; presets (apply, save, delete); duplicates, copy protection, limits; start, stop, retry the discs that need another pass; drive cards, live map, queue (a row opens its disc's folder); batch reports (the report opens when a batch ends); catalogue search and filter by kind of file, photo thumbnails; a disc's tracks and files, open an extracted file, Read again for one disc; disc title and notes; Duplicates…; Open library folder; export HTML, rebuild; library check and the weekly check (the same systemd user timer as the GTK app); service: run in the service, intake, stop batch, stop drive, eject; the chip says SERVICE while the service runs a batch | read passes, extract files, minutes per disc and the sound are set in Settings (shared with the GTK app), not repeated on the page: they rarely change per batch and the page is already dense |
@@ -287,7 +314,7 @@ CD and Disc library, the work-log filters and others) are not listed.
 A ZFS volume (zvol) is copied out on the Files page as a sparse disk image
 (`appcore::sources::zfs_copy_volume` over `drivesalvage-zfs`'s
 `extract_volume`; damaged blocks as zeros with a `.damage.json` sidecar),
-then opened there as an image. The GTK app does not offer this yet.
+then opened there as an image. The GTK app never offered this.
 
 ## Licence
 

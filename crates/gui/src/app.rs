@@ -130,7 +130,7 @@ pub struct App {
     /// Polls for a drive that stopped answering (drivesalvage::stall) and
     /// shows it as a toast while it lasts.
     stall_timer: slint::Timer,
-    stall_shown: StdCell<bool>,
+    stall: RefCell<drivesalvage_appcore::stall::StallWatch>,
 }
 
 fn ss(s: impl AsRef<str>) -> SharedString {
@@ -274,7 +274,7 @@ impl App {
             jobs_seen: RefCell::new(Vec::new()),
             notified: RefCell::new(Vec::new()),
             stall_timer: slint::Timer::default(),
-            stall_shown: StdCell::new(false),
+            stall: RefCell::new(drivesalvage_appcore::stall::StallWatch::new()),
         });
         APP.with(|a| *a.borrow_mut() = Some(app.clone()));
         app.setup(ui);
@@ -308,7 +308,7 @@ impl App {
                 Duration::from_secs(1),
                 move || {
                     if let Some(app) = weak.upgrade() {
-                        app.show_stall();
+                        app.poll_stall();
                     }
                 },
             );
@@ -317,20 +317,45 @@ impl App {
         app
     }
 
-    /// "drive not answering for N s ..." while a watched command is stalled.
-    fn show_stall(&self) {
-        match drivesalvage::stall::current_message() {
-            Some(m) => {
+    /// "drive not answering for N s ..." while a watched command is
+    /// stalled, as a toast with "Stop waiting" that stays while it lasts
+    /// (`appcore::stall`; the GTK app's banner). The window polls this
+    /// every second.
+    pub fn poll_stall(&self) {
+        let view = self.stall.borrow_mut().poll();
+        self.show_stall(&view);
+    }
+
+    /// Shows a stall view (the toast and its action).
+    pub fn show_stall(&self, view: &drivesalvage_appcore::stall::StallView) {
+        use drivesalvage_appcore::stall::{StallView, STOP_WAITING_HINT};
+        match view {
+            StallView::Show { text, stopping } => {
                 self.toast(&Notice {
-                    text: m,
+                    text: text.clone(),
                     tone: Tone::Warn,
                 });
-                self.stall_shown.set(true);
+                self.with_ui(|ui| {
+                    let s = ui.global::<AppState>();
+                    s.set_toast_action(ss(view.action()));
+                    s.set_toast_action_hint(ss(STOP_WAITING_HINT));
+                    s.set_toast_action_enabled(!*stopping);
+                });
             }
-            None if self.stall_shown.replace(false) => {
-                self.with_ui(|ui| ui.global::<AppState>().set_toast_shown(false));
-            }
-            None => {}
+            StallView::Hide => self.with_ui(|ui| {
+                let s = ui.global::<AppState>();
+                s.set_toast_shown(false);
+                s.set_toast_action(SharedString::new());
+            }),
+            StallView::Idle => {}
+        }
+    }
+
+    /// "Stop waiting" on the stall toast: every watched command of the
+    /// app that is past its timeout stops being waited for.
+    pub fn stop_waiting(&self) {
+        if self.stall.borrow_mut().stop_waiting() {
+            self.poll_stall();
         }
     }
 
@@ -422,6 +447,7 @@ impl App {
         state.on_toast_dismissed(on(|app| {
             app.with_ui(|ui| ui.global::<AppState>().set_toast_shown(false))
         }));
+        state.on_toast_action_clicked(on(|app| app.stop_waiting()));
         state.on_dialog_confirmed(on(|app| app.dialog_answer(true)));
         state.on_dialog_cancelled(on(|app| app.dialog_answer(false)));
         state.on_dialog_alt_chosen(on(|app| app.dialog_alt()));
@@ -892,6 +918,7 @@ impl App {
             let s = ui.global::<AppState>();
             s.set_toast_text(ss(&n.text));
             s.set_toast_tone(ui_tone(n.tone));
+            s.set_toast_action(SharedString::new());
             s.set_toast_shown(true);
         });
     }

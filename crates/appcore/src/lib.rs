@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The toolkit-free core of the drivesalvage desktop apps: job orchestration
 //! over the CLI library, the work log and job index, settings, and the models
-//! and texts of every page. No GUI toolkit (no GTK, glib, gio, libadwaita or
-//! Slint) and no device commands of its own; the front ends (`crates/ui`
-//! today) drive it from worker threads ([`task`]). See README.md.
+//! and texts of every page. No GUI toolkit (not Slint, nor any other) and no
+//! device commands of its own; the desktop app (`crates/gui`) drives it from
+//! worker threads ([`task`]). See README.md.
 //!
 //! Provenance: original code; disc states per MMC-6 (READ DISC INFORMATION)
 //! where cited.
@@ -34,6 +34,7 @@ pub mod sectormap;
 pub mod service_client;
 pub mod settings;
 pub mod sources;
+pub mod stall;
 pub mod tape;
 pub mod task;
 pub mod udisks;

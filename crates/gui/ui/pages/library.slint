@@ -478,7 +478,11 @@ component EntryDetails {
                 hint: "Give the disc a title and notes; search finds them";
                 clicked => { LibraryState.open-note(true); }
             }
-            if LibraryState.needs-pass: Button {
+        }
+        // A row of its own: three buttons are wider than the details column.
+        if LibraryState.has-entry && !LibraryState.note-open && LibraryState.needs-pass: HorizontalLayout {
+            alignment: start;
+            Button {
                 text: "Read again";
                 compact: true;
                 enabled: LibraryState.can-read-again;
@@ -643,7 +647,20 @@ component CatalogueView {
                 select(i) => { LibraryState.select-entry(i); }
                 activate(i) => { LibraryState.open-entry(); }
             }
-            EntryDetails { width: 300px; }
+            // The record scrolls on its own when it is taller than the room
+            // left (a short window, long notes): it never pushes the list
+            // or itself past the panel.
+            details-flick := Flickable {
+                width: 300px;
+                content-width: self.width;
+                content-height: Math.max(self.height, details.preferred-height);
+                details := EntryDetails {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: Math.max(details-flick.height, self.preferred-height);
+                }
+            }
         }
         if root.narrow: ListPane {
             height: 260px;
@@ -831,6 +848,7 @@ component CheckView {
 component LibraryTabs inherits Panel {
     in property <bool> narrow;
     inner-padding: Theme.s3;
+    accessible-label: "Library views";
     HorizontalLayout {
         spacing: Theme.s1;
         alignment: start;
@@ -952,7 +970,9 @@ export component LibraryPage {
             PageTitle { title: "Disc library"; narrow: true; BatchButtons { } }
             FolderPanel { }
             StatusPanel { }
-            LibraryTabs { height: 560px; narrow: true; }
+            // At least 560 px, and as tall as the open tab needs (the column
+            // scrolls), so nothing runs past the panel.
+            LibraryTabs { min-height: 560px; narrow: true; }
             BatchPanel { }
         }
     }

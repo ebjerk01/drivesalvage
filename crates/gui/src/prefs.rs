@@ -370,9 +370,57 @@ fn apply_alert(f: &mut Form, k: &str, v: &str) {
     }
 }
 
-/// The drive-state helper: not part of this build (docs/HELPER.md is not
-/// merged yet); the slot says so.
-pub const HELPER_SLOT: &str = "The drive-state helper (a small privileged program that restores a drive's speed and retry settings after a read) is not part of this version. When it is, it is switched on here; until then the drive-state options above apply only while the app itself reads.";
+/// The drive-state helper as installed on this system (docs/HELPER.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelperState {
+    /// The helper and pkexec are both there.
+    Ready,
+    /// The helper is there, pkexec is not.
+    NoPkexec,
+    /// The helper is not installed (a build run from source).
+    Missing,
+}
+
+/// Looks for the helper at `helper` and pkexec at `pkexec`.
+pub fn helper_state(helper: &std::path::Path, pkexec: &std::path::Path) -> HelperState {
+    if !helper.is_file() {
+        HelperState::Missing
+    } else if !pkexec.is_file() {
+        HelperState::NoPkexec
+    } else {
+        HelperState::Ready
+    }
+}
+
+/// The helper on this system, at the paths the transport starts it from.
+pub fn installed_helper() -> HelperState {
+    use drivesalvage_transport::helper::{HELPER_PATH, PKEXEC};
+    helper_state(
+        std::path::Path::new(HELPER_PATH),
+        std::path::Path::new(PKEXEC),
+    )
+}
+
+/// The Settings slot for the helper: badge, its tone and the text.
+pub fn helper_slot(s: HelperState) -> (&'static str, Tone, &'static str) {
+    match s {
+        HelperState::Ready => (
+            "INSTALLED",
+            Tone::Good,
+            "With drive speed and retry settings on (Opt-in), a read started by this app (not as root) uses the drive-state helper, a small separate program started through polkit: the desktop asks for an administrator password once, and only the speed and retry commands go through the helper. It puts the drive's settings back when the read ends, even if the app crashes. Nothing to switch on here.",
+        ),
+        HelperState::NoPkexec => (
+            "NEEDS PKEXEC",
+            Tone::Warn,
+            "The drive-state helper is installed, but pkexec (polkit) is not, so drive speed and retry settings cannot be changed without root. Install pkexec (Debian/Ubuntu: the pkexec package). Reads work either way.",
+        ),
+        HelperState::Missing => (
+            "NOT INSTALLED",
+            Tone::Unknown,
+            "The drive-state helper comes with the drivesalvage package (/usr/libexec/drivesalvage/drivesalvage-helper). Without it, drive speed and retry settings work only when the app runs as root. Reads work either way.",
+        ),
+    }
+}
 
 /// The language slot.
 pub const LANGUAGE_SLOT: &str =
@@ -381,6 +429,28 @@ pub const LANGUAGE_SLOT: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_helper_slot_follows_what_is_installed() {
+        let dir = std::env::temp_dir().join(format!("ds-helper-slot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let helper = dir.join("drivesalvage-helper");
+        let pkexec = dir.join("pkexec");
+        assert_eq!(helper_state(&helper, &pkexec), HelperState::Missing);
+        std::fs::write(&helper, b"").unwrap();
+        assert_eq!(helper_state(&helper, &pkexec), HelperState::NoPkexec);
+        std::fs::write(&pkexec, b"").unwrap();
+        assert_eq!(helper_state(&helper, &pkexec), HelperState::Ready);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(helper_slot(HelperState::Ready).0, "INSTALLED");
+        for s in [
+            HelperState::Ready,
+            HelperState::NoPkexec,
+            HelperState::Missing,
+        ] {
+            assert!(!helper_slot(s).2.contains("not part of this version"));
+        }
+    }
 
     #[test]
     fn every_key_applies_and_the_opt_ins_are_off_by_default() {

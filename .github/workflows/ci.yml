@@ -12,9 +12,6 @@ env:
   CARGO_TERM_COLOR: always
 jobs:
   check:
-    # The deprecated GTK app (crates/ui, still built and tested until it is
-    # removed after 1.0.0-rc3) needs GTK >= 4.10 and libadwaita >= 1.5
-    # (Ubuntu 24.04 or later).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -22,7 +19,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libgtk-4-dev libadwaita-1-dev \
+            build-essential pkg-config libfontconfig-dev \
             xorriso gddrescue qemu-utils pipx
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -48,7 +45,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libgtk-4-dev libadwaita-1-dev
+            build-essential pkg-config libfontconfig-dev
       - uses: dtolnay/rust-toolchain@1.93
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --locked --workspace --all-targets --exclude drivesalvage-gui

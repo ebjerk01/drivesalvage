@@ -45,7 +45,10 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
     s.set_redundancies(strings(REDUNDANCY.iter().map(|(_, t, _)| t.to_string())));
     s.set_securities(strings(SECURITY.iter().map(|(t, _)| t.to_string())));
     s.set_language_text(ss(prefs::LANGUAGE_SLOT));
-    s.set_helper_text(ss(prefs::HELPER_SLOT));
+    let (badge, t, text) = prefs::helper_slot(prefs::installed_helper());
+    s.set_helper_badge(ss(badge));
+    s.set_helper_tone(tone(t));
+    s.set_helper_text(ss(text));
     let w = Rc::downgrade(app);
     s.on_set_flag(move |k, v| {
         if let Some(app) = w.upgrade() {

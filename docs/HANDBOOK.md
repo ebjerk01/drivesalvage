@@ -59,6 +59,9 @@ drivesalvage copies discs and disks into files on your computer, called
   program on the computer.
 - **Burning.** Writes images to CD, DVD and Blu-ray, and writes images to USB
   sticks. Both are off by default and need an explicit confirmation.
+- **File backups.** Versioned backups of folders with parity and retention
+  (the app's **File backup** page, `drivesalvage backup`;
+  [FBACKUP.md](FBACKUP.md)).
 
 What it does **not** do:
 
@@ -91,6 +94,14 @@ sudo apt remove drivesalvage
 
 Removing the package does not delete your backups, settings or logs (see
 [section 14](#14-where-logs-and-files-are)).
+
+**Upgrading from 1.0.0-rc1 or rc2.** Those versions had a different
+desktop app (built with GTK) behind the same **Drivesalvage** menu entry.
+The desktop can keep the old entry in memory until you log out: if
+**Drivesalvage** in the app menu does nothing after the upgrade, log out
+and back in once (or start `drivesalvage-gui` from a terminal until then).
+Your settings, the job index, work logs, disc library, alerts and timers
+carry over unchanged.
 
 What it installs:
 
@@ -160,7 +171,7 @@ drivesalvage --version
 
 prints the version and the git commit it was built from, for example
 `drivesalvage 1.0.0-rc3 (commit 0123456789ab)`. The app shows the same on
-its **About** page (**⋮** menu or F10 → About). Include this line when you report a problem.
+its **About** page (in the sidebar, or **⋮** menu / F10 › About). Include this line when you report a problem.
 
 ### Building from source
 
@@ -170,11 +181,8 @@ scripts/release.sh        # builds the .deb and SHA256SUMS into dist/
 ```
 
 The desktop app (`drivesalvage-gui`) needs Rust 1.96 or later and the
-fontconfig development files (`libfontconfig-dev`, `pkg-config`). The deprecated GTK app still in the source tree needs
-the GTK 4 and libadwaita development files (`libgtk-4-dev`,
-`libadwaita-1-dev`, `pkg-config`) for a plain `cargo build`; leave it out
-with `cargo build --release -p drivesalvage -p drivesalvage-gui -p
-drivesalvage-helper`. `scripts/release.sh` also needs `cargo-deb` (`cargo install cargo-deb`), `python3` and `dpkg-dev`, and
+fontconfig development files (`libfontconfig-dev`, `pkg-config`).
+`scripts/release.sh` also needs `cargo-deb` (`cargo install cargo-deb`), `python3` and `dpkg-dev`, and
 for its checks `lintian`, `desktop-file-utils` and `appstream`.
 `scripts/release-container-test.sh dist/drivesalvage_*.deb` installs the
 package into a throwaway podman container, checks it and removes it again.
@@ -186,36 +194,64 @@ packages are built with `scripts/release-in-container.sh`, which runs
 
 ### In the desktop app
 
-Open **Drivesalvage** from the app grid. The sidebar lists the pages; Ctrl+1
-to Ctrl+9 open the first nine (Disc backup, Audio CD, Disc library, Disk
-rescue, Files, Diagnose, Images, Salvage, Create image), Ctrl+? shows every
-shortcut.
+Open **Drivesalvage** from the app grid. The window has a sidebar on the
+left with the pages in four groups:
 
-1. Open **Disc backup**.
-2. **Backup folder**: click *Choose…* and pick where backups go, ideally a
-   disk with plenty of space. The app remembers it.
-3. Insert the disc. The *Disc* row shows its label and type. If it says
-   *Insert a disc* or *Blank disc*, there is nothing to back up yet.
+| Group | Pages |
+|---|---|
+| BACKUP | Disc backup, Audio CD, Disc library, File backup |
+| RESCUE | Disk rescue, Files, Diagnose |
+| IMAGES | Images, Salvage, Create image, Burn, Error correction, Virtual drives |
+| SYSTEM | Drives, Work log, Tape capture, Settings, About |
+
+Below them, **DRIVES** lists your optical drives with a light each (green:
+ready, amber: working or damage found). Each page has its title and a
+one-line description at the top and its main button (*Start backup*,
+*Start rescue*, *Start batch* …) at the top right or at the end of its
+options, with a status chip such as READY or FINISHED · DAMAGE.
+
+Keys: Ctrl+1 to Ctrl+9 open Disc backup, Audio CD, Disc library, Disk
+rescue, Files, Diagnose, Images, Salvage and Create image (the sidebar shows
+each key), Ctrl+, opens Settings, Ctrl+Return starts the page's job and
+Ctrl+. stops it, F5 looks for drives again. The **⋮** button next to the
+name (or F10) opens the menu: Settings, Keyboard shortcuts, About
+drivesalvage, Quit.
+Ctrl+? shows every shortcut. In a narrow window the sidebar becomes a
+drawer (F9). Settings › General › *Colour scheme* switches between dark,
+light and the desktop's choice.
+
+1. Open **Disc backup**. Each drive is a card at the top; click the one
+   with the disc. With one drive it is already chosen.
+2. Insert the disc. The **MEDIUM** panel on the right shows its label,
+   type, size and sessions. If the card says *Insert a disc* or the medium
+   is blank, there is nothing to back up yet.
+3. **BACKUP** panel: *Backup folder*: click **Choose…** and pick where
+   backups go, ideally a disk with plenty of space. The app remembers it.
 4. Leave **Read passes** at 3 to start with. This is one forward pass, then
    retries of the sectors that failed.
 5. Leave **Extract intact files** on. Every file that was read completely is
    then copied into a `files` folder.
 6. Click **Start backup** (or press Ctrl+Return).
 
-While it runs you see progress, speed, time left and a **sector map** that
-fills in as the drive reads:
+While it runs you see the step, progress, speed and time left, and a
+**SECTOR MAP** that fills in as the drive reads. The legend under the map
+counts each state:
 
-| Colour | Meaning |
-|---|---|
-| green | read |
-| blue | read on a retry |
-| grey | not tried yet |
-| amber | failed, a retry is still to come |
-| red | unreadable |
+| Colour | Legend | Meaning |
+|---|---|---|
+| green | Read | read |
+| blue | Read on retry | read on a later pass |
+| dark grey | Not tried | not read yet |
+| orange | Retry pending | failed, a retry is still to come |
+| red | Unreadable | could not be read |
+| violet | Between sessions | the gap between two sessions of a CD |
 
-Hover over a cell to see its sector range. The outlined cell is where the drive
-is reading now. **Cancel** (Ctrl+.) stops after the current read. Nothing is
-lost, because everything read so far is kept in the project.
+Hover over a cell to see its sector range; click it (or press Return) to
+zoom in, Backspace to zoom out. The outlined cell is where the drive is
+reading now. **Cancel** (Ctrl+.) stops after the current read. Nothing is
+lost, because everything read so far is kept in the project. Below the map,
+**WORK LOG** shows what the job does, and after the backup **FILES** lists
+every file of the disc.
 
 Each backup gets its own folder named `LABEL-DATE-TIME` inside the backup
 folder. It holds:
@@ -229,8 +265,8 @@ folder. It holds:
 - the `files` folder with the intact files (with *Extract intact files* on);
 - `worklog.jsonl` and `worklog.txt`, the job's work log.
 
-When every file is intact the disc is ejected (Settings → *Eject when
-finished*).
+When every file is intact the disc is ejected (*Eject when finished*, on
+the page and in Settings › Jobs).
 
 A multi-session CD is read one session at a time and saved as a raw
 `LABEL.img` with its map, plus the data ISO. The file list shows the last
@@ -269,44 +305,58 @@ first. Detail: [RECOVERY.md](RECOVERY.md).
 For a shoebox of photo CDs, use the **Disc library** page instead of one
 backup at a time:
 
-1. **Choose** an empty folder for the library (it is remembered), pick the
-   drive, and set how long one disc may take (*Minutes per disc*, 20 by
-   default).
-2. **Start Batch** and insert the first disc. The page says **Insert the
-   next disc** whenever it is waiting.
-3. Each disc is identified, backed up, its files extracted and checked,
-   catalogued, and the tray opens (with a sound, if you like). Put the next
-   disc in and close the tray; nothing else to click.
-4. A disc the library already has is skipped and ejected. A damaged disc,
-   or one that takes longer than its time, is saved as far as it got and
-   goes on the **needs another pass** list, so it does not hold up the box.
-   **Retry Discs That Need Another Pass** reads only those again, later or
-   in another drive.
-5. **Stop Batch** whenever you like; a disc stopped half-way continues
+1. **LIBRARY** panel: **Choose…** an empty folder for the library (it is
+   remembered).
+2. **BATCH** panel: switch on the drives to use under **DRIVES**. How long
+   one disc may take (*Time per disc*, 20 minutes by default) is set in
+   **Settings › Jobs › Disc library**; the read passes and *Extract intact
+   files* are those of **Settings › Jobs › Disc backup**.
+3. **Start batch** (top right, or Ctrl+Return) and insert the first disc.
+   The **BATCH CONSOLE** shows one card per drive (its light, its disc and
+   what it is doing) and says **Insert the next disc** whenever a drive is
+   waiting.
+4. Each disc is identified, backed up, its files extracted and checked,
+   catalogued, and the tray opens (with a sound if *Sound when a disc is
+   done* is on in Settings). Put the next disc in and close the tray;
+   nothing else to click. The **CONSOLE** tab's queue lists the discs of
+   the batch as they finish.
+5. A disc the library already has is skipped and ejected (*A disc already
+   in the library*: **Auto** reads a copy that needs another pass again and
+   skips a complete one; **Skip** and **Copy** do what they say). A damaged
+   disc, or one that takes longer than its time, is saved as far as it got
+   and goes on the **needs another pass** list, so it does not hold up the
+   box. **Retry N discs** (next to Start batch) reads only those again,
+   later or in another drive.
+6. **Stop batch** whenever you like; a disc stopped half-way continues
    where it stopped when you insert it again.
 
-With more than one drive, choose **All drives at once**: each drive gets a
-card (what it is doing, its disc, its progress) and you feed whichever
-drive opens. The same disc in two drives is read once. A drive whose discs
-fail three times in a row stops and says it **needs attention**; the
-others go on. **Stop after this many discs** ends the batch at a count.
+With more than one drive, switch them all on: you feed whichever drive
+opens, and the same disc in two drives is read once. A drive whose discs
+fail too often in a row (*Failures before a drive stops*, 3) stops and says
+it **needs attention**; the others go on. *Stop after discs* ends the batch
+at a count (0: no limit), and *Batch name* names it in the reports.
 
 Copy-protected DVDs and Blu-ray discs are recognised (from what the drive
 and the disc report) and, by default, copied as they are: drivesalvage
-never decrypts. Set **Copy-protected discs** to *Skip and eject* to leave
-them out.
+never decrypts. Switch on **Refuse copy-protected discs** to leave them
+out: they are recorded in the batch report and ejected.
 
-Settings you use for a kind of box (more passes for scratched CDs, a
-longer time per disc) can be kept as a **preset** in the library. When a
-batch ends the page shows its **batch report**: every disc, how it ended,
-which drive read it and the image's SHA-256, also saved as a page in the
-library's `batches` folder (**Batch Reports…** lists them).
+Settings you use for a kind of box can be kept as a **preset** in the
+library: type a name under *Save these settings as a preset* and press
+**Save as preset**; the *Preset* list applies one, **Delete preset…**
+removes it. When a batch ends the page shows its **batch report**: every
+disc, how it ended, which drive read it and the image's SHA-256, also saved
+as a page in the library's `batches` folder (the **REPORTS** tab lists them;
+**Open report** shows one in the browser).
 
-Below the batch, the **catalogue** lists every disc with its photos. Search
-for a label, a file name, a date or your own notes ("Grandma"), or show only
-photos; open a disc for its files, damage, notes and folder.
-**Duplicates…** shows discs and files you have more than once, and
-**Export HTML Index** writes a page you can open in any browser, offline.
+The **CATALOGUE** tab lists every disc. Search for a label, a file name, a
+title or your own notes ("Grandma"), or pick a *Kind* (photos only, for
+example); select a disc for its record, its tracks and files (**CONTENTS**)
+and its last bit-rot check, with **Open folder**, **Edit notes…** (a title
+and notes that search finds) and **Read again**. **Duplicates…** shows
+discs and files you have more than once, **Export HTML…** writes a page you
+can open in any browser, offline, and **Rebuild catalogue** reads the
+library folder again.
 
 On the command line:
 
@@ -319,26 +369,28 @@ drivesalvage archive search ~/Discs lofoten --type photo
 drivesalvage archive export ~/Discs --html ~/Discs/html
 ```
 
-Now and then, **Check Library…** (`drivesalvage archive check ~/Discs`)
-reads everything in the library again and tells you about files that
-changed, went missing or cannot be read, so you notice a failing disk while
-the discs are still there. Images with error-correction data can be
-repaired into a copy. A weekly check can be switched on as a systemd user
-timer.
+Now and then, the **BIT-ROT CHECK** tab's **Check library** (`drivesalvage
+archive check ~/Discs`) reads everything in the library again and tells you
+about files that changed, went missing or cannot be read, so you notice a
+failing disk while the discs are still there. *Only discs due for a check*
+keeps it short; with *Repair damaged images into a copy* images with
+error-correction data are repaired into a copy. **Check the library every
+week** on the same tab switches on a weekly check (a systemd user timer).
 
-To be told when a disc or a batch needs you, switch on **Settings →
-Alerts**: desktop notifications, and if you like ntfy (your phone), a
-webhook or e-mail ([ALERTS.md](ALERTS.md)). Disc robots: [LOADER.md](LOADER.md).
+To be told when a disc or a batch needs you, use **Settings › Alerts**:
+desktop notifications, and if you like ntfy (your phone), a webhook or
+e-mail; **Save alerts**, then **Send a test alert** ([ALERTS.md](ALERTS.md)). Disc robots: [LOADER.md](LOADER.md).
 
 Audio CDs can get their album name from MusicBrainz as they are archived:
-switch on **Name audio CDs from MusicBrainz** in the page's **Background**
-group (it goes online only then). The weekly library check is the
-**Check the library every week** switch there.
+switch on **Name audio CDs from MusicBrainz** in **Settings › Jobs › Disc
+library** (it goes online only then).
 
-To feed discs without keeping the app open, switch on **Keep archiving in
-the background**. A small background service then starts a batch whenever
-you insert a disc, and ends it after ten minutes without a new one; the
-page shows its batch and controls it whenever you open the app. It is off
+To feed discs without keeping the app open, switch on **Background
+service** in **Settings › Jobs › Disc library**, or hand a batch over with
+**Run in service** on the page. A small background service then starts a
+batch whenever you insert a disc, and ends it after ten minutes without a
+new one; the Disc library page shows its batch and controls it (stop the
+service's batch, stop a drive, eject) whenever you open the app. It is off
 until you switch it on, and switching it off removes it from your login
 ([SERVICE.md](SERVICE.md)). On the command line:
 
@@ -354,34 +406,41 @@ Detail: [ARCHIVE.md](ARCHIVE.md).
 
 ### The end of a disc backup (app)
 
-The page shows one of three endings with a one-line verdict:
+The drive's card and the status chip show one of three endings, and the
+**RESULT** panel the verdict, the counts (unreadable sectors, recovered,
+files intact and damaged, time) and the **NEXT STEPS**:
 
 | Ending | Meaning |
 |---|---|
 | **Finished** (green) | Everything that matters was read. |
-| **Finished, with damage** (amber) | Some files could not be read completely. |
-| **Stopped** | You cancelled, or an error stopped the job. The project keeps what was read. |
+| **Finished with damage** (amber) | Some files could not be read completely. |
+| **Stopped** or **Cancelled** | An error stopped the job, or you cancelled. The project keeps what was read. |
 
 Typical verdict lines:
 
 - `All 412 files intact`: every file was read completely. If you also see
-  `· 7 unreadable sectors outside all files`, the unread sectors hold no file
-  (for example the run-out blocks at the end of a track-at-once CD-R). They do
-  not make the result damaged.
-- `3 files damaged, 96 KiB missing, 0 unknown, 0 lost areas`: three files
-  have holes. *Unknown* files could not be judged, and *lost areas* are parts
-  of the directory structure that could not be read.
+  `· 7 unreadable sectors, all outside the files`, the unread sectors hold
+  no file (for example the run-out blocks at the end of a track-at-once
+  CD-R). They do not make the result damaged.
+- `3 files damaged (96 KiB missing), 120 unreadable sectors`: three files
+  have holes. `2 files of unknown state` could not be judged, and
+  `1 file system area lost` means a part of the directory structure could
+  not be read.
 - `Filesystem unreadable; file integrity unknown`: the directory structure
   could not be read. The image is still saved. Try more passes or another
   drive ([section 5](#5-damaged-discs)).
-- `… — failed sectors 120 → 8`: after *Read Damaged Areas Again*, how many
-  sectors were still unread before and after.
+- `120 → 8 unreadable sectors after retries`: after *Read damaged areas
+  again*, how many sectors were unread before and after (`all 120
+  unreadable sectors read on retry` when none are left).
 - `· 2 sessions`: a multi-session disc.
+
+**Open folder** shows the job folder, **New backup** goes back to the
+options.
 
 ### File statuses
 
-In the app's **Files** list (filter: *All files*, *Damaged and lost*,
-*Intact*):
+On the Disc backup page's **FILES** tab (filter: *All files*, *Damaged and
+lost*, *Intact*; the folders form a tree):
 
 | Status | Meaning |
 |---|---|
@@ -398,6 +457,8 @@ RECON names and sizes before you trust them ([DISCFS.md](DISCFS.md)).
 
 ### Disk rescue results (app)
 
+The Disk rescue page's **SUMMARY** tab and status line say one of:
+
 - `Everything rescued (…)`
 - `X of Y rescued; Z unreadable in N areas`
 - `Stopped: X of Y rescued so far. Start again to resume.`
@@ -405,8 +466,10 @@ RECON names and sizes before you trust them ([DISCFS.md](DISCFS.md)).
 
 ### Health
 
-The Drives and Disk rescue pages show SMART health as *good*, *warning*,
-*failing* or *unknown* (*unknown* means the app was not run as root). The CLI's
+The Drives page (**HEALTH (SMART)**) and the Disk rescue page's disk list
+show SMART health as *good*, *warning*, *failing* or *unknown* (*unknown*
+usually means the app was not run as root); the disk list also marks the
+system disk and the kind of disk. The CLI's
 `diagnose` gives `no_problem_found`, `degraded`, `failing`,
 `firmware_failure` or `no_medium`. See [section 13](#13-diagnostics).
 
@@ -429,11 +492,14 @@ a different drive and patience recover more. Every read is added to the same
 
 ### Read the damaged areas again
 
-**App:** after a backup with damage, click **Read Damaged Areas Again**. Put
-the original disc in first, because the app checks that it is the same disc.
-To continue an older backup, use **Open Project…** and pick its `.dsr`
-folder. **Re-export** writes a fresh image and report from the project
-without a disc.
+**App:** after a backup with damage, click **Read damaged areas again**
+under the result's **NEXT STEPS**. Put the original disc in first (in the
+same or another drive, chosen by its card), because the app checks that it
+is the same disc. To continue an older backup, use **Open project…** next
+to *Start backup* and pick its `.dsr` folder. **Re-export** writes a fresh
+image and report from the project without a disc, and **Repair with ECC…**
+rebuilds unreadable sectors from error-correction data made from a good copy
+([section 9](#9-ecc-protection-for-your-archive)).
 
 **CLI:** run `optical read` on the same project again. Later passes re-read
 only the sectors that are still missing:
@@ -475,8 +541,9 @@ whether it gets worse. See [QUALITY.md](QUALITY.md).
 ### Use several drives
 
 Drives fail on different sectors. A cheap second drive often reads what the
-first could not. **App:** read the disc again in another drive (pick it as the
-*Optical drive*) with *Read Damaged Areas Again*. **CLI:**
+first could not. **App:** put the disc in another drive, click that drive's
+card on the Disc backup page and use *Read damaged areas again*: every
+drive's reads are merged into the same project. **CLI:**
 
 ```sh
 drivesalvage optical recover --project photos-2009.dsr --drive /dev/sr0 --drive /dev/sr1
@@ -496,7 +563,9 @@ written to the disc, and the drive forgets them at power-off. A second Ctrl-C
 quits without restoring them, and the drive then returns to its defaults
 when the disc is removed or the power goes off.
 
-- **App:** Settings → **Drive speed and retries** (off by default).
+- **App:** Settings › Opt-in › **Drive speed and retries**: *Change drive
+  settings during a read* (off by default), then the read speed, the retry
+  speed and the drive's retry count.
 - **CLI:** `--allow-drive-state` with `--read-speed`, `--retry-speed` and/or
   `--drive-retries`:
 
@@ -538,10 +607,13 @@ it writes stay yours.
 ### Intact files
 
 **App:** with *Extract intact files* on, they are already in the job's
-`files` folder. On the **Images** page, **Open Image…** (Ctrl+O) opens an
-ISO, BIN/CUE, CloneCD image or a rescued `.img`, and **Extract Intact Files…**
-copies them into a folder of your choice. *Open File* and *Open Folder*
-open the selected file or its folder.
+`files` folder; on the Disc backup page's **FILES** tab **Open file** opens
+the selected one and **Open files folder** shows them all. For any image,
+open the **Images** page: **Open…** (Ctrl+O from anywhere) opens an ISO,
+BIN/CUE, CloneCD image or a rescued `.img`; under **TOOLS**, *New files go
+to* picks the folder (the image's folder if empty) and **Extract intact**
+copies the intact files into a new folder there. **Open folder** shows the
+result.
 
 **CLI:**
 
@@ -556,9 +628,10 @@ The folder tree of the disc is kept. Nothing is overwritten unless you add
 
 A photo with a small hole is often still usable.
 
-**App:** **Save Damaged Files…** writes every file, including the damaged ones,
-into a new folder. Unreadable bytes are zero-filled and listed in
-`NAME.damage.json` next to each file.
+**App:** **Save damaged files…** on the Disc backup page's **FILES** tab
+(or **Extract all** on the Images page) writes every file, including the
+damaged ones, into a new folder. Unreadable bytes are zero-filled and
+listed in `NAME.damage.json` next to each file.
 
 **CLI:**
 
@@ -586,9 +659,13 @@ drivesalvage disc salvage photos-2009.iso --map photos-2009.iso.map -o ~/Recover
 
 PhotoRec does not know where the holes are, so files it carves from damaged
 areas can be corrupt. Use them together with the per-file report. In the
-app, open the **Salvage** page (or **Salvage…** on the Images page): it shows
-each damaged file with a preview and how much of it is usable. See
-[SALVAGE.md](SALVAGE.md) and [UI.md](UI.md#salvage).
+app, open the **Salvage** page (or **Salvage partial files…** on the Images
+page): choose the image and its **Map…**, a folder for the results, and
+whether to include *Also intact files* and *Carve with PhotoRec*, then
+**Salvage**. The **FILES** list shows each damaged file with a preview and
+how much of it is usable; **Open preview** and **Open partial file** open
+the selected one, **Carved files** shows what PhotoRec found. See
+[SALVAGE.md](SALVAGE.md).
 
 ### Older sessions of a multi-session disc
 
@@ -627,8 +704,17 @@ drivesalvage vdrive data-unmount 0
 Unreadable sectors give a read error (never silent zeros), so copying a
 damaged file fails loudly instead of quietly producing a broken copy. Run it
 from your desktop session, because udisks2 refuses mounts from SSH (see
-[Troubleshooting](#16-troubleshooting)). The app has no virtual drive page.
-Use the CLI. Detail: [VDRIVE.md](VDRIVE.md).
+[Troubleshooting](#16-troubleshooting)).
+
+**App:** the **Virtual drives** page does both. Under **ADD** choose an
+image or **Backup project…** (a `.dsr` folder), switch on *Replay damage*
+if unread sectors should fail as on the original, and press **Add drive**
+(top right);
+**Open files** makes a read-only data view instead. **VIRTUAL DRIVES**
+lists the drives (**Change disc…**, **Eject**, **Remove**), **OPENED FILES** the data
+views (**Show files**, **Remove**). The **SERVICE** panel starts and stops
+the virtual drive service, and *Start at login* brings your drives back at
+every login. Detail: [VDRIVE.md](VDRIVE.md).
 
 ## 7. Disk rescue: failing hard disks, SSDs and USB sticks
 
@@ -639,25 +725,35 @@ to it, and power a clicking disk down until you are ready.
 ### In the desktop app
 
 1. Open **Disk rescue**.
-2. **Source**: pick the disk. The list shows model, size, bus, serial and
-   SMART health. Disks the running system uses or that are mounted are
-   marked. You can also pick an image file.
-3. **Destination**: a rescue folder on a **different disk** from the source.
-   Each rescue gets its own folder `NAME-DATE` with `NAME.img`, `NAME.map`,
-   `case-log.jsonl` and the work log.
-4. Switch on **Allow reading this disk**. drivesalvage only reads it. The
+2. **SOURCE**: pick the disk. The list shows model, size, bus, serial and a
+   badge for its health or role (*FAILING*, *SYSTEM*, ...); below it the
+   selected disk's SMART findings. **Image file…** picks an image file
+   instead, **Refresh** (F5) looks for disks again.
+3. Switch on **Allow reading this disk**. drivesalvage only reads it. The
    switch confirms that you picked the right disk.
-5. Read the **Safety checks**. A red check stops the rescue before anything is
-   read. These are the same checks as `drivesalvage image` on the CLI.
-6. Start the rescue (Ctrl+Return).
+4. **DESTINATION**: a *Rescue folder* on a **different disk** from the
+   source, and a *Name*. Each rescue gets its own folder with `NAME.img`,
+   `NAME.map`, `case-log.jsonl` and the work log.
+5. Read the **SAFETY CHECKS** on the right (source, same disk, system disk,
+   ZFS member, free space). A failed check stops the rescue before anything
+   is read; they are re-run after every change and are the same checks as
+   `drivesalvage image` on the CLI. The **SAFETY** panel's *Allow a ZFS pool
+   member* and *Allow this destination* override the two checks that can be
+   overridden.
+6. **Start rescue** (top right, or Ctrl+Return).
 
-Options: *Wait for a disk that disconnects* (USB disks often drop off the bus
-at a bad area; the rescue waits for the same disk, checked by model, serial
-and size), *Shorter read timeout*, retry passes, copy backwards, skip
-scraping, direct reads. The first two need root.
+The **SECTOR MAP** tab shows every area of the source (rescued, not tried
+yet, slow or retried, unreadable), **EVENTS** what happened and **SUMMARY**
+the result. **Stop rescue** stops after the current read; the map is kept.
 
-To continue a stopped rescue, use **Resume an earlier rescue** and pick its
-folder. The map says what is left.
+**READING** options: *Extra passes over bad areas*, *Skip the scrape pass*,
+*Read backwards*, *Direct reads*, *Wait for a disk that drops out* (USB
+disks often drop off the bus at a bad area; the rescue waits up to *Wait at
+most* seconds for the same disk, checked by model, serial and size) and
+*Read timeout*. The last two need root.
+
+To continue a stopped rescue, use **Continue a rescue…** and pick its
+folder. The map says what is left. **New rescue** goes back to a new folder.
 
 Reading a whole disk needs read access to its device node. The package does
 not grant that, so you need root (or membership of the `disk` group, which
@@ -710,17 +806,21 @@ exFAT on memory cards and USB sticks, NTFS on Windows disks, ext on Linux
 disks). drivesalvage reads them from the image, so the failing disk is not
 needed again and nothing is mounted.
 
-In the app: after the rescue, **Browse the Files** (or open **Files** and
-choose the image; the map is found next to it), then **Read Files**. The
-page says in one line what is there ("1,204 photos intact, 12 damaged, 37
-deleted files can probably be recovered") and lists the files as a tree.
-Each file is *Intact*, *Damaged* (parts were not rescued), *Lost* (its
-record is gone) or, with **Show deleted files**, *Deleted* with how likely
-it comes back. Select files or folders, or nothing, and use **Copy
-Selected…** or **Copy Everything…** into a new folder: damaged files get
-zeros where nothing could be read and a `.damage.json` listing the holes;
-deleted files go into `_deleted/` with a `.recovery.json`; overwritten ones
-are left out.
+In the app: after the rescue, **Browse files** (or open **Files**, choose
+the image under **SOURCE** › **Disk image** and its **Map…**), then **Read
+files** (top right, or Ctrl+Return). The page says in one line what is there ("1,204 photos
+intact, 12 damaged, 37 deleted files can probably be recovered") and lists
+the partitions and files as a tree with their *State*. Each file is
+*Intact*, *Damaged* (parts were not rescued), *Lost* (its record is gone)
+or, with the **Deleted** switch on, *Deleted* with how likely it comes
+back; a selected photo shows a preview. Pick *Copies go to* (a new or empty
+folder), then select a file or folder and **Copy selected**, mark several
+rows with Space and **Copy N marked**, or **Copy everything**: damaged files
+get zeros where nothing could be read and a `.damage.json` listing the
+holes; deleted files go into `_deleted/` with a `.recovery.json`;
+overwritten ones are left out. The Files page also reads ZFS pools from
+their disks' images and Android images (**ZFS pool** and **Android** under
+**SOURCE**).
 
 On the command line:
 
@@ -731,7 +831,8 @@ drivesalvage disk extract rescue.img -o recovered --include-damaged --deleted
 ```
 
 If no partition shows up (a wiped or damaged partition table), add
-`--search`; the app searches by itself when it finds nothing. Deleted files
+`--search`; the app searches by itself when it finds nothing, or when
+*Search for lost partitions* is on. Deleted files
 whose records are gone can still be found by content with the **Salvage**
 page's PhotoRec option. Details: [DISKFS.md](DISKFS.md).
 
@@ -748,11 +849,15 @@ Details: [ZFS.md](ZFS.md).
 
 ## 8. Images and conversion
 
-**App:** the **Images** page opens an image and shows its layout, the map
-when one lies next to it (`NAME.map`) and the file list. **Convert…** writes
-another format, and *Repair while converting* fixes damaged raw CD sectors
-with their own error-correction data where possible. **Verify** checks every
-sector.
+**App:** the **Images** page opens an image (**Open…**) and shows, in its
+tabs, the **FILES** with intact / damaged / lost and a filter, the **MAP**
+when one lies next to it (`NAME.map`), the **LAYOUT** (sessions, tracks,
+notes) and the last tool's **REPORT**. Under **TOOLS**: *Convert to* and
+**Convert** write another format next to the original, and *Repair sector
+headers* fixes damaged raw CD sectors with their own error-correction data
+where possible; **Verify** checks every sector, **Hashes** gives CRC32, MD5
+and SHA-1 per track, **DAT check…** compares with a Redump or No-Intro DAT,
+and **Import dump…** makes a BIN/CUE from a redumper `.scram` dump.
 
 **CLI:**
 
@@ -849,6 +954,16 @@ practice for family archives:
 augmented images work with `ecc verify`. RS02 is not supported. Use
 dvdisaster for those.
 
+**App:** the **Error correction** page does the same: choose the image,
+its *Error-correction data* (an `.ecc` file) and optionally its *Map*,
+then the *Action*: **Verify**, **Repair** (into a new file; the image is
+never changed), **Protect** (creates `IMAGE.ecc`, with a *Redundancy*),
+**For a disc** (an augmented copy sized for the chosen disc, to burn) or
+**Project** (repair a backup project's `disc.dsr` folder), and start it with
+the button at the top right, named after the action. The **STEPS** show what it does and the **RESULT** the verdict.
+The Disc backup page's *Also create error-correction data* makes the
+`.ecc` file with each backup.
+
 ECC has been tested on generated images and files, not yet on burned discs.
 See [ECC.md](ECC.md).
 
@@ -880,16 +995,31 @@ drivesalvage audio verify ~/Music/album/disc.json
 - `--format wav` (default) or `flac`. Nothing is overwritten without
   `--force`, and an interrupted rip leaves no files behind.
 
-In the app, the **Audio CD** page rips with the same options. See
-[AUDIO.md](AUDIO.md) and [UI.md](UI.md#audio-cd).
+In the app, the **Audio CD** page rips with the same options: pick the
+**Drive** (the tracks and CD-TEXT appear; **Read disc** reads a new disc),
+then under **RIP** the mode (**Secure**, the CLI's `paranoid`; **Test &
+copy**; **Burst**), the read offset (*Drive database offset*, or your own in samples),
+the *File format*, *Check with AccurateRip*, *Names from MusicBrainz* (when
+several releases match, *MusicBrainz release* picks one), the folder and
+the name, and **Start rip** (top right). The **TRACKS** tab shows each track's progress
+and checksums, **SECTOR MAP** the sectors read and re-read, and **PROBLEMS**
+the positions that could not be confirmed; **Verify files** checks a
+finished rip's files against its report, and **Verify a rip…** an earlier
+one. See [AUDIO.md](AUDIO.md).
 
 ## 11. Burning discs and writing USB sticks
 
 Burning is **off by default**. On the command line each write needs
-`--write` and a confirmation that names the target. In the app, the **Burn**
-page always starts with a dry run; a real write needs **Settings › Writing**
-switched on, the identity typed exactly, and one more confirmation. See
-[UI.md](UI.md#burn).
+`--write` and a confirmation that names the target. In the app, the
+**Burn** page always starts with a **Dry run** (top right): choose **Disc**
+or **USB stick**, the drive or stick, the **Image…** or **Folder…** and the
+**OPTIONS** (speed, *Test write*, *Erase a rewritable disc*, *Leave the disc
+appendable*, *Read back and compare*, the write offset for audio). The
+**DRY RUN** panel shows the plan and the checks. A real write needs
+**Settings › Opt-in › Writing** (*Allow burning discs and writing USB
+sticks*) switched on, the identity shown under **CONFIRM** typed exactly,
+and one more question after **Write…**. **Stop writing** asks first; the
+**EVENTS** show the write's phases and the read-back. See [BURN.md](BURN.md).
 
 ### Burning a CD, DVD or Blu-ray
 
@@ -967,14 +1097,18 @@ drivesalvage dv recover ~/Video/tape01     # re-read damaged frames, keep the be
 drivesalvage dv convert ~/Video/tape01     # MP4 copies for watching (needs ffmpeg)
 ```
 
-**In the app:** open **Tape capture**. The Camera box says whether a camera
-is found and, if not, exactly what to do (fit a card, connect and switch on
-the camera, or run the shown commands for permission). Give the tape a name,
-press **Capture** and watch the scenes appear; Cancel stops cleanly and
-keeps what was captured. If the verdict reports damaged frames, press
-**Recover**; **Make MP4 Copies** gives files that play anywhere (needs
-ffmpeg). A camera that refuses the app's play button: switch on *Press PLAY
-on the camera myself*.
+**In the app:** open **Tape capture**. The **CAMERA** panel says whether a
+camera is found and, if not, exactly what to do (fit a card, connect and
+switch on the camera, or run the shown commands for permission: **Copy
+commands** puts them on the clipboard). Its **TAPE** buttons rewind, play,
+pause, stop and wind the tape. Under **CAPTURE** give the *Tape name* and
+where to *Save in*, press **Capture** and watch the **SCENES** appear;
+**Stop** stops cleanly and keeps what was captured. If the status reports
+damaged frames, use **Recover damaged frames** (on the **REPAIR & COPIES**
+tab, **Recover**); **Make MP4 copies** gives files that play anywhere
+(needs ffmpeg). A camera that refuses the app's play button: switch on
+*Press PLAY on the camera myself*. **Open project…** shows a tape captured
+earlier.
 
 The tape is only ever played, wound and stopped; drivesalvage never records
 to it. The udev rules installed by the package give the desktop user access
@@ -1021,9 +1155,16 @@ It never flashes anything. See [DIAGNOSE.md](DIAGNOSE.md).
 database is compiled in, works offline and cites public sources. Much of it
 is seed data that has not been checked on hardware yet. See [DB.md](DB.md).
 
-**App:** the **Drives** page lists optical drives and disks and shows the
-identity, features, the inserted disc and, for disks, SMART health and logs
-(root needed for disks).
+**App:** the **Drives** page lists optical drives and disks; select one to
+see what it is, its **CAPABILITIES** (media profiles, what it writes), what
+the **DRIVE DATABASE** knows about it, its **HEALTH (SMART)** (root needed
+for disks), its **CONNECTION** from the host controller to the device and
+its **FIRMWARE**. **Check again** asks the device again; **Diagnose…** opens
+the **Diagnose** page with it chosen. There, the diagnosis (also from
+**Saved reports…** of another computer) shows the state, **FINDINGS**,
+**WHAT TO DO** (still recoverable, next steps, do not) and the whole
+**REPORT** as text; **Copy report** puts it on the clipboard, and the next
+step's button opens the page for it with the device chosen.
 
 ## 14. Where logs and files are
 
@@ -1038,9 +1179,10 @@ identity, features, the inserted disc and, for disks, SMART health and logs
 | Disc backups | one folder per backup in your backup folder |
 | Disk rescues | one folder per rescue in your rescue folder (`NAME.img`, `NAME.map`, `case-log.jsonl`, work log) |
 
-The **Work log** page lists every job newest first. Select one to read the
-exact commands it ran, every failed read and warning, and the result.
-*Only problems* hides the rest, and the folder button opens the job folder.
+The **Work log** page lists every job newest first, with a search and a
+*Kind* filter. Select one to read the exact commands it ran, every failed
+read and warning, and the result. *Only problems* hides the rest, the work
+log has its own search, and **Open folder** shows the job folder.
 
 ### Command line
 
@@ -1167,10 +1309,10 @@ does not exist.
 
 Nothing is lost. Run the same command again:
 
-- `optical read --project` continues in the same project, and the app's *Read
-  Damaged Areas Again* does the same.
-- `image` continues from its mapfile, and the app's *Resume an earlier
-  rescue* does the same.
+- `optical read --project` continues in the same project, and the app's
+  *Read damaged areas again* (or *Open project…*) does the same.
+- `image` continues from its mapfile, and the app's *Continue a rescue…*
+  does the same.
 - Interrupted `convert`, `ecc`, `audio rip` and `master` runs leave no
   partial output. Just start again.
 
@@ -1195,7 +1337,9 @@ the disk ([section 7](#7-disk-rescue-failing-hard-disks-ssds-and-usb-sticks)).
 
 Include:
 
-- the output of `drivesalvage --version` (or the About dialog);
+- the output of `drivesalvage --version` (or the app's **About** page,
+  whose **DIAGNOSTICS BUNDLE** collects version, settings without secrets,
+  drives and the last jobs into a folder of plain-text files);
 - the work log of the job (`worklog.txt` in its folder, or the **Work log**
   page), the case log (`case-log.jsonl`, `events.jsonl` of a `.dsr`
   project), or the command's `--json` output;

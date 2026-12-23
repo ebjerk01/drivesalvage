@@ -54,6 +54,29 @@ pub fn app_close_guard(app: &App, ui: &AppWindow) {
     let _ = super::jobs::may_close(app);
 }
 
+/// A drive that does not answer during a backup: the toast with "Stop
+/// waiting" (made up: no transport is watched here).
+pub fn app_stall(app: &App, ui: &AppWindow) {
+    if let Some((_, f)) = crate::shots::STATES
+        .iter()
+        .find(|(n, _)| *n == "backup-reading")
+    {
+        f(app, ui);
+    }
+    let n = drivesalvage_transport::StallNotice {
+        phase: drivesalvage_transport::StallPhase::Stalled,
+        command: "READ (10)",
+        opcode: 0x28,
+        lba: Some(1_234_567),
+        waited: Duration::from_secs(95),
+        timeout: Duration::from_secs(30),
+    };
+    app.show_stall(&drivesalvage_appcore::stall::StallView::Show {
+        text: n.message(),
+        stopping: false,
+    });
+}
+
 pub fn backup_files_filter(app: &App, ui: &AppWindow) {
     backup_done(app, ui);
     super::backup_x::set_filter(app, crate::tree::Filter::Bad);

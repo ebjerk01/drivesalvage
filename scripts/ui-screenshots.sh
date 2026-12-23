@@ -11,7 +11,6 @@
 #               (release preferred), or the binary itself (/usr/bin/...)
 #   OUT_DIR     a new or empty folder for NAME-WxH@Sx.png
 #   NAME        only the states whose name contains NAME (e.g. backup-)
-# The deprecated GTK app's screenshots: scripts/ui-screenshots-gtk.sh.
 set -euo pipefail
 src=${1:?usage: ui-screenshots.sh TARGET_DIR|BINARY OUT_DIR [NAME]}
 out=${2:?usage: ui-screenshots.sh TARGET_DIR|BINARY OUT_DIR [NAME]}

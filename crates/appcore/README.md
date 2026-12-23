@@ -5,11 +5,10 @@ shows or starts that is not drawing a widget lives here: job orchestration
 over the `drivesalvage` CLI library and the engine crates, the work log and
 job index, settings, and the model, states and texts of every page. The
 desktop app (`crates/gui`, binary `drivesalvage-gui`, Slint) is a thin layer
-over it, as is the deprecated GTK4 app (`crates/ui`, binary
-`drivesalvage-ui`, removed after 1.0.0-rc3).
+over it.
 
-No GUI toolkit, directly or through features: no GTK, GDK, glib, gio,
-libadwaita, nor Slint. `scripts/check-appcore.sh` (run by `scripts/check.sh`)
+No GUI toolkit, directly or through features: neither Slint nor any other
+toolkit (the guard's list is in the script). `scripts/check-appcore.sh` (run by `scripts/check.sh`)
 fails when `cargo tree -p drivesalvage-appcore` contains one. UDisks2 is
 reached over D-Bus with `zbus` (blocking API), not gio.
 
@@ -46,9 +45,7 @@ call device or file work on their UI thread. Long work runs as a job through
 log"). The sink runs on the worker thread, so a front end only forwards the
 event to its UI thread:
 
-- GTK (`crates/ui/src/runner.rs`): an `async_channel` awaited by
-  `glib::spawn_future_local`.
-- Slint: `slint::invoke_from_event_loop`.
+- Slint (`crates/gui/src/runner.rs`): `slint::invoke_from_event_loop`.
 - Tests and polling front ends: `task::spawn_channel` (an `mpsc` receiver).
 
 Short reads (probes, listings, previews) use `task::background(work, done)`,

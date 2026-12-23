@@ -241,7 +241,11 @@ export component AppWindow inherits Window {
         text: AppState.toast-text;
         tone: AppState.toast-tone;
         shown: AppState.toast-shown;
+        action: AppState.toast-action;
+        action-enabled: AppState.toast-action-enabled;
+        action-hint: AppState.toast-action-hint;
         dismissed => { AppState.toast-dismissed(); }
+        action-clicked => { AppState.toast-action-clicked(); }
     }
 
     dialog := Dialog {

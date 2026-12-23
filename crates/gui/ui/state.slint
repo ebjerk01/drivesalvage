@@ -19,6 +19,12 @@ export global AppState {
     in-out property <string> toast-text;
     in-out property <Tone> toast-tone;
     in-out property <bool> toast-shown;
+    // The toast's action ("" for none): "Stop waiting" on a drive stall.
+    // A toast with an action stays until it is no longer true.
+    in-out property <string> toast-action;
+    in-out property <bool> toast-action-enabled: true;
+    in-out property <string> toast-action-hint;
+    callback toast-action-clicked();
     // Confirm dialog.
     in-out property <bool> dialog-shown;
     in-out property <string> dialog-title;

@@ -191,7 +191,7 @@ drivesalvage disc salvage photos.iso --map photos.map -o out --all --photorec \
 
 ## Library use
 
-The GTK app calls `drivesalvage::salvage::salvage(&SalvageOptions,
+The desktop app (through `appcore::salvage`) calls `drivesalvage::salvage::salvage(&SalvageOptions,
 &mut dyn FnMut(Progress), &AtomicBool) -> Result<SalvageReport, String>`. Format
 analysis of a single file in memory is
 `drivesalvage_salvage::analyze(name, bytes, damaged_ranges, &AnalyzeOptions)`.

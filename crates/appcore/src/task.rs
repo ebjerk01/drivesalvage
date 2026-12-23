@@ -2,8 +2,8 @@
 //! The toolkit-neutral job model: start work on a worker thread, stream its
 //! progress [`Update`]s, cancel it, and get its result. Every event goes to a
 //! sink the front end supplies; the sink runs on the worker thread, so it
-//! only hands the event over to the UI thread (an `async_channel` the GTK
-//! main loop awaits, `slint::invoke_from_event_loop`, or the plain
+//! only hands the event over to the UI thread (`slint::invoke_from_event_loop`
+//! in the desktop app, or the plain
 //! [`std::sync::mpsc`] channel of [`spawn_channel`] for tests and polling
 //! front ends). Nothing here knows about a toolkit or a main loop.
 //!

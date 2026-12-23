@@ -85,9 +85,11 @@ test -x /usr/libexec/drivesalvage/drivesalvage-helper
 test -f /usr/share/polkit-1/actions/org.drivesalvage.drive-state.policy
 grep -q '>/usr/libexec/drivesalvage/drivesalvage-helper<' /usr/share/polkit-1/actions/org.drivesalvage.drive-state.policy
 echo "helper and polkit action: installed"
-test ! -e /usr/bin/drivesalvage-ui || { echo "the deprecated GTK app is packaged"; exit 1; }
+# Upgrade guard: rc1 and rc2 shipped a GTK app (/usr/bin/drivesalvage-ui,
+# removed after rc3); the package must not bring it or its libraries back.
+test ! -e /usr/bin/drivesalvage-ui || { echo "the removed GTK app is packaged"; exit 1; }
 if dpkg -s drivesalvage | grep -E '^Depends:' | grep -qE 'libgtk|libadwaita'; then
-  echo "the package still depends on GTK"; exit 1
+  echo "the package depends on GTK"; exit 1
 fi
 dpkg -s drivesalvage | grep -E '^(Depends|Recommends):'
 

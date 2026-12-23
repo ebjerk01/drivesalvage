@@ -3,12 +3,11 @@
 //! drive command of the page (probe the selected drive, run a backup or a
 //! re-export, eject), one at a time, so background drive checks never race a
 //! backup. The page sends [`Command`]s over a channel and gets [`Message`]s
-//! back through a sink of its choice (the GTK page forwards them into the
-//! main loop); see [`spawn`].
+//! back through a sink of its choice (the desktop app forwards them to its
+//! event loop); see [`spawn`].
 //!
 //! Provenance: original code over the CLI library (optical probe and open),
-//! the app's backup job ([`crate::Job`]) and UDisks2 ([`crate::udisks`]);
-//! split out of the GTK page.
+//! the app's backup job ([`crate::Job`]) and UDisks2 ([`crate::udisks`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -178,6 +178,7 @@ pub const STATES: &[(&str, Setup)] = &[
     ("app-menu", crate::pages::shots_5::app_menu),
     ("app-shortcuts", crate::pages::shots_5::app_shortcuts),
     ("app-close-guard", crate::pages::shots_5::app_close_guard),
+    ("app-stall", crate::pages::shots_5::app_stall),
     (
         "backup-files-filter",
         crate::pages::shots_5::backup_files_filter,
@@ -368,13 +369,23 @@ fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
 /// Render every state (or those whose name contains `only`) at every size
 /// and scale into `out`. Returns the files written.
 pub fn run(out: &Path, only: Option<&str>) -> Result<Vec<PathBuf>, String> {
+    run_sized(out, only, SIZES)
+}
+
+/// [`run`] at the window sizes `sizes` (logical pixels) in place of
+/// [`SIZES`] (`--size WxH`).
+pub fn run_sized(
+    out: &Path,
+    only: Option<&str>,
+    sizes: &[(u32, u32)],
+) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut files = Vec::new();
     for (name, state) in STATES {
         if only.is_some_and(|o| !name.contains(o)) {
             continue;
         }
-        for &size in SIZES {
+        for &size in sizes {
             for &scale in SCALES {
                 let (w, h, px) = render(*state, size, scale)?;
                 let path = out.join(format!(
@@ -390,4 +401,17 @@ pub fn run(out: &Path, only: Option<&str>) -> Result<Vec<PathBuf>, String> {
         return Err("no state matches --only".into());
     }
     Ok(files)
+}
+
+/// `--size WxH`: a window size in logical pixels, 200 to 8000 each way.
+pub fn parse_size(v: &str) -> Result<(u32, u32), String> {
+    let bad = || format!("--size takes WIDTHxHEIGHT (e.g. 1920x1200), not '{v}'");
+    let (w, h) = v.split_once(['x', 'X']).ok_or_else(bad)?;
+    let n = |t: &str| {
+        t.parse::<u32>()
+            .ok()
+            .filter(|n| (200..=8000).contains(n))
+            .ok_or_else(bad)
+    };
+    Ok((n(w)?, n(h)?))
 }

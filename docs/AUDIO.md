@@ -248,8 +248,8 @@ lines on standard output, then one `{"type":"result",...}` line; `text`
 detected, 1 errors (suspicious tracks, mismatches, failure), 2 usage error.
 
 The library (`drivesalvage_audio::{disc::read_disc, session::rip_disc,
-verify::verify}`) is what the CLI calls; the GTK app can call the same
-functions with its own progress callback and stop flag.
+verify::verify}`) is what the CLI calls; another front end can call the
+same functions with its own progress callback and stop flag.
 
 ## Commands sent to the drive
 

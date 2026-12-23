@@ -79,9 +79,10 @@ capture, plus the drives, the work log and settings.
 - **Burning** CD/DVD/BD and **writing images to USB sticks**, off by default and
   behind an explicit confirmation ([BURN](docs/BURN.md), [WRITE-IMAGE](docs/WRITE-IMAGE.md)).
 - **Diagnosis** of drives against a community database ([DIAGNOSE](docs/DIAGNOSE.md)).
-- **Desktop app** `drivesalvage-gui` for every job above ([GUI](docs/GUI.md)). The
-  earlier GTK app `drivesalvage-ui` is deprecated, no longer packaged, and will
-  be removed after 1.0.0-rc3 ([UI](docs/UI.md)).
+- **Desktop app** `drivesalvage-gui` (Slint) for every job above: shown as
+  **Drivesalvage** in the app grid, one page per job, keyboard operation
+  throughout, dark or light ([the handbook](docs/HANDBOOK.md),
+  [GUI](docs/GUI.md) for developers).
 
 ## Installing
 
@@ -102,6 +103,12 @@ with its desktop entry, a small drive-state helper started through polkit, man p
 to other disks), and an optional systemd user unit for virtual drives. Optional
 backends are suggested: `vhba-dkms`, `gddrescue`, `testdisk`, `dvdisaster`. See
 [the handbook](docs/HANDBOOK.md#2-installing).
+
+Upgrading from 1.0.0-rc1 or rc2: those had a GTK app whose menu entry had the
+same name. If **Drivesalvage** in the app menu does nothing after the upgrade,
+log out and back in once (GNOME keeps the old entry until then), or start
+`drivesalvage-gui` from a terminal. Settings, the job index, work logs, the
+library and timers carry over unchanged.
 
 To build the package yourself (needs `cargo install cargo-deb`, `python3`,
 `dpkg-dev`; for the checks `lintian`, `desktop-file-utils`, `appstream`):
@@ -159,10 +166,6 @@ Minimum versions:
   `pkg-config`); at run time it also loads the
   Wayland or X11 client libraries, xkbcommon, fontconfig and OpenGL (or falls
   back to a software renderer) from the system.
-- **GTK 4.10** and **libadwaita 1.5** or later only for the deprecated GTK app
-  in the workspace (Debian 13, Ubuntu 24.04 or later), with their development
-  files: `sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev`.
-  To build without it: `cargo build --release -p drivesalvage -p drivesalvage-gui`.
 - **Linux**: the tool relies on SG_IO and the NVMe passthrough ioctls.
 
 The tool targets Linux first. See [docs/GUI.md](docs/GUI.md) for the desktop app. `drivesalvage --version` shows the git commit when the
