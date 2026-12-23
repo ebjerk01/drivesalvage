@@ -37,6 +37,8 @@ switched on nothing is sent.
 | `batch-completed` | A batch ended, with its counts | yes |
 | `storage-low` | The library's disk has less free space than `storage-min-gb` (20 GB) | yes |
 | `loader-problem` | A robot loader jammed, its input is empty or a bin is full | yes |
+| `backup-failed` | A file backup job failed, or could not read every file (`backup job run --alert`, see [FBACKUP.md](FBACKUP.md)) | yes |
+| `backup-missed` | A scheduled file backup job has had no successful run for two of its periods (is the backup disk connected?) | yes |
 | `test` | `alert test` and the app's test button | always |
 
 In a batch, `disc-archived`, `disc-archived-with-errors`,

@@ -20,6 +20,7 @@ pub mod diagnose;
 pub mod diskfiles;
 pub mod disks;
 pub mod ecc;
+pub mod filebackup;
 pub mod human;
 pub mod images;
 pub mod jobs;

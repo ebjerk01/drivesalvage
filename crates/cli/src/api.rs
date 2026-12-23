@@ -107,6 +107,9 @@ pub fn run(argv: &[String]) -> Done {
         Ok(Command::WriteImage(a)) => crate::write_image::run(&a),
         // No signal handlers in the caller's process: no cancel, no progress.
         Ok(Command::Zfs(a)) => crate::zfs::run_with(&a, &|| false, &mut std::io::sink()),
+        // No signal handlers in the caller's process: no cancel, no
+        // progress; `backup cat` writes nowhere (use fbackup::browse::cat).
+        Ok(Command::Backup(a)) => crate::fbackup::run_with(&a, &|| false, &mut std::io::sink()),
         Err(msg) => Done {
             out: String::new(),
             err: msg,

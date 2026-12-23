@@ -19,6 +19,8 @@ drivesalvage-core = { path = "../core" }
 drivesalvage-diag = { path = "../diag" }
 drivesalvage-dsr = { path = "../dsr" }
 drivesalvage-ecc = { path = "../ecc" }
+# GPL-3.0-or-later (this workspace): file backup jobs (filebackup).
+drivesalvage-fbackup = { path = "../fbackup" }
 drivesalvage-image = { path = "../image" }
 drivesalvage-notify = { path = "../notify" }
 drivesalvage-salvage = { path = "../salvage" }

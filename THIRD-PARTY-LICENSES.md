@@ -65,7 +65,7 @@ Besides the crates, the source contains small pieces of third-party data:
 
 | Licence | Crates |
 |---|---|
-| Apache License 2.0 | 268 |
+| Apache License 2.0 | 269 |
 | MIT License | 124 |
 | Unicode License v3 | 27 |
 | ISC License | 24 |
@@ -470,6 +470,7 @@ Besides the crates, the source contains small pieces of third-party data:
 | x11-dl | 2.21.0 | MIT |
 | x11rb | 0.13.2 | MIT OR Apache-2.0 |
 | x11rb-protocol | 0.13.2 | MIT OR Apache-2.0 |
+| xattr | 1.7.0 | MIT OR Apache-2.0 |
 | xcursor | 0.3.12 | MIT |
 | xdg-home | 1.3.0 | MIT |
 | xkbcommon-dl | 0.4.2 | MIT |
@@ -5620,6 +5621,7 @@ Used by:
 - unicode-xid 0.2.6 (https://github.com/unicode-rs/unicode-xid)
 - url 2.5.9 (https://github.com/servo/rust-url)
 - uuid 1.29.3 (https://github.com/uuid-rs/uuid)
+- xattr 1.7.0 (https://github.com/Stebalien/xattr)
 
 ```text
                               Apache License

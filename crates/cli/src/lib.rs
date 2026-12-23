@@ -32,6 +32,7 @@ pub mod disk;
 pub mod dsr;
 pub mod dv;
 pub mod ecc;
+pub mod fbackup;
 mod files;
 mod image_run;
 pub mod imagetools;
@@ -212,6 +213,7 @@ pub fn main() -> ExitCode {
         Ok(Command::Quality(a)) => quality::run(&a).emit(),
         Ok(Command::WriteImage(a)) => write_image::run(&a).emit(),
         Ok(Command::Zfs(a)) => zfs::run(&a).emit(),
+        Ok(Command::Backup(a)) => fbackup::run(&a).emit(),
         Err(msg) => {
             eprintln!("drivesalvage: {msg}\n\n{}", args::HELP);
             ExitCode::from(2)

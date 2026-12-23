@@ -111,6 +111,9 @@ USAGE:
     drivesalvage archive check <LIB> [--older-than DAYS] [--sample N] [--repair]
                        [--create-ecc] [--alert] [--json]   (bit-rot check;
                        see drivesalvage archive check --help)
+    drivesalvage backup init|run|list|info|ls|cat|restore|diff|verify|prune|job|schedule ...
+                       (versioned, deduplicating file backups with parity and
+                       schedules; see drivesalvage backup --help)
     drivesalvage alert test|send|storage|events|config ...
                        (desktop, ntfy, webhook and e-mail alerts;
                        see drivesalvage alert --help)
@@ -469,6 +472,13 @@ COMMANDS:
                --write and a confirmation naming the drive and the medium;
                RW media are blanked or formatted only with --erase. The
                source is never the target. See docs/BURN.md.
+    backup     Versioned, deduplicating backups of folders (rescued files, a
+               photo library) into a repository folder on another disk:
+               content-defined chunks stored once, every object checked by
+               its SHA-256, optional Reed-Solomon parity that repairs bit
+               rot, retention (prune), saved jobs and systemd user timers
+               (off until enabled). Restores go into a new folder. Never
+               touches devices; see docs/FBACKUP.md.
     write-image
                Write a hybrid ISO or raw image to a USB stick or other
                removable disk (bootable USB), verify it by reading back.
@@ -991,6 +1001,9 @@ pub enum Command {
     WriteImage(Vec<String>),
     /// `zfs ...`: arguments after `zfs`, parsed by `zfs::parse`.
     Zfs(Vec<String>),
+    /// `backup ...` (file backups): arguments after `backup`, parsed by
+    /// `fbackup::run`.
+    Backup(Vec<String>),
 }
 
 fn parse_kind(s: &str) -> Result<Interface, String> {
@@ -1046,6 +1059,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("quality") => return Ok(Command::Quality(args[1..].to_vec())),
         Some("write-image") => return Ok(Command::WriteImage(args[1..].to_vec())),
         Some("zfs") => return Ok(Command::Zfs(args[1..].to_vec())),
+        Some("backup") => return Ok(Command::Backup(args[1..].to_vec())),
         Some(other) => return Err(format!("unknown command '{other}'")),
     };
     let mut device = None;

@@ -29,10 +29,15 @@ pub enum Event {
     LoaderProblem,
     /// A test from the settings or `alert test`.
     Test,
+    /// A file backup job failed or could not read every file
+    /// (`backup job run --alert`).
+    BackupFailed,
+    /// A scheduled file backup job has not succeeded for too long.
+    BackupMissed,
 }
 
 impl Event {
-    pub const ALL: [Event; 9] = [
+    pub const ALL: [Event; 11] = [
         Event::DiscAttention,
         Event::DiscArchived,
         Event::DiscArchivedWithErrors,
@@ -42,6 +47,8 @@ impl Event {
         Event::StorageLow,
         Event::LoaderProblem,
         Event::Test,
+        Event::BackupFailed,
+        Event::BackupMissed,
     ];
 
     /// The kebab-case name used in settings, JSON and on the command line.
@@ -56,6 +63,8 @@ impl Event {
             Event::StorageLow => "storage-low",
             Event::LoaderProblem => "loader-problem",
             Event::Test => "test",
+            Event::BackupFailed => "backup-failed",
+            Event::BackupMissed => "backup-missed",
         }
     }
 
@@ -75,6 +84,8 @@ impl Event {
             Event::StorageLow => "The library's disk is nearly full",
             Event::LoaderProblem => "The disc loader is jammed or empty",
             Event::Test => "Test alert",
+            Event::BackupFailed => "A file backup failed or is incomplete",
+            Event::BackupMissed => "A scheduled file backup is overdue",
         }
     }
 
@@ -89,7 +100,10 @@ impl Event {
     pub fn urgency(self) -> u8 {
         match self {
             Event::DiscArchived | Event::Test => 0,
-            Event::DiscAttention | Event::StorageLow | Event::LoaderProblem => 2,
+            Event::DiscAttention
+            | Event::StorageLow
+            | Event::LoaderProblem
+            | Event::BackupFailed => 2,
             _ => 1,
         }
     }

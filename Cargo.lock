@@ -1214,6 +1214,7 @@ dependencies = [
  "drivesalvage-dsr",
  "drivesalvage-dv",
  "drivesalvage-ecc",
+ "drivesalvage-fbackup",
  "drivesalvage-firewire",
  "drivesalvage-formats",
  "drivesalvage-image",
@@ -1258,6 +1259,7 @@ dependencies = [
  "drivesalvage-diag",
  "drivesalvage-dsr",
  "drivesalvage-ecc",
+ "drivesalvage-fbackup",
  "drivesalvage-image",
  "drivesalvage-master",
  "drivesalvage-notify",
@@ -1398,6 +1400,22 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "drivesalvage-fbackup"
+version = "1.0.0-rc2"
+dependencies = [
+ "drivesalvage-ecc",
+ "drivesalvage-notify",
+ "flate2",
+ "jiff",
+ "libc",
+ "lz4_flex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "xattr",
 ]
 
 [[package]]
