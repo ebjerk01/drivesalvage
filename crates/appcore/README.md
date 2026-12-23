@@ -3,9 +3,10 @@
 The toolkit-free core of the drivesalvage desktop apps. Everything the window
 shows or starts that is not drawing a widget lives here: job orchestration
 over the `drivesalvage` CLI library and the engine crates, the work log and
-job index, settings, and the model, states and texts of every page. The GTK4
-app (`crates/ui`, binary `drivesalvage-ui`) is a thin layer over it; the
-Slint app will be another.
+job index, settings, and the model, states and texts of every page. The
+desktop app (`crates/gui`, binary `drivesalvage-gui`, Slint) is a thin layer
+over it, as is the deprecated GTK4 app (`crates/ui`, binary
+`drivesalvage-ui`, removed after 1.0.0-rc3).
 
 No GUI toolkit, directly or through features: no GTK, GDK, glib, gio,
 libadwaita, nor Slint. `scripts/check-appcore.sh` (run by `scripts/check.sh`)

@@ -1,7 +1,16 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-# Drivesalvage desktop app: user guide
+# Drivesalvage GTK app (deprecated): user guide
 
-Drivesalvage is a GTK4/libadwaita app for Linux. It backs up CDs, DVDs and
+> **Deprecated.** Since 1.0.0-rc3 the desktop app is `drivesalvage-gui`
+> (docs/GUI.md); the package installs it as **Drivesalvage** in the app
+> grid. The GTK app described here, `drivesalvage-ui`, is no longer in the
+> package. It stays in the source tree, built and tested, for one more
+> release candidate as a fallback and will be removed after 1.0.0-rc3. Both
+> apps read the same settings, job index and work logs, so jobs started in
+> one show up in the other. `drivesalvage-ui --help` and its About dialog
+> say the same.
+
+Drivesalvage's GTK app is a GTK4/libadwaita app for Linux. It backs up CDs, DVDs and
 Blu-ray discs, rescues failing hard disks, SSDs and USB sticks into images,
 inspects and repairs images and builds new ones. It only reads the disc or disk
 you are saving; it never writes to it. Everything it does is also a
@@ -528,7 +537,7 @@ drivesalvage image /dev/sdX rescue.img rescue.map --allow-device-source
   window, its pages and widgets, and the glib glue of the job runner;
   `scripts/check-appcore.sh` (part of `scripts/check.sh`) fails when the
   core gains a GUI toolkit dependency.
-* `scripts/ui-screenshots.sh TARGET_DIR OUT_DIR` makes demo data
+* `scripts/ui-screenshots-gtk.sh TARGET_DIR OUT_DIR` makes demo data
   (`crates/appcore/examples/demo_data.rs`, built by `cargo build -p
   drivesalvage-appcore --examples`: a damaged DVD backup from the virtual drive, a
   converted image, rescues, a fake `/sys` with two disks) and screenshots every
@@ -582,7 +591,7 @@ drivesalvage image /dev/sdX rescue.img rescue.map --allow-device-source
   CD-R (burned by the CLI, saved as CUE/BIN, mounted read-only again) backed
   up on the Disc backup page. Every device is checked to be a `DSTEST
   VIRTUAL RECORDER` (or a read-only `DSTEST` drive) before use.
-  `DS_SHOTS_VHBA=1 scripts/ui-screenshots.sh` runs it too, for the
+  `DS_SHOTS_VHBA=1 scripts/ui-screenshots-gtk.sh` runs it too, for the
   screenshots 26 to 29.
 * `drivesalvage-ui burn|write-image ...` runs those commands from the app's
   own binary; the Burn page runs a confirmed write this way, in a process of
@@ -604,5 +613,5 @@ drivesalvage image /dev/sdX rescue.img rescue.map --allow-device-source
   `DRIVESALVAGE_UI_TAPE_DIR` (where new tapes go),
   `DRIVESALVAGE_UI_TAPE_PROJECT` (open a project at start),
   `DRIVESALVAGE_UI_TAPE_RUN=capture|recover|convert` (start it once the
-  camera was looked for). `scripts/ui-screenshots.sh` shoots the page in
+  camera was looked for). `scripts/ui-screenshots-gtk.sh` shoots the page in
   each state (`30-tape-*.png`).

@@ -3,6 +3,9 @@
 //! in `app` and `pages`; every device and file operation runs on a worker
 //! thread (`runner`), never on the main thread.
 //!
+//! Deprecated: the desktop app is `drivesalvage-gui` (crates/gui); this one
+//! is kept for one release candidate as a fallback (docs/UI.md).
+//!
 //! Provenance: original code.
 
 mod app;
@@ -13,6 +16,17 @@ mod widgets;
 use drivesalvage_appcore as engine;
 use gtk::glib;
 use serde_json::json;
+
+const HELP: &str = "drivesalvage-ui: the GTK 4 desktop app of drivesalvage (deprecated)
+
+Usage:
+  drivesalvage-ui
+  drivesalvage-ui --version
+
+The GTK app is deprecated and will be removed after 1.0.0-rc3; use
+drivesalvage-gui, the desktop app the package installs. Both apps share
+their settings, job index and work logs.
+";
 
 fn main() -> glib::ExitCode {
     // The vdrive daemon is started as `<this program> vdrive daemon
@@ -54,6 +68,18 @@ fn main() -> glib::ExitCode {
         }
         return glib::ExitCode::from(i32::from(done.code));
     }
+    match argv.first().map(String::as_str) {
+        Some("--help" | "-h") => {
+            print!("{HELP}");
+            return glib::ExitCode::SUCCESS;
+        }
+        Some("--version" | "-V") => {
+            println!("drivesalvage-ui {}", drivesalvage::version_line());
+            return glib::ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
+    eprintln!("drivesalvage-ui: {}", app::DEPRECATED);
     engine::install_panic_hook();
     let _ = engine::log(
         None,

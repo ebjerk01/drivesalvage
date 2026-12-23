@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! drivesalvage-gui: the Slint desktop app (preview, Disc backup only).
+//! drivesalvage-gui: the drivesalvage desktop app (Slint).
 //!
 //!   drivesalvage-gui                 the app
 //!   drivesalvage-gui --demo          made-up drives and disc, no device I/O
@@ -19,7 +19,7 @@ use drivesalvage_gui::backend::{appcore::AppcoreBackend, demo::DemoBackend, Back
 use drivesalvage_gui::ui::AppWindow;
 use slint::ComponentHandle;
 
-const HELP: &str = "drivesalvage-gui: back up CDs, DVDs and Blu-ray discs (Slint preview)
+const HELP: &str = "drivesalvage-gui: the drivesalvage desktop app
 
 Usage:
   drivesalvage-gui [--demo] [--gallery]
@@ -38,10 +38,35 @@ Options:
 Environment:
   DRIVESALVAGE_GUI_VENDOR   Use only drives with this INQUIRY vendor (sysfs).
   DRIVESALVAGE_GUI_DRIVES   Use only these device nodes (colon-separated).
+
+The command-line tool is drivesalvage (man drivesalvage); the handbook is
+/usr/share/doc/drivesalvage/HANDBOOK.md.
 ";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The vdrive daemon is started as `<this program> vdrive daemon
+    // --detached` (drivesalvage::vdrive_os::ensure_daemon runs the current
+    // executable; the Virtual drives page starts it): serve it here,
+    // without a window.
+    if args.first().map(String::as_str) == Some("vdrive") {
+        let done = match drivesalvage::vdrive_os::parse(&args[1..]) {
+            Ok(c @ drivesalvage::vdrive_os::Cmd::Daemon { .. }) => {
+                drivesalvage::vdrive_os::run_cmd(&c)
+            }
+            Ok(_) => {
+                drivesalvage::Done::fail("only `vdrive daemon` runs from the app; use drivesalvage")
+            }
+            Err(e) => drivesalvage::Done::fail(e),
+        };
+        if !done.out.is_empty() {
+            println!("{}", done.out);
+        }
+        if !done.err.is_empty() {
+            eprintln!("drivesalvage-gui: {}", done.err);
+        }
+        return ExitCode::from(done.code);
+    }
     // The Burn page runs a confirmed write as `<this program> burn|write-image
     // ... --write --confirm ID --progress jsonl` (drivesalvage_appcore::burn):
     // the command's own checks, confirmation and signal handling, in a
@@ -101,6 +126,12 @@ fn main() -> ExitCode {
             }
         };
     }
+    drivesalvage_appcore::install_panic_hook();
+    let _ = drivesalvage_appcore::log(
+        None,
+        "app-start",
+        serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "app": "drivesalvage-gui"}),
+    );
     let ui = match AppWindow::new() {
         Ok(ui) => ui,
         Err(e) => {
@@ -124,7 +155,9 @@ fn main() -> ExitCode {
     };
     let _app = App::install(&ui, backend, opts);
     ui.invoke_focus_start();
-    match ui.run() {
+    let ran = ui.run();
+    let _ = drivesalvage_appcore::log(None, "app-stop", serde_json::Value::Null);
+    match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("drivesalvage-gui: {e}");

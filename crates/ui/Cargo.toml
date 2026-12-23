@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "drivesalvage-ui"
-description = "Native optical disc backup desktop application"
+description = "drivesalvage GTK 4 desktop app (deprecated; use drivesalvage-gui)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# Deprecated since 1.0.0-rc3: the desktop app in the package is
+# drivesalvage-gui (crates/gui). This crate stays in the workspace, built and
+# tested, for one release candidate as a fallback, then it is removed.
 # The GTK4 + libadwaita window only. The toolkit-free logic (jobs, work log,
 # settings, models of every page) is the drivesalvage-appcore crate.
 [dependencies]

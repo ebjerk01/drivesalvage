@@ -1,3 +1,16 @@
+drivesalvage (1.0.0~rc3-1) unstable; urgency=medium
+
+  * Third release candidate: the desktop app is now drivesalvage-gui
+    (Slint); the GTK app drivesalvage-ui is deprecated and no longer
+    packaged, so the package no longer depends on GTK 4 or libadwaita.
+    New: a polkit drive-state helper, stall detection, ZFS, RAID/LVM,
+    more file systems and disk image formats, Android images, SCSI disks
+    and tapes, file backups, damaged archive and media repair, and floppy
+    flux decoding. The upstream changelog is
+    /usr/share/doc/drivesalvage/changelog.gz.
+
+ -- ebjerk01 <34366180+ebjerk01@users.noreply.github.com>  Wed, 23 Dec 2026 12:00:00 +0000
+
 drivesalvage (1.0.0~rc2-1) unstable; urgency=medium
 
   * Second release candidate: file-system readers for disks and memory

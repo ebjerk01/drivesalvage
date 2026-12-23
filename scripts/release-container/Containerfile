@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Build environment for scripts/release-in-container.sh: Debian 13 (glibc
+# 2.41), so the .deb installs on Debian 13 and on newer Ubuntu releases.
+# The base image is pinned by digest, the Rust toolchain and the release
+# tools by version; change them here, deliberately.
+FROM docker.io/library/debian@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+
+ARG RUST_VERSION=1.100.0
+ARG CARGO_DEB_VERSION=3.8.0
+ARG CARGO_DENY_VERSION=0.22.3
+ARG CARGO_ABOUT_VERSION=0.9.3
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Build: a C toolchain for the crates with C parts, fontconfig for the
+# desktop app (linked), pkg-config. Package and checks: dpkg-dev, python3,
+# lintian, desktop-file-utils, appstream, udev (udevadm), man-db.
+RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential pkg-config libfontconfig-dev ca-certificates curl \
+      python3 dpkg-dev lintian desktop-file-utils appstream udev man-db \
+      xz-utils file \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION" \
+ && cargo install --locked cargo-deb --version "$CARGO_DEB_VERSION" \
+ && cargo install --locked cargo-deny --version "$CARGO_DENY_VERSION" \
+ && cargo install --locked cargo-about --version "$CARGO_ABOUT_VERSION" --features cli \
+ && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git"

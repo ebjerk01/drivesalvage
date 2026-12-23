@@ -72,12 +72,12 @@ component AppearancePanel inherits Panel {
         toggled(v) => { AppState.set-reduced-motion(v); }
     }
     Chooser {
-        label: "Colour scheme of the GTK app";
+        label: "Colour scheme";
         options: SettingsState.schemes;
         current <=> SettingsState.scheme;
         chosen(i) => { SettingsState.set-choice("scheme", i); }
     }
-    Small { text: "This app is always dark; the scheme applies to drivesalvage-ui."; color: Theme.text-faint; }
+    Small { text: "Follow the system, light or dark; the deprecated GTK app uses the same setting."; color: Theme.text-faint; }
 }
 
 component NotifyPanel inherits Panel {

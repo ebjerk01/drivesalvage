@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build a drivesalvage release: the CLI and the desktop app with the git commit
-# embedded, the man pages, the Debian package (cargo-deb), the package checks
+# Build a drivesalvage release: the CLI, the desktop app (drivesalvage-gui) and
+# the drive-state helper with the git commit embedded, the man pages, the Debian package (cargo-deb), the package checks
 # (lintian, desktop-file-validate, appstreamcli, udevadm verify, man) and
 # SHA256SUMS.
 #
@@ -18,7 +18,7 @@
 #   DIST_DIR                 where the .deb and SHA256SUMS go (default: dist/).
 #   CARGO_TARGET_DIR         honoured as usual.
 #
-# Needs: cargo, cargo-deb (cargo install cargo-deb), cargo-deny and cargo-about
+# Needs: cargo (Rust 1.95 or later for the Slint app), cargo-deb (cargo install cargo-deb), cargo-deny and cargo-about
 # (cargo install --locked cargo-deny; cargo install --locked cargo-about
 # --features cli), python3, dpkg-dev; for the checks also lintian,
 # desktop-file-utils, appstream, udev and man-db.
@@ -73,8 +73,9 @@ scripts/third-party.sh --check
 
 # 1. Binaries. The commit is read at compile time (option_env!), and cargo
 #    rebuilds when it changes.
-cargo build --release --locked -p drivesalvage -p drivesalvage-ui -p drivesalvage-helper
+cargo build --release --locked -p drivesalvage -p drivesalvage-gui -p drivesalvage-helper
 "$target/release/drivesalvage" --version
+"$target/release/drivesalvage-gui" --version
 "$target/release/drivesalvage-helper" --version
 
 # 2. Man pages from the binary's own help text; the upstream changelog under
@@ -104,7 +105,7 @@ if (( checks )); then
   python3 -c 'import sys, xml.etree.ElementTree as E; E.parse(sys.argv[1])' "$policy"
   grep -q '>/usr/libexec/drivesalvage/drivesalvage-helper<' "$policy"
   test -x "$stage/usr/libexec/drivesalvage/drivesalvage-helper"
-  for page in drivesalvage drivesalvage-ui; do
+  for page in drivesalvage drivesalvage-gui; do
     warn=$(LC_ALL=C.UTF-8 MANROFFSEQ='' MANWIDTH=80 \
       man --warnings -E UTF-8 -l -Tutf8 -Z "$stage/usr/share/man/man1/$page.1.gz" 2>&1 >/dev/null || true)
     if [[ -n "$warn" ]]; then echo "man $page: $warn" >&2; exit 1; fi

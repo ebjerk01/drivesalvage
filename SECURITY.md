@@ -26,8 +26,8 @@ release a fix before you disclose the problem.
 
 ## Supported versions
 
-Security fixes go into the latest release. drivesalvage is at its first
-release candidate (1.0.0-rc2); there are no older supported branches yet.
+Security fixes go into the latest release. drivesalvage is at its third
+release candidate (1.0.0-rc3); there are no older supported branches yet.
 
 ## What counts as a security issue
 

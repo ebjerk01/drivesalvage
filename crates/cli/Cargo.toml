@@ -56,9 +56,11 @@ serde_yaml = "0.9"
 [lints]
 workspace = true
 
-# Debian package (cargo-deb): one package with the CLI, the desktop app and
-# the desktop integration. Build it with scripts/release.sh, which builds both
-# binaries with the git commit embedded and generates the man pages first.
+# Debian package (cargo-deb): one package with the CLI, the desktop app
+# (drivesalvage-gui, Slint), the drive-state helper and the desktop
+# integration. The GTK app (drivesalvage-ui) is deprecated and not packaged.
+# Build it with scripts/release.sh, which builds the binaries with the git
+# commit embedded and generates the man pages first.
 [package.metadata.deb]
 name = "drivesalvage"
 maintainer = "ebjerk01 <34366180+ebjerk01@users.noreply.github.com>"
@@ -75,15 +77,23 @@ keep every read attempt. It retries damaged areas over several passes and \
 drives, shows which files are intact or damaged and copies them out, rescues \
 failing hard disks, SSDs and USB sticks with a GNU ddrescue compatible \
 mapfile, converts and verifies disc images, protects archives with \
-error-correction data and rips audio CDs securely. It is read-only by \
-default and does not remove copy protection. This package contains the \
-command-line tool drivesalvage and the GTK4 desktop app drivesalvage-ui."""
-depends = "$auto"
-recommends = "udisks2, fuse3, pkexec | policykit-1"
+error-correction data, rips audio CDs securely, recovers files from disk \
+images, ZFS pools, RAID sets, damaged archives and floppy flux images, and \
+makes versioned file backups. It is read-only by default and does not \
+remove copy protection. This package contains the command-line tool \
+drivesalvage, the desktop app drivesalvage-gui and a small privileged \
+helper, started through polkit, that sets and restores drive state."""
+# $auto finds what the binaries link (libc, libfontconfig1). The desktop app
+# (Slint's winit backend and femtovg renderer) loads the rest at run time
+# with dlopen, so dpkg-shlibdeps cannot see it: xkbcommon, the Wayland and
+# X11 client libraries and EGL/OpenGL (it uses whichever session it starts
+# in). File and folder choosers go through the XDG desktop portal.
+depends = "$auto, libxkbcommon0, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrender1, libxkbcommon-x11-0, libegl1, libgl1"
+recommends = "udisks2, fuse3, pkexec | policykit-1, xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-backend, fonts-inter, fonts-jetbrains-mono"
 suggests = "vhba-dkms, gddrescue, testdisk, dvdisaster"
 assets = [
     ["target/release/drivesalvage", "usr/bin/", "755"],
-    ["target/release/drivesalvage-ui", "usr/bin/", "755"],
+    ["target/release/drivesalvage-gui", "usr/bin/", "755"],
     ["target/release/drivesalvage-helper", "usr/libexec/drivesalvage/", "755"],
     ["../../packaging/polkit/org.drivesalvage.drive-state.policy", "usr/share/polkit-1/actions/", "644"],
     ["../../packaging/linux/org.drivesalvage.Backup.desktop", "usr/share/applications/", "644"],
@@ -91,7 +101,7 @@ assets = [
     ["../../packaging/icons/org.drivesalvage.Backup.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["../../packaging/icons/org.drivesalvage.Backup-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/", "644"],
     ["../../dist/gen/drivesalvage.1.gz", "usr/share/man/man1/", "644"],
-    ["../../dist/gen/drivesalvage-ui.1.gz", "usr/share/man/man1/", "644"],
+    ["../../dist/gen/drivesalvage-gui.1.gz", "usr/share/man/man1/", "644"],
     ["../../packaging/completions/drivesalvage.bash", "usr/share/bash-completion/completions/drivesalvage", "644"],
     ["../../packaging/completions/_drivesalvage", "usr/share/zsh/vendor-completions/", "644"],
     ["../../packaging/completions/drivesalvage.fish", "usr/share/fish/vendor_completions.d/", "644"],

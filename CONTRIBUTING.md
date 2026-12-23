@@ -10,13 +10,15 @@ Please read [docs/CLEANROOM.md](docs/CLEANROOM.md) and
 
 ## Building and testing
 
-drivesalvage is a Rust workspace (current stable Rust; 1.93 or later). The
-desktop app needs the GTK 4 (4.10 or later) and libadwaita (1.5 or later)
-development files; on Debian or Ubuntu:
+drivesalvage is a Rust workspace (current stable Rust; 1.93 or later, 1.95
+for the desktop app `drivesalvage-gui`). The deprecated GTK app still in the
+workspace (`drivesalvage-ui`, removed after 1.0.0-rc3) needs the GTK 4 (4.10
+or later) and libadwaita (1.5 or later) development files; on Debian or
+Ubuntu:
 
 ```sh
 sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev
-cargo build --release        # target/release/drivesalvage and drivesalvage-ui
+cargo build --release        # drivesalvage, drivesalvage-gui, drivesalvage-helper, drivesalvage-ui
 ```
 
 Before you send a change, run the same gate as CI:
@@ -34,6 +36,29 @@ missing.
 Tests use generated data only. Never test against a real drive you care about:
 the test suite and [docs/VTEST.md](docs/VTEST.md) use in-process and virtual
 drives (vhba, scsi_debug).
+
+## Releases
+
+`scripts/release-in-container.sh` builds the release: it runs
+`scripts/release.sh` (binaries, man pages, the .deb, its checks and
+SHA256SUMS) inside a Debian 13 container with podman, so the binaries link
+only Debian 13's glibc (2.41) and the package installs on Debian 13 and on
+Ubuntu 26.04. A build on a newer host links newer glibc symbol versions and
+the package would need that glibc. The image
+(`scripts/release-container/Containerfile`) pins the Debian base image by
+digest and Rust, cargo-deb, cargo-deny and cargo-about by version; it is
+built once and tagged with the Containerfile's hash. The source is mounted
+read-only; the cargo registry and target dir are kept in `RELEASE_CACHE`
+(default `~/.cache/drivesalvage-release`) and the package goes to
+`DIST_DIR` (default `dist/`). Outside a git checkout set
+`DRIVESALVAGE_GIT_COMMIT` and `SOURCE_DATE_EPOCH`. Then test the package on
+both systems:
+
+```sh
+scripts/release-in-container.sh
+scripts/release-container-test.sh dist/drivesalvage_*.deb docker.io/library/debian:trixie
+scripts/release-container-test.sh dist/drivesalvage_*.deb docker.io/library/ubuntu:26.04
+```
 
 ## Pull requests
 

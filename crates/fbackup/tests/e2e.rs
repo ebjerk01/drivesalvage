@@ -208,6 +208,23 @@ fn run_with(repo: &Repo, o: &Options, src: &dyn Source) -> Result<backup::Report
     )
 }
 
+/// A copy of a folder, in this process. Not `cp -a`: a child spawned while
+/// a sibling test holds a repository lock keeps a copy of the lock's
+/// descriptor until its exec (flock locks belong to the open file
+/// description), and that sibling's next lock is then refused.
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&src, &dst);
+        } else {
+            fs::copy(&src, &dst).unwrap();
+        }
+    }
+}
+
 fn run(repo: &Repo, o: &Options) -> backup::Report {
     run_with(repo, o, &LocalFs).unwrap()
 }
@@ -752,12 +769,7 @@ fn hostile_repository_never_panics() {
     for round in 0..40 {
         let bad = t.join(&format!("bad{round}"));
         let _ = fs::remove_dir_all(&bad);
-        std::process::Command::new("cp")
-            .arg("-a")
-            .arg(&good)
-            .arg(&bad)
-            .status()
-            .unwrap();
+        copy_tree(&good, &bad);
         for f in &files {
             seed = seed
                 .wrapping_mul(6364136223846793005)

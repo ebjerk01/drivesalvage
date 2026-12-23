@@ -144,6 +144,10 @@ pub fn show_error(window: &impl IsA<gtk::Widget>, heading: &str, body: &str) {
     d.present(Some(window));
 }
 
+/// Shown at start (stderr) and in About.
+pub const DEPRECATED: &str =
+    "the GTK app is deprecated and will be removed after 1.0.0-rc3; use drivesalvage-gui";
+
 fn about(window: &adw::ApplicationWindow) {
     let d = adw::AboutDialog::builder()
         .application_name("Drivesalvage")
@@ -153,7 +157,9 @@ fn about(window: &adw::ApplicationWindow) {
         .license_type(gtk::License::Gpl30)
         .comments(
             "Back up discs, rescue failing disks and work with disc images. \
-             Read-only by default; every job keeps a work log.",
+             Read-only by default; every job keeps a work log.\n\n\
+             This GTK app is deprecated and will be removed after 1.0.0-rc3; \
+             use drivesalvage-gui.",
         )
         .build();
     d.present(Some(window));

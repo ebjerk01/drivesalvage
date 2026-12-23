@@ -5,7 +5,11 @@ drivesalvage: initial-upload-closes-no-bugs
 # Rust, used by serde_yaml for the community database); there is no bundled C
 # libyaml and nothing to link against instead.
 drivesalvage: embedded-library libyaml [usr/bin/drivesalvage]
-drivesalvage: embedded-library libyaml [usr/bin/drivesalvage-ui]
+drivesalvage: embedded-library libyaml [usr/bin/drivesalvage-gui]
+# drivesalvage-gui carries THIRD-PARTY-LICENSES.md for its About page; the
+# match is the line "fdeflate 0.3.7" in that text (a pure-Rust crate), not
+# zlib code; no zlib is bundled.
+drivesalvage: embedded-library zlib [usr/bin/drivesalvage-gui]
 # The udev rules match device classes (optical drives, FireWire AV/C units,
 # vhba_ctl) by subsystem and attributes, not by modalias; there is no
 # hardware list to announce.

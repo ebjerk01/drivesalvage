@@ -7,8 +7,9 @@ this plan. Nothing here is a promise of a date.
 These stay the same whatever is added:
 
 - **Native application.** Rust with native OS interfaces (SG_IO, ioctls, the
-  kernel's block, SCSI and FireWire interfaces) and a GTK 4 desktop app. No
-  Electron, webview or browser-based UI. Core work (imaging, error
+  kernel's block, SCSI and FireWire interfaces) and a native desktop app
+  (Slint, drawn by the app itself; GTK 4 before 1.0.0-rc3). No Electron,
+  webview or browser-based UI. Core work (imaging, error
   correction, image formats, mastering, burning) is implemented in Rust;
   external tools such as GNU ddrescue, xorriso or PhotoRec are optional
   backends or cross-checks, never a hard dependency of a core feature.
@@ -20,6 +21,22 @@ These stay the same whatever is added:
   [PROVENANCE.md](PROVENANCE.md)).
 - **Recovery only.** No decryption and no protection defeat (see
   [Out of scope](#out-of-scope)).
+
+## Done (1.0.0-rc3)
+
+| What | Guide |
+|---|---|
+| The desktop app `drivesalvage-gui` (Slint): every page of the GTK app plus File backup and About; it is the app the package installs. The GTK app `drivesalvage-ui` is deprecated, no longer packaged, and is removed after 1.0.0-rc3 | [GUI](GUI.md), [UI](UI.md) |
+| Drive-state helper: drive speed and retry settings without root, through polkit, sandboxed, restored when the client dies | [HELPER](HELPER.md) |
+| A drive that stops answering is reported and the read can be stopped | [STALLS](STALLS.md) |
+| ZFS pool recovery (damaged labels, rewind, RAID-Z, destroyed pools and datasets, zvols) | [ZFS](ZFS.md) |
+| md RAID, LVM2 and RAID layout guessing; qcow2, VMDK, VDI and E01 images | [RAID](RAID.md), [FORMATS](FORMATS.md) |
+| btrfs, XFS, HFS/HFS+ and APFS readers; Android partitions and images | [DISKFS](DISKFS.md), [ANDROID](ANDROID.md) |
+| SCSI disks (identify, logs, imaging) and SCSI tapes (read with bad blocks listed) | [SCSI](SCSI.md) |
+| File backups: versioned, deduplicated, parity, checks, retention, timers, hard links | [FBACKUP](FBACKUP.md) |
+| Damaged archives (tar, cpio, zip, compressed streams, LTFS) and media files (MP4/MOV, WAV/AIFF, MPEG-TS, AVI) | [UNPACK](UNPACK.md), [SALVAGE](SALVAGE.md) |
+| Floppy flux images: IBM MFM/FM, Amiga, Apple II (incl. DOS 3.2), Commodore 1541, Macintosh GCR; SCP, KryoFlux, HFE, G64, IMD, TD0 | [FLOPPY](FLOPPY.md) |
+| Fixes from real CD and DVD tests: short transfers and cut-short C2 reads behind USB bridges, lead-out overread, ISRC/MCN checks, C2-unreliable drives, quality zone counting | [HWTEST](HWTEST.md), [AUDIO](AUDIO.md), [QUALITY](QUALITY.md) |
 
 ## Done (1.0.0-rc2)
 
@@ -70,8 +87,7 @@ used like any other ([DIAGNOSE](DIAGNOSE.md), `db/optical/`).
 
 - Disk rescue reads through SG_IO READ (10)/(16) with per-command timeouts, if
   the per-disk timeout proves too coarse.
-- Disc quality information (C1/C2, PI/PO error counts) where drives report it
-  through documented commands.
+- Removing the deprecated GTK app (`crates/ui`) after 1.0.0-rc3.
 - More recovery workflows in the desktop app, and an optional terminal
   interface for use over SSH.
 - Virtual drives as a USB gadget (`f_mass_storage` with `cdrom=1`), so a small
@@ -89,6 +105,19 @@ hardware named. Reports from users who own it are welcome
   [SAFETY.md](SAFETY.md).
 - OmniDrive raw reads on a drive running OmniDrive firmware.
 - DV and HDV capture from real camcorders over FireWire.
+- SCSI tape reads on a real tape drive (tested on `scsi_debug` tapes), and
+  SCSI disks beyond `scsi_debug` ([SCSI.md](SCSI.md)).
+- A real drive or USB bridge that stops answering (the stall watchdog is
+  tested with a simulated drive that never answers; [STALLS.md](STALLS.md)).
+- The drive-state helper on a real drive (tested on virtual drives;
+  [HELPER.md](HELPER.md)).
+- Floppy decoding of captures made from real disks with real flux hardware
+  (tested with flux files made from generated images by a black-box
+  converter; [FLOPPY.md](FLOPPY.md)).
+- The desktop app `drivesalvage-gui` on a real optical drive (its pages are
+  tested with the demo backend and, for Disc backup, Audio CD, Disk rescue,
+  Error correction and File backup, on virtual drives and image files;
+  [GUI.md](GUI.md)).
 
 These plans need hardware before work can start:
 

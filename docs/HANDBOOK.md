@@ -8,7 +8,7 @@ command-line (CLI) commands where they help. The command examples are real
 and can be copied. For more detail, each section links to a guide in
 `docs/`. After installation those guides are in `/usr/share/doc/drivesalvage/`.
 
-Version: 1.0.0-rc2, a release candidate.
+Version: 1.0.0-rc3, a release candidate.
 
 Contents
 
@@ -77,7 +77,7 @@ What it does **not** do:
 One package, `drivesalvage`, for Ubuntu 26.04 and Debian 13 (amd64):
 
 ```sh
-sudo apt install ./drivesalvage_1.0.0~rc2-1_amd64.deb
+sudo apt install ./drivesalvage_1.0.0~rc3-1_amd64.deb
 ```
 
 To remove it again:
@@ -94,8 +94,9 @@ What it installs:
 | What | Where |
 |---|---|
 | The command-line tool | `/usr/bin/drivesalvage` |
-| The desktop app | `/usr/bin/drivesalvage-ui`, shown in the app grid as **Drivesalvage** (app ID `org.drivesalvage.Backup`) |
-| Manual pages | `man drivesalvage`, `man drivesalvage-ui` |
+| The desktop app | `/usr/bin/drivesalvage-gui`, shown in the app grid as **Drivesalvage** (app ID `org.drivesalvage.Backup`) |
+| Drive-state helper | `/usr/libexec/drivesalvage/drivesalvage-helper` and the polkit action `org.drivesalvage.drive-state`, used only for the opt-in drive speed and retry settings ([HELPER.md](HELPER.md)) |
+| Manual pages | `man drivesalvage`, `man drivesalvage-gui` |
 | Shell completion | bash, zsh and fish |
 | Documentation | `/usr/share/doc/drivesalvage/` (this handbook and the `docs/*.md` guides) |
 | Device permissions | `/usr/lib/udev/rules.d/70-drivesalvage.rules` |
@@ -155,8 +156,8 @@ drivesalvage --version
 ```
 
 prints the version and the git commit it was built from, for example
-`drivesalvage 1.0.0-rc2 (commit 0123456789ab)`. The app shows the same in
-**☰ → About Drivesalvage**. Include this line when you report a problem.
+`drivesalvage 1.0.0-rc3 (commit 0123456789ab)`. The app shows the same on
+its **About** page (**⋮** menu or F10 → About). Include this line when you report a problem.
 
 ### Building from source
 
@@ -165,20 +166,27 @@ cargo build --release
 scripts/release.sh        # builds the .deb and SHA256SUMS into dist/
 ```
 
-The desktop app needs the GTK 4 and libadwaita development files
-(`libgtk-4-dev`, `libadwaita-1-dev`, `pkg-config`). `scripts/release.sh` also
-needs `cargo-deb` (`cargo install cargo-deb`), `python3` and `dpkg-dev`, and
+The desktop app (`drivesalvage-gui`) needs Rust 1.95 or later and the
+fontconfig development files (`libfontconfig-dev`, `pkg-config`). The deprecated GTK app still in the source tree needs
+the GTK 4 and libadwaita development files (`libgtk-4-dev`,
+`libadwaita-1-dev`, `pkg-config`) for a plain `cargo build`; leave it out
+with `cargo build --release -p drivesalvage -p drivesalvage-gui -p
+drivesalvage-helper`. `scripts/release.sh` also needs `cargo-deb` (`cargo install cargo-deb`), `python3` and `dpkg-dev`, and
 for its checks `lintian`, `desktop-file-utils` and `appstream`.
 `scripts/release-container-test.sh dist/drivesalvage_*.deb` installs the
 package into a throwaway podman container, checks it and removes it again.
+A `.deb` built on a newer system needs that system's glibc; the published
+packages are built with `scripts/release-in-container.sh`, which runs
+`scripts/release.sh` in a pinned Debian 13 image (see CONTRIBUTING.md).
 
 ## 3. Your first backup of a CD or DVD
 
 ### In the desktop app
 
-Open **Drivesalvage** from the app grid. The sidebar has six pages: Disc
-backup, Disk rescue, Images, Create image, Drives and Work log (Ctrl+1 to
-Ctrl+6).
+Open **Drivesalvage** from the app grid. The sidebar lists the pages; Ctrl+1
+to Ctrl+9 open the first nine (Disc backup, Audio CD, Disc library, Disk
+rescue, Files, Diagnose, Images, Salvage, Create image), Ctrl+? shows every
+shortcut.
 
 1. Open **Disc backup**.
 2. **Backup folder**: click *Choose…* and pick where backups go, ideally a
@@ -189,7 +197,7 @@ Ctrl+6).
    retries of the sectors that failed.
 5. Leave **Extract intact files** on. Every file that was read completely is
    then copied into a `files` folder.
-6. Click **Start Backup** (or press Ctrl+Return).
+6. Click **Start backup** (or press Ctrl+Return).
 
 While it runs you see progress, speed, time left and a **sector map** that
 fills in as the drive reads:

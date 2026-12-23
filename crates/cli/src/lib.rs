@@ -138,7 +138,7 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// `DRIVESALVAGE_GIT_COMMIT` (set by `scripts/release.sh`), if any.
 pub const GIT_COMMIT: Option<&str> = option_env!("DRIVESALVAGE_GIT_COMMIT");
 
-/// The version for people: `1.0.0-rc2 (commit 0123456789ab)`, or the bare
+/// The version for people: `1.0.0-rc3 (commit 0123456789ab)`, or the bare
 /// version when the build did not record a commit. Shown by `--version` and
 /// the desktop app's About dialog.
 pub fn version_line() -> String {

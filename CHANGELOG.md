@@ -8,6 +8,153 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc3] - 2026-12-23
+
+### Added
+
+- **New desktop app** `drivesalvage-gui` (Slint, docs/GUI.md): every page of
+  the GTK app (Disc backup, Audio CD, Disc library, Disk rescue, Files,
+  Diagnose, Images, Salvage, Create image, Burn, Error correction, Virtual
+  drives, Drives, Work log, Tape capture, Settings) plus **File backup** and
+  **About** (version, licences of every crate, a diagnostics bundle). A dark
+  "console" design with a light palette (Settings: system, light or dark),
+  checked for WCAG 2.2 AA contrast; keyboard operation throughout (the GTK
+  app's shortcuts, Ctrl+Return / Ctrl+. for the page's job, F10 menu,
+  shortcuts sheet), a layout down to 420 px wide, accessible roles and live
+  regions. Closing while a job runs asks first; a desktop notification when
+  a job ends. File and folder choosers through the XDG desktop portal.
+  `--demo` (made-up drives, no device I/O) and `--screenshot DIR`
+  (headless, software renderer). The app logic shared by both apps is the
+  new toolkit-free crate `drivesalvage-appcore`.
+- **Drive-state helper** (docs/HELPER.md): `optical read --allow-drive-state`
+  and the app's *Drive speed and retries* setting no longer need root. A
+  separate program, `/usr/libexec/drivesalvage/drivesalvage-helper`, started
+  through pkexec (polkit action `org.drivesalvage.drive-state`, admin
+  password once per read), sends only SET CD SPEED, SET STREAMING and the
+  Read Retry Count MODE SELECT, to the one drive named, inside a Landlock and
+  seccomp sandbox, and puts the drive's settings back when the read ends or
+  the client dies.
+- **Stall detection** (docs/STALLS.md): every SG_IO command runs on an I/O
+  thread of its own and is watched; a drive or USB bridge that stops
+  answering is reported every 10 s (text, `stall` lines in `--progress
+  jsonl`, a warning in the app) instead of freezing the read. Ctrl-C (or
+  Stop in the app) stops waiting for a command past its own timeout, saves
+  what was read and ends with exit status 3.
+- **ZFS pool recovery** (`zfs info | labels | uberblocks | datasets | ls |
+  extract | scan`, docs/ZFS.md): reads pools from member images without the
+  ZFS module and without `zpool import`: damaged labels, missing members,
+  rewind to an older transaction group, RAID-Z and mirror rebuild,
+  destroyed pools and datasets, snapshots, zvols; LZ4, gzip, ZLE, LZJB and
+  zstd. Encrypted datasets are reported, never decrypted. New crate
+  `drivesalvage-zfs`.
+- **md RAID, LVM2 and hardware RAID** (`raid examine | assemble | lvm |
+  guess`, docs/RAID.md): md 0.90/1.x linear, RAID 0/1/4/5/6/10 with the
+  md parity rotations, missing or damaged members rebuilt from parity or
+  copies; LVM2 linear, striped and mirror volumes; level, rotation, chunk
+  size and member order guessed for disks without metadata (hardware RAID);
+  volumes saved as `.dsvol` and read by `disk files`. New crate
+  `drivesalvage-raid`.
+- **Disk image containers**: qcow2 (v2/v3, compressed, backing files), VMDK,
+  VDI and EWF/E01 readers, next to VHD/VHDX (docs/FORMATS.md).
+- **More file systems** in `disk files` and the Files page: btrfs, XFS,
+  HFS/HFS+ and APFS (read-only, damage-aware; encrypted APFS volumes are
+  reported, not opened), see docs/DISKFS.md.
+- **Android** (`android info | files | extract | unsparse | ...`,
+  docs/ANDROID.md): GPT dumps, sparse and `super` images with A/B slots,
+  boot and vbmeta images, EROFS and F2FS, `adb backup` files. FDE, FBE and
+  encrypted backups are recognised and reported, never decrypted. New crate
+  `drivesalvage-android`.
+- **SCSI disks and tapes** (docs/SCSI.md): `identify` and `logs` with
+  `--type scsi` (INQUIRY, VPD, LOG SENSE, grown defects, the ATA identity
+  behind a SAT layer), sense-aware imaging and reconnection by VPD
+  identity; `tape` identifies SCSI tape drives and reads every tape file
+  with its bad blocks listed. All commands read-only and allow-listed.
+- **File backup** (`backup init | run | list | restore | verify | prune |
+  schedule ...`, docs/FBACKUP.md, the app's **File backup** page):
+  versioned, content-defined deduplicating backups of folders into a
+  repository on another disk or a NAS, with optional Reed-Solomon parity,
+  full and quick checks with repair, retention rules with a dry run,
+  restore of a snapshot, a folder or one file, hard links kept, and
+  schedules as systemd user timers (off until switched on). New crate
+  `drivesalvage-fbackup`.
+- **Damaged archives** (`unpack info | list | extract`, docs/UNPACK.md): tar,
+  cpio and zip, also inside gzip, bzip2, xz or zstd, and LTFS tapes, read
+  around holes (with a ddrescue mapfile): every member intact, damaged or
+  lost; a zip without its central directory. New crate `drivesalvage-unpack`.
+- **Media file repair** (`salvage FILE`, docs/SALVAGE.md): MP4/MOV (every
+  sample checked, keyframes, a playable copy with a rebuilt `moov`, also
+  fragmented files), WAV/AIFF, MPEG-TS and AVI.
+- **Floppy disks from flux** (`floppy info | decode | map`,
+  docs/FLOPPY.md): SuperCard Pro, KryoFlux and HFE flux images and G64;
+  IBM PC MFM and FM, Amiga, Apple II (DOS 3.3, ProDOS and DOS 3.2),
+  Commodore 1541 and Macintosh 400K/800K GCR, with voting over revolutions;
+  ImageDisk and Teledisk import; sector image plus ddrescue mapfile, `.d64`
+  with error bytes or DiskCopy 4.2. New crate `drivesalvage-flux`.
+- `optical read --sweep-drive-retries N`: the drive's own retries for the
+  first sweep and the gap fill only.
+- Desktop and archive batches wait for the system's udev/blkid probe of a
+  newly inserted disc before reading it.
+
+### Changed
+
+- **The package installs the new desktop app** `drivesalvage-gui` (desktop
+  entry *Drivesalvage*, `man drivesalvage-gui`) instead of the GTK app. The
+  package no longer depends on GTK 4 or libadwaita; it depends on the
+  Wayland/X11 client libraries, xkbcommon, fontconfig and OpenGL the new
+  app loads, and recommends `xdg-desktop-portal`.
+- **The GTK app `drivesalvage-ui` is deprecated**: no longer packaged, kept
+  in the source tree (built and tested) for one more release candidate as
+  a fallback, and removed after 1.0.0-rc3. Its `--help` and About say so.
+  Both apps share settings, the job index and work logs.
+- The Slint app needs Rust 1.95; the rest of the workspace keeps 1.93. CI
+  checks both.
+- Release packages are built in a pinned Debian 13 container
+  (`scripts/release-in-container.sh`), so the package needs only glibc 2.41
+  and installs on Debian 13 as well as Ubuntu 26.04.
+- Optical reads: an adaptive first sweep and a steadier gap fill; quality
+  scans skip the rest of a bad area with a time limit per area.
+- Audio rips on drives the database marks as C2-unreliable mark tracks
+  "unverified" unless AccurateRip matched; `--verify-reads N` re-reads and
+  votes; ISRC and MCN are used only when well-formed, and a placeholder a
+  drive repeats for every track is rejected.
+- Drive database: USB enclosures and bridges, matched by USB id or the
+  enclosure's INQUIRY (docs/DB.md).
+- The quality graph draws unscanned sectors as a hatched band with a legend
+  entry.
+
+### Fixed
+
+- Optical reads: a short transfer (GOOD status with fewer bytes) fails the
+  command's sectors instead of stopping the run; a one-sector C2 read a USB
+  bridge cuts short is sent again with the block error layout.
+- A drive that does not read into the lead-out no longer makes the last real
+  audio sector unreadable: the missing overread samples are silence and
+  reported.
+- `burn` keeps INDEX 02 and higher in the SAO cue sheet.
+- Quality scans counted the first sector of a zone in the zone before when
+  the zone count does not divide the disc (seen on a real DVD+R): the graph
+  of a clean scan showed a "not scanned" sliver.
+- A report that cannot be written (a full disk) is exit status 74, not a
+  panic.
+- Job folders of the same kind started in the same millisecond (batches on
+  several drives) no longer collide.
+- The app probes only the drive it was asked about.
+- Audio CD: the verdict of "Verify a rip…" no longer disappears when the
+  drive list refreshes.
+- File backup tests no longer flake when a sibling test spawns a process
+  while a repository lock is held.
+
+### Security
+
+- ZFS: `ruzstd` 0.9.1 (RUSTSEC-2026-0344, a crafted zstd block could expand
+  to gigabytes); ZFS blocks come from untrusted disks.
+- Root is no longer needed for drive speed and retry settings: the
+  privileged part is the small, sandboxed helper above, limited by polkit to
+  local active sessions, to one drive and to three allow-listed commands.
+- The new readers (ZFS, RAID and LVM, disk containers, file systems,
+  Android, archives, media, flux) are tested with truncated, bit-flipped and
+  hostile inputs.
+
 ## [1.0.0-rc2] - 2026-12-22
 
 ### Added

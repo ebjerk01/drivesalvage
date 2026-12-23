@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Generate the drivesalvage(1) and drivesalvage-ui(1) man pages.
+"""Generate the drivesalvage(1) and drivesalvage-gui(1) man pages.
 
 drivesalvage(1) is built from the CLI's own help text (`drivesalvage --help`,
 `drivesalvage audio --help`), so the man page always matches the binary it
-ships with. drivesalvage-ui(1) is the short text below.
+ships with. drivesalvage-gui(1) is the short text below.
 
 usage: gen-man.py <drivesalvage binary> <out dir> [--date YYYY-MM-DD]
-Writes <out dir>/drivesalvage.1.gz and drivesalvage-ui.1.gz (gzip -n, so the
+Writes <out dir>/drivesalvage.1.gz and drivesalvage-gui.1.gz (gzip -n, so the
 output depends only on the inputs) and the uncompressed .1 files.
 """
 
@@ -160,7 +160,7 @@ def cli_page(binary: str, date: str) -> str:
                 "data from failing hard disks, SSDs and USB sticks, and works with "
                 "disc images. It is read-only by default: commands that would "
                 "change a medium or a device need explicit options and a "
-                "confirmation. The desktop app is \\fBdrivesalvage\\-ui\\fR(1)."
+                "confirmation. The desktop app is \\fBdrivesalvage\\-gui\\fR(1)."
             )
         else:
             out.append(f'.SH "{esc(title)}"')
@@ -223,33 +223,66 @@ def cli_page(binary: str, date: str) -> str:
         "The handbook (\\fIHANDBOOK.md\\fR), the safety model (\\fISAFETY.md\\fR) "
         "and the guides for each feature.",
         ".SH SEE ALSO",
-        "\\fBdrivesalvage\\-ui\\fR(1), \\fBddrescue\\fR(1), \\fBphotorec\\fR(8), "
+        "\\fBdrivesalvage\\-gui\\fR(1), \\fBddrescue\\fR(1), \\fBphotorec\\fR(8), "
         "\\fBudisksctl\\fR(1)",
     ]
     return "\n".join(out) + "\n", version
 
 
-def ui_page(version: str, date: str) -> str:
+def gui_page(version: str, date: str) -> str:
     return "\n".join([
-        th("DRIVESALVAGE-UI", version, date),
+        th("DRIVESALVAGE-GUI", version, date),
         ".SH NAME",
-        "drivesalvage\\-ui \\- desktop app for disc backups and drive rescue",
+        "drivesalvage\\-gui \\- desktop app for disc backups and drive rescue",
         ".SH SYNOPSIS",
-        "\\fBdrivesalvage\\-ui\\fR",
+        "\\fBdrivesalvage\\-gui\\fR [\\fB\\-\\-demo\\fR] [\\fB\\-\\-gallery\\fR]",
+        ".br",
+        "\\fBdrivesalvage\\-gui\\fR \\fB\\-\\-screenshot\\fR \\fIDIR\\fR "
+        "[\\fB\\-\\-only\\fR \\fINAME\\fR]",
+        ".br",
+        "\\fBdrivesalvage\\-gui\\fR \\fB\\-\\-version\\fR | \\fB\\-\\-help\\fR",
         ".SH DESCRIPTION",
-        "\\fBdrivesalvage\\-ui\\fR is the GTK4 and libadwaita desktop app of "
-        "drivesalvage. It backs up CDs, DVDs and Blu-ray discs into recovery "
-        "projects that resume after an interruption, retries damaged areas, "
-        "shows which files are intact or damaged and copies them out, rescues "
-        "failing disks into an image with a GNU ddrescue mapfile, and opens "
-        "disc images. Every job keeps a work log.",
+        "\\fBdrivesalvage\\-gui\\fR is the desktop app of drivesalvage, shown in "
+        "the app grid as \\fBDrivesalvage\\fR. It backs up CDs, DVDs and Blu-ray "
+        "discs into recovery projects that resume after an interruption, retries "
+        "damaged areas, shows which files are intact or damaged and copies them "
+        "out, rips audio CDs, archives shelves of discs into a library, rescues "
+        "failing disks into an image with a GNU ddrescue map, reads files from "
+        "disk images, ZFS pools and RAID sets, makes versioned file backups, "
+        "creates, converts, verifies and burns images, and protects them with "
+        "error-correction data. Every job keeps a work log.",
         ".PP",
-        "The app is read-only by default; it never writes to a disc or a drive. "
-        "It runs every operation through the same allow-listed, read-only "
-        "command layer as \\fBdrivesalvage\\fR(1).",
+        "The app is read-only by default: it never writes to the disc or disk it "
+        "is saving. Burning a disc or writing a USB stick needs the Writing "
+        "setting, the target's identity typed exactly and a confirmation. It "
+        "runs every operation through the same allow-listed command layer as "
+        "\\fBdrivesalvage\\fR(1).",
         ".PP",
-        "The app ID is \\fIorg.drivesalvage.Backup\\fR; it takes the standard "
-        "GTK options (see \\fBdrivesalvage\\-ui \\-\\-help\\-all\\fR).",
+        "The app uses the Wayland or X11 session it is started in; file and "
+        "folder choosers go through the XDG desktop portal.",
+        ".SH OPTIONS",
+        ".TP",
+        "\\fB\\-\\-demo\\fR",
+        "Made-up drives and a made-up scratched disc; no device is opened and "
+        "nothing is written. Shows the component gallery.",
+        ".TP",
+        "\\fB\\-\\-gallery\\fR",
+        "Show the component gallery in the sidebar.",
+        ".TP",
+        "\\fB\\-\\-screenshot\\fR \\fIDIR\\fR",
+        "Render the app's named states with demo data to PNG files in "
+        "\\fIDIR\\fR with the software renderer (no window, no display), then exit.",
+        ".TP",
+        "\\fB\\-\\-only\\fR \\fINAME\\fR",
+        "With \\fB\\-\\-screenshot\\fR: only the states whose name contains "
+        "\\fINAME\\fR.",
+        ".SH ENVIRONMENT",
+        ".TP",
+        "\\fBDRIVESALVAGE_GUI_VENDOR\\fR",
+        "Use only drives with this INQUIRY vendor.",
+        ".TP",
+        "\\fBDRIVESALVAGE_GUI_DRIVES\\fR",
+        "Use only these device nodes (colon-separated).",
         ".SH FILES",
         ".TP",
         "\\fI$XDG_CONFIG_HOME/drivesalvage/settings.json\\fR",
@@ -258,8 +291,14 @@ def ui_page(version: str, date: str) -> str:
         "\\fI$XDG_STATE_HOME/drivesalvage/jobs.jsonl\\fR",
         "The index of jobs; each job's \\fIworklog.txt\\fR and "
         "\\fIworklog.jsonl\\fR are kept in its output folder.",
+        ".TP",
+        "\\fI/usr/libexec/drivesalvage/drivesalvage\\-helper\\fR",
+        "The drive-state helper, started through \\fBpkexec\\fR(1) only for the "
+        "opt-in drive settings that need root (action "
+        "\\fIorg.drivesalvage.drive\\-state\\fR).",
         ".SH SEE ALSO",
-        "\\fBdrivesalvage\\fR(1), \\fI/usr/share/doc/drivesalvage/HANDBOOK.md\\fR",
+        "\\fBdrivesalvage\\fR(1), \\fI/usr/share/doc/drivesalvage/HANDBOOK.md\\fR, "
+        "\\fI/usr/share/doc/drivesalvage/GUI.md\\fR",
     ]) + "\n"
 
 
@@ -290,7 +329,7 @@ def main() -> int:
     os.makedirs(a.out_dir, exist_ok=True)
     cli, version = cli_page(a.binary, date)
     write(a.out_dir, "drivesalvage.1", cli)
-    write(a.out_dir, "drivesalvage-ui.1", ui_page(version, date))
+    write(a.out_dir, "drivesalvage-gui.1", gui_page(version, date))
     return 0
 
 

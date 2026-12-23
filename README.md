@@ -9,10 +9,10 @@ an SSD or USB stick that is dying: drivesalvage copies what can still be read,
 comes back for the damaged parts later, and tells you exactly which files are
 intact. It works on CDs, DVDs and Blu-ray discs, hard disks, SSDs and USB
 sticks, and even DV camcorder tapes over FireWire. You can use it from a
-friendly desktop app, `drivesalvage-ui` (GTK 4), or from the command line,
+friendly desktop app, `drivesalvage-gui`, or from the command line,
 `drivesalvage`, on Linux.
 
-> **Status: 1.0.0-rc2, the second release candidate.** New to it? Start with the
+> **Status: 1.0.0-rc3, the third release candidate.** New to it? Start with the
 > [handbook](docs/HANDBOOK.md). What changed: [CHANGELOG.md](CHANGELOG.md).
 > Plans: [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -33,8 +33,10 @@ Please tell us privately; see [SECURITY.md](SECURITY.md).
 
 ## Screenshots
 
-The [desktop app guide](docs/UI.md) walks through every page: disc backup,
-disk rescue, images, burning, tape capture and the work log.
+The desktop app ([GUI](docs/GUI.md)) has a page for each job: disc backup,
+audio CD, disc library, disk rescue, files, diagnose, images, salvage, file
+backup, create image, burn, error correction, virtual drives and tape
+capture, plus the drives, the work log and settings.
 <!-- Screenshots: add images made with scripts/ui-screenshots.sh here. -->
 
 ## Features
@@ -51,7 +53,21 @@ disk rescue, images, burning, tape capture and the work log.
   reconstruction of damaged directories, and salvage of partial photos and media
   ([DISCFS](docs/DISCFS.md), [SALVAGE](docs/SALVAGE.md)).
 - **Disk rescue** with a built-in engine that follows GNU ddrescue's algorithm and
-  mapfile format, safety pre-checks, reconnect handling and case logs.
+  mapfile format, safety pre-checks, reconnect handling and case logs; a drive
+  that stops answering is reported instead of hanging the job ([STALLS](docs/STALLS.md)).
+  SCSI disks and tapes too ([SCSI](docs/SCSI.md)).
+- **Files from disks and images**: partitions, FAT, exFAT, NTFS, ext, btrfs, XFS,
+  HFS+ and APFS, with every file rated intact, damaged or lost
+  ([DISKFS](docs/DISKFS.md)); qcow2, VMDK, VDI and E01 images; md RAID and LVM
+  ([RAID](docs/RAID.md)); read-only ZFS pool recovery ([ZFS](docs/ZFS.md));
+  Android partitions and images ([ANDROID](docs/ANDROID.md)).
+- **File backups**: versioned, deduplicating, verifiable backups of folders
+  with parity, retention and systemd timers ([FBACKUP](docs/FBACKUP.md)).
+- **Damaged archives and media**: tar, cpio, zip and compressed streams
+  unpacked as far as they go ([UNPACK](docs/UNPACK.md)); MP4/MOV, WAV/AIFF,
+  MPEG-TS and AVI repaired ([SALVAGE](docs/SALVAGE.md)).
+- **Floppy disks from flux images** (SCP, KryoFlux, HFE, G64; IMD and TD0):
+  IBM PC, Amiga, Apple II, Commodore 1541 and Macintosh ([FLOPPY](docs/FLOPPY.md)).
 - **Disc images**: inspect, verify, convert and hash CUE/BIN, ISO, CloneCD, CHD,
   MDS/MDF, NRG, CDI and DMG/VHD/VHDX/ISZ containers; redump-style DAT matching;
   ISO/UDF mastering ([FORMATS](docs/FORMATS.md), [VERIFY](docs/VERIFY.md)).
@@ -63,18 +79,21 @@ disk rescue, images, burning, tape capture and the work log.
 - **Burning** CD/DVD/BD and **writing images to USB sticks**, off by default and
   behind an explicit confirmation ([BURN](docs/BURN.md), [WRITE-IMAGE](docs/WRITE-IMAGE.md)).
 - **Diagnosis** of drives against a community database ([DIAGNOSE](docs/DIAGNOSE.md)).
-- **Desktop app** for disc backup, disk rescue, images and work logs ([UI](docs/UI.md)).
+- **Desktop app** `drivesalvage-gui` for every job above ([GUI](docs/GUI.md)). The
+  earlier GTK app `drivesalvage-ui` is deprecated, no longer packaged, and will
+  be removed after 1.0.0-rc3 ([UI](docs/UI.md)).
 
 ## Installing
 
 On Ubuntu 26.04 or Debian 13, install the Debian package:
 
 ```sh
-sudo apt install ./drivesalvage_1.0.0~rc2-1_amd64.deb
+sudo apt install ./drivesalvage_1.0.0~rc3-1_amd64.deb
 ```
 
-It installs both programs, the desktop entry, man pages (`man drivesalvage`), shell
-completions, udev rules that give the desktop user access to optical drives (never
+It installs the command-line tool `drivesalvage`, the desktop app `drivesalvage-gui`
+with its desktop entry, a small drive-state helper started through polkit, man pages
+(`man drivesalvage`, `man drivesalvage-gui`), shell completions, udev rules that give the desktop user access to optical drives (never
 to other disks), and an optional systemd user unit for virtual drives. Optional
 backends are suggested: `vhba-dkms`, `gddrescue`, `testdisk`, `dvdisaster`. See
 [the handbook](docs/HANDBOOK.md#2-installing).
@@ -86,6 +105,11 @@ To build the package yourself (needs `cargo install cargo-deb`, `python3`,
 scripts/release.sh                      # dist/drivesalvage_*.deb and SHA256SUMS
 scripts/release-container-test.sh dist/drivesalvage_*.deb   # podman install test
 ```
+
+Official packages are built with `scripts/release-in-container.sh` (podman;
+it runs `scripts/release.sh` in a pinned Debian 13 image, so the package needs
+only glibc 2.41 and installs on Debian 13 and Ubuntu 26.04). Test them on both:
+`scripts/release-container-test.sh DEB docker.io/library/debian:trixie`.
 
 ## Why
 
@@ -124,13 +148,19 @@ cargo build --release
 
 Minimum versions:
 
-- **Rust 1.93** or later (the workspace's `rust-version`; CI checks it).
-- **GTK 4.10** and **libadwaita 1.5** or later for the desktop app
-  (Debian 13, Ubuntu 24.04 or later), with their development files:
-  `sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev`.
+- **Rust 1.93** or later (the workspace's `rust-version`; CI checks it); **Rust
+  1.95** for the desktop app `drivesalvage-gui` (Slint needs it).
+- The desktop app needs the fontconfig development files (`libfontconfig-dev`,
+  `pkg-config`); at run time it also loads the
+  Wayland or X11 client libraries, xkbcommon, fontconfig and OpenGL (or falls
+  back to a software renderer) from the system.
+- **GTK 4.10** and **libadwaita 1.5** or later only for the deprecated GTK app
+  in the workspace (Debian 13, Ubuntu 24.04 or later), with their development
+  files: `sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev`.
+  To build without it: `cargo build --release -p drivesalvage -p drivesalvage-gui`.
 - **Linux**: the tool relies on SG_IO and the NVMe passthrough ioctls.
 
-The tool targets Linux first. See [docs/UI.md](docs/UI.md) for the desktop app. `drivesalvage --version` shows the git commit when the
+The tool targets Linux first. See [docs/GUI.md](docs/GUI.md) for the desktop app. `drivesalvage --version` shows the git commit when the
 build sets `DRIVESALVAGE_GIT_COMMIT` (as `scripts/release.sh` does).
 
 ## Usage

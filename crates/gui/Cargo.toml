@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "drivesalvage-gui"
-description = "drivesalvage desktop app, Slint edition (preview)"
+description = "drivesalvage desktop app (Slint)"
 version.workspace = true
 edition.workspace = true
 # Slint 1.19 needs Rust 1.95; the rest of the workspace builds with 1.93.

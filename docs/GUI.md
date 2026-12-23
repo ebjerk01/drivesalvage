@@ -1,11 +1,18 @@
-# drivesalvage-gui: the Slint desktop app (preview)
+# drivesalvage-gui: the desktop app
 
-`crates/gui` builds `drivesalvage-gui`, a second desktop front end next to
-the GTK 4 app (`drivesalvage-ui`). It is a preview: every page of the GTK app
-is complete (Disc backup, Audio CD, Disc library, Disk rescue, Files,
-Diagnose, Images, Salvage, Create image, Burn, Error correction, Virtual
-drives, Drives, Work log, Tape capture, Settings), plus File backup and
-About. It is not part of the .deb package yet.
+`crates/gui` builds `drivesalvage-gui`, the desktop app of drivesalvage
+(Slint). Since 1.0.0-rc3 it is the app the package installs, shown in the
+app grid as **Drivesalvage** (`/usr/bin/drivesalvage-gui`, app ID
+`org.drivesalvage.Backup`, `man drivesalvage-gui`). It has every page of
+the earlier GTK 4 app (Disc backup, Audio CD, Disc library, Disk rescue,
+Files, Diagnose, Images, Salvage, Create image, Burn, Error correction,
+Virtual drives, Drives, Work log, Tape capture, Settings), plus File backup
+and About.
+
+The GTK app (`crates/ui`, `drivesalvage-ui`, docs/UI.md) is deprecated: it
+is no longer packaged, stays in the workspace (built and tested) for one
+more release candidate as a fallback, and will be removed after
+1.0.0-rc3. Both apps share settings, the job index and work logs.
 
 The app logic is shared with the GTK app through `crates/appcore`: the
 Disc backup page drives appcore's drive worker (`appcore::backup`), so a
@@ -58,14 +65,22 @@ public for tests. Disk rescue lists only disks the device filter allows
 
 ## Build and run
 
-    cargo build -p drivesalvage-gui
+    cargo build -p drivesalvage-gui          # Rust 1.95 or later
     target/debug/drivesalvage-gui            # the app
     target/debug/drivesalvage-gui --demo     # made-up drives and disc, no device I/O
     target/debug/drivesalvage-gui --help
 
-Build dependencies on Debian/Ubuntu: the Slint winit backend links
-against xkbcommon, fontconfig and Wayland or X11 client libraries (X11 works
-too). Fonts come from the system by family name, nothing is bundled:
+`drivesalvage-gui burn|write-image ...` runs those commands from the app's
+own binary (the Burn page runs a confirmed write this way, in a process of
+its own), and `drivesalvage-gui vdrive daemon [--detached|--stop]` runs the
+vdrive daemon (the Virtual drives page starts it this way), so the app
+needs no separate `drivesalvage` binary for either.
+
+Build dependencies on Debian/Ubuntu: `libfontconfig-dev` and `pkg-config`
+(the font library is linked). At run time the
+Slint winit backend loads xkbcommon, fontconfig/FreeType, the Wayland or X11
+client libraries and OpenGL (EGL/GLX) from the system; the package depends
+on them (`crates/cli/Cargo.toml`, `[package.metadata.deb]`). Fonts come from the system by family name, nothing is bundled:
 `fonts-inter` and `fonts-jetbrains-mono`, falling back to Cantarell / Noto
 Sans / DejaVu Sans and Noto Sans Mono / DejaVu Sans Mono / Liberation Mono
 (`src/theme.rs`). The folder chooser uses the XDG desktop portal (`rfd`
@@ -189,7 +204,9 @@ and `create-done`, `ecc-*` plus `ecc-repaired`, `vdrives-*`, `tape-*` plus
 `settings-*` plus `settings-general`, `about-*`; `--only` takes a part of the name) at 1280x800 and 420x800, scale 1 and 2, to
 `DIR/NAME-WxH@Sx.png`. Demo data only: no device is opened and no file is
 written except the PNGs. `scripts/check.sh` renders one state as a smoke
-test.
+test; `scripts/ui-screenshots.sh TARGET_DIR|BINARY OUT_DIR [NAME]` runs
+the harness on a build or an installed binary (the release container test
+runs it on the installed package).
 
 ## Tests
 
