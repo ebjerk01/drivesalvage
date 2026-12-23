@@ -1,0 +1,18 @@
+[package]
+name = "drivesalvage-flux"
+description = "Floppy disk recovery from flux images (SCP, KryoFlux stream, HFE) and sector images (IMD, TD0): PLL, IBM MFM/FM and Amiga MFM decoding, multi-revolution voting, sector image plus mapfile (drivesalvage)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# MIT OR Apache-2.0; already used by the workspace: report types.
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -1,0 +1,519 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The state the Rust side fills for the pages of wave C (Burn, Error
+// correction, Virtual drives, Tape capture, Create image, Settings, About,
+// File backup; src/pages/) and the actions they answer. Each page keeps its
+// global in its own section.
+// Provenance: original code.
+
+import { CellState, Tone } from "theme.slint";
+import { Stat, LegendItem, TreeRow, LogLine } from "data.slint";
+import { ListRow, LogRow } from "components/pagekit.slint";
+import { PagePhase } from "pagestate.slint";
+import { CheckView, StepView } from "pagestate2.slint";
+
+// ==== burn (begin) ====
+export global BurnState {
+    // What and where: 0 an optical disc, 1 a USB stick or memory card.
+    in-out property <int> kind;
+    in-out property <[string]> targets;
+    in-out property <int> target: -1;
+    in-out property <string> targets-note;
+    in-out property <bool> loading;
+    in-out property <string> source;
+    in-out property <bool> source-dir;
+    // Options.
+    in-out property <bool> options-enabled: true;
+    in-out property <bool> simulate;
+    in-out property <bool> erase;
+    in-out property <bool> multisession;
+    in-out property <bool> verify: true;
+    in-out property <bool> unmount;
+    in-out property <[string]> speeds;
+    in-out property <int> speed;
+    // Write offset: 0 none, 1 the drive database, 2 manual.
+    in-out property <int> offset;
+    in-out property <int> offset-samples;
+    in-out property <string> offset-note;
+    // The dry run.
+    in-out property <bool> checking;
+    in-out property <bool> can-check;
+    in-out property <string> check-hint;
+    in-out property <bool> has-plan;
+    in-out property <string> plan-title;
+    in-out property <Tone> plan-tone;
+    in-out property <string> plan-target;
+    in-out property <[CheckView]> plan-rows;
+    // The identity to type, the Writing setting and the typed text.
+    in-out property <string> identity;
+    in-out property <bool> allowed;
+    in-out property <string> typed;
+    in-out property <bool> can-write;
+    in-out property <string> write-hint;
+    in-out property <string> write-label: "Write…";
+    // The write.
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <[LogLine]> events;
+    in-out property <bool> has-result;
+    callback set-kind(int);
+    callback select-target(int);
+    callback refresh();
+    callback choose-image();
+    callback choose-folder();
+    callback set-flag(string, bool);
+    callback set-speed(int);
+    callback set-offset(int);
+    callback set-offset-samples(int);
+    callback check();
+    callback set-typed(string);
+    callback write();
+    callback stop();
+    callback open-settings();
+}
+// ==== burn (end) ====
+
+// ==== ecc (begin) ====
+export global EccState {
+    // What to work on.
+    in-out property <string> image;
+    in-out property <string> ecc-text;
+    in-out property <bool> has-ecc;
+    in-out property <string> map-text;
+    in-out property <bool> has-map;
+    in-out property <string> project;
+    // The action and its options.
+    in-out property <[string]> actions;
+    in-out property <int> action;
+    in-out property <string> explain;
+    in-out property <[string]> levels;
+    in-out property <int> level;
+    in-out property <string> level-text;
+    in-out property <[string]> media;
+    in-out property <int> medium;
+    in-out property <string> output;
+    in-out property <bool> options-enabled: true;
+    in-out property <string> button: "Verify";
+    // The job.
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <bool> can-start;
+    in-out property <string> start-hint;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <[LogLine]> log;
+    in-out property <bool> has-result;
+    in-out property <string> details;
+    in-out property <bool> has-folder;
+    callback choose-image();
+    callback choose-ecc();
+    callback clear-ecc();
+    callback choose-map();
+    callback clear-map();
+    callback choose-project();
+    callback set-action(int);
+    callback set-level(int);
+    callback set-medium(int);
+    callback start();
+    callback stop();
+    callback open-folder();
+}// ==== ecc (end) ====
+
+// ==== vdrives (begin) ====
+export global VdrivesState {
+    // The service.
+    in-out property <bool> loaded;
+    in-out property <bool> daemon;
+    in-out property <string> daemon-text;
+    in-out property <bool> login;
+    in-out property <bool> login-available;
+    in-out property <string> login-text;
+    // The drives and data views.
+    in-out property <[ListRow]> drives;
+    in-out property <int> drive-current: -1;
+    in-out property <[ListRow]> views;
+    in-out property <int> view-current: -1;
+    in-out property <bool> drive-running;
+    in-out property <bool> tray-open;
+    in-out property <bool> view-mounted;
+    in-out property <string> drive-notes;
+    // What to add.
+    in-out property <string> image;
+    in-out property <bool> replay-damage;
+    in-out property <string> replay-text;
+    in-out property <bool> can-add;
+    in-out property <string> add-hint;
+    // The answer.
+    in-out property <bool> busy;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    callback choose-image();
+    callback choose-project();
+    callback set-replay-damage(bool);
+    callback choose-replay();
+    callback add();
+    callback data-mount();
+    callback select-drive(int);
+    callback select-view(int);
+    callback change-disc();
+    callback tray();
+    callback remove-drive();
+    callback open-view();
+    callback remove-view();
+    callback daemon-toggle();
+    callback set-login(bool);
+    callback refresh();
+}// ==== vdrives (end) ====
+
+// ==== tape (begin) ====
+export global TapeState {
+    // The camera.
+    in-out property <bool> asking;
+    in-out property <string> camera-title;
+    in-out property <string> camera-text;
+    in-out property <Tone> camera-tone;
+    in-out property <string> camera-word;
+    in-out property <bool> found;
+    in-out property <string> hints;
+    in-out property <string> fix;
+    in-out property <string> sim-note;
+    in-out property <string> tape-line;
+    in-out property <Tone> tape-tone;
+    in-out property <bool> can-control;
+    // The capture settings.
+    in-out property <bool> options-enabled: true;
+    in-out property <string> name;
+    in-out property <string> parent;
+    in-out property <string> target;
+    in-out property <bool> target-ok;
+    in-out property <[string]> starts;
+    in-out property <int> start;
+    in-out property <int> blank: 10;
+    in-out property <[string]> splits;
+    in-out property <int> split;
+    in-out property <bool> manual;
+    in-out property <bool> avi;
+    // The job.
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <bool> can-start;
+    in-out property <string> start-hint;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <[Stat]> stats;
+    in-out property <string> detail;
+    in-out property <[LogLine]> events;
+    in-out property <int> tab;
+    // The scenes and the project.
+    in-out property <[ListRow]> rows;
+    in-out property <int> row-total;
+    in-out property <int> row-current: -1;
+    in-out property <bool> has-project;
+    in-out property <string> project-line;
+    in-out property <string> project-folder;
+    // Afterwards: recovery and MP4 copies.
+    in-out property <int> passes: 3;
+    in-out property <bool> can-recover;
+    in-out property <string> recover-hint;
+    in-out property <string> recover-text;
+    in-out property <bool> can-convert;
+    in-out property <string> convert-hint;
+    in-out property <string> mp4-text;
+    in-out property <bool> has-mp4;
+    callback refresh();
+    callback control(int);
+    callback set-name(string);
+    callback choose-parent();
+    callback set-start(int);
+    callback set-blank(int);
+    callback set-split(int);
+    callback set-flag(string, bool);
+    callback set-passes(int);
+    callback capture();
+    callback stop();
+    callback open-project();
+    callback recover();
+    callback convert();
+    callback open-folder();
+    callback open-mp4();
+    callback open-scene();
+    callback rows-window(int, int);
+    callback select-row(int);
+}
+// ==== tape (end) ====
+
+// ==== create (begin) ====
+export global CreateState {
+    // What goes in, and where the image goes.
+    in-out property <string> folder;
+    in-out property <string> save-in;
+    in-out property <string> name;
+    in-out property <int> format;
+    in-out property <string> output;
+    in-out property <bool> taken;
+    // The file systems.
+    in-out property <string> volid;
+    in-out property <bool> joliet: true;
+    in-out property <bool> rock-ridge: true;
+    in-out property <int> level: 2;
+    in-out property <[string]> udfs;
+    in-out property <int> udf;
+    in-out property <bool> bridge;
+    // Boot and hybrid.
+    in-out property <string> bios;
+    in-out property <string> efi;
+    in-out property <[string]> hybrids;
+    in-out property <int> hybrid;
+    in-out property <string> date;
+    in-out property <bool> options-enabled: true;
+    // The preview.
+    in-out property <string> preview;
+    in-out property <Tone> preview-tone;
+    in-out property <bool> previewing;
+    // The job.
+    in-out property <bool> can-start;
+    in-out property <string> start-hint;
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <[LogLine]> events;
+    in-out property <string> made;
+    callback choose-folder();
+    callback choose-save-in();
+    callback set-name(string);
+    callback set-format(int);
+    callback set-flag(string, bool);
+    callback set-text(string, string);
+    callback set-choice(string, int);
+    callback choose-boot(bool);
+    callback clear-boot(bool);
+    callback start();
+    callback stop();
+    callback open-folder();
+    callback burn-it();
+}
+// ==== create (end) ====
+
+// ==== settings (begin) ====
+export global SettingsState {
+    // 0 general, 1 jobs, 2 alerts, 3 opt-in.
+    in-out property <int> tab;
+    in-out property <string> save-error;
+    // General.
+    in-out property <bool> notify;
+    in-out property <[string]> schemes;
+    in-out property <int> scheme;
+    in-out property <string> language-text;
+    // Jobs.
+    in-out property <string> backup-folder;
+    in-out property <int> passes: 3;
+    in-out property <bool> extract;
+    in-out property <bool> auto-eject;
+    in-out property <bool> ecc-after;
+    in-out property <[string]> redundancies;
+    in-out property <int> redundancy;
+    in-out property <string> redundancy-text;
+    in-out property <string> rescue-folder;
+    in-out property <int> wait-reconnect;
+    in-out property <int> read-timeout;
+    in-out property <string> audio-folder;
+    in-out property <bool> audio-flac;
+    in-out property <string> library-folder;
+    in-out property <int> archive-minutes;
+    in-out property <bool> archive-sound;
+    in-out property <bool> archive-names;
+    in-out property <bool> service-on;
+    in-out property <bool> service-busy;
+    in-out property <string> service-text;
+    in-out property <Tone> service-tone;
+    // Opt-in (all off by default).
+    in-out property <int> opt-ins-on;
+    in-out property <bool> preserve-subchannel;
+    in-out property <bool> preserve-timing;
+    in-out property <bool> allow-drive-state;
+    in-out property <string> read-speed;
+    in-out property <string> retry-speed;
+    in-out property <bool> set-retries;
+    in-out property <int> drive-retries;
+    in-out property <string> drive-state-errors;
+    in-out property <bool> allow-writing;
+    in-out property <string> helper-text;
+    // Alerts.
+    in-out property <bool> alerts-readable;
+    in-out property <bool> desktop;
+    in-out property <bool> ntfy;
+    in-out property <string> ntfy-server;
+    in-out property <string> ntfy-topic;
+    in-out property <bool> ntfy-token-set;
+    in-out property <bool> webhook;
+    in-out property <string> webhook-url;
+    in-out property <bool> webhook-token-set;
+    in-out property <bool> email;
+    in-out property <string> email-server;
+    in-out property <int> email-port: 587;
+    in-out property <[string]> securities;
+    in-out property <int> email-security;
+    in-out property <string> email-username;
+    in-out property <string> email-from;
+    in-out property <string> email-to;
+    in-out property <bool> smtp-password-set;
+    in-out property <bool> can-save-alerts;
+    in-out property <bool> can-test;
+    in-out property <bool> alerts-busy;
+    in-out property <string> alert-text;
+    in-out property <Tone> alert-tone;
+    callback set-flag(string, bool);
+    callback set-number(string, int);
+    callback set-text(string, string);
+    callback set-choice(string, int);
+    callback choose-folder(string);
+    callback clear-folder(string);
+    callback set-service(bool);
+    callback alert-edit(string, string);
+    callback secret-edit(string, string);
+    callback save-alerts();
+    callback test-alert();
+}
+// ==== settings (end) ====
+
+// ==== about (begin) ====
+export global AboutState {
+    in-out property <string> version;
+    in-out property <string> licence;
+    in-out property <string> homepage;
+    in-out property <string> summary;
+    in-out property <string> intro;
+    in-out property <[Stat]> overview;
+    in-out property <[ListRow]> crates;
+    in-out property <int> crate-total;
+    in-out property <int> crate-current: -1;
+    in-out property <string> query;
+    in-out property <string> licence-text;
+    in-out property <bool> bundling;
+    in-out property <bool> has-bundle;
+    in-out property <string> bundle-text;
+    in-out property <Tone> bundle-tone;
+    in-out property <int> tab;
+    callback crates-window(int, int);
+    callback select-crate(int);
+    callback set-query(string);
+    callback make-bundle();
+    callback open-bundle();
+    callback open-homepage();
+}
+// ==== about (end) ====
+
+// ==== fbackup (begin) ====
+export global FbackupState {
+    // The jobs.
+    in-out property <bool> loaded;
+    in-out property <[ListRow]> jobs;
+    in-out property <int> job-total;
+    in-out property <int> job-current: -1;
+    in-out property <string> jobs-note;
+    // The selected job.
+    in-out property <bool> has-job;
+    in-out property <string> job-name;
+    in-out property <string> health-word;
+    in-out property <Tone> health-tone;
+    in-out property <[Stat]> details;
+    in-out property <bool> schedule-on;
+    in-out property <bool> schedule-busy;
+    in-out property <string> schedule-text;
+    in-out property <bool> schedule-error;
+    // The job that runs.
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <string> op-title;
+    in-out property <bool> can-run;
+    in-out property <string> run-hint;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <[ListRow]> results;
+    in-out property <int> result-total;
+    in-out property <int> result-current: -1;
+    // 0 snapshots and restore, 1 check, 2 retention.
+    in-out property <int> tab;
+    // Snapshots and restore.
+    in-out property <[ListRow]> snapshots;
+    in-out property <int> snapshot-total;
+    in-out property <int> snapshot-current: -1;
+    in-out property <string> snapshots-note;
+    // The snapshots could not be read (snapshots-note says why).
+    in-out property <bool> snapshots-error;
+    in-out property <string> target;
+    in-out property <bool> can-restore;
+    in-out property <string> restore-hint;
+    in-out property <bool> has-restored;
+    // Check.
+    in-out property <bool> full;
+    in-out property <bool> repair;
+    in-out property <bool> can-check;
+    // Retention.
+    in-out property <int> keep-last;
+    in-out property <int> keep-daily;
+    in-out property <int> keep-weekly;
+    in-out property <int> keep-monthly;
+    in-out property <int> keep-yearly;
+    in-out property <string> policy-text;
+    in-out property <[ListRow]> decisions;
+    in-out property <int> decision-total;
+    in-out property <int> decision-current: -1;
+    in-out property <bool> can-dry-run;
+    in-out property <bool> can-prune;
+    in-out property <string> prune-hint;
+    // A new job.
+    in-out property <bool> new-open;
+    in-out property <string> new-name;
+    in-out property <string> new-repo;
+    in-out property <string> new-paths;
+    in-out property <bool> can-add;
+    in-out property <string> add-hint;
+    in-out property <bool> new-busy;
+    callback jobs-window(int, int);
+    callback select-job(int);
+    callback run();
+    callback stop();
+    callback refresh();
+    callback set-schedule(bool);
+    callback snapshots-window(int, int);
+    callback select-snapshot(int);
+    callback choose-target();
+    callback restore();
+    callback open-target();
+    callback set-full(bool);
+    callback set-repair(bool);
+    callback check();
+    callback set-keep(int, int);
+    callback dry-run();
+    callback prune();
+    callback results-window(int, int);
+    callback decisions-window(int, int);
+    callback open-new(bool);
+    callback set-new-name(string);
+    callback choose-new-repo();
+    callback add-new-paths();
+    callback clear-new-paths();
+    callback add-job();
+}
+// ==== fbackup (end) ====
+

@@ -35,3 +35,13 @@ pub mod files;
 pub mod images;
 pub mod rescue;
 pub mod salvage;
+// Wave C: Burn, Error correction, Virtual drives, Tape capture, Create
+// image, Settings, About, File backup.
+pub mod about;
+pub mod burn;
+pub mod create;
+pub mod ecc;
+pub mod fbackup;
+pub mod prefs;
+pub mod tape;
+pub mod vdrives;

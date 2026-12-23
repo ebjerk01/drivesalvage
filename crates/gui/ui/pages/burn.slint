@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Burn: write an image or a folder to a disc (a data disc, or an audio CD
+// from a CUE/BIN with audio tracks), or an image to a USB stick. The dry
+// run comes first and writes nothing; the write needs the Writing setting
+// (off by default), the identity typed exactly as the dry run shows it,
+// and one more question. On the left what, where and how; on the right
+// the dry run and the write. Narrow: one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Burn page.
+
+import { Theme, Tone } from "../theme.slint";
+import { PagePhase } from "../pagestate.slint";
+import { BurnState } from "../pagestate3.slint";
+import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel, Overline } from "../components/controls.slint";
+import { LogConsole } from "../components/logconsole.slint";
+import { CheckList } from "../components/checklist.slint";
+import { PageTitle, Banner, Segmented, Chooser } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component WherePanel inherits Panel {
+    title: "WHAT AND WHERE";
+    Segmented {
+        label: "Write to";
+        options: ["Disc", "USB stick"];
+        current <=> BurnState.kind;
+        enabled: BurnState.options-enabled;
+        chosen(i) => { BurnState.set-kind(i); }
+    }
+    VerticalLayout {
+        spacing: Theme.s1;
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Chooser {
+                horizontal-stretch: 1;
+                label: BurnState.kind == 0 ? "Drive" : "Stick or card";
+                options: BurnState.targets;
+                current <=> BurnState.target;
+                enabled: BurnState.options-enabled && BurnState.targets.length > 0;
+                chosen(i) => { BurnState.select-target(i); }
+            }
+            Button {
+                text: "Refresh";
+                compact: true;
+                enabled: !BurnState.loading && BurnState.options-enabled;
+                hint: "Look for drives and sticks again (F5)";
+                clicked => { BurnState.refresh(); }
+            }
+        }
+        if BurnState.targets-note != "": Small { text: BurnState.targets-note; color: Theme.text-faint; }
+    }
+    FilePicker {
+        label: BurnState.kind == 0 ? (BurnState.source-dir ? "Folder (mastered on the fly)" : "Image or folder") : "Image";
+        path: BurnState.source;
+        button-text: "Image…";
+        enabled: BurnState.options-enabled;
+        choose => { BurnState.choose-image(); }
+    }
+    if BurnState.kind == 0: HorizontalLayout {
+        spacing: Theme.s2;
+        Small {
+            text: "ISO, CUE/BIN (data or audio tracks: an audio CD) or CloneCD; or a folder";
+            font-size: Theme.t-caption;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        Button {
+            text: "Folder…";
+            compact: true;
+            enabled: BurnState.options-enabled;
+            hint: "Choose a folder to burn as a data disc";
+            clicked => { BurnState.choose-folder(); }
+        }
+    }
+}
+
+component OptionsPanel inherits Panel {
+    title: "OPTIONS";
+    if BurnState.kind == 0: Chooser {
+        label: "Speed";
+        options: BurnState.speeds;
+        current <=> BurnState.speed;
+        enabled: BurnState.options-enabled;
+        chosen(i) => { BurnState.set-speed(i); }
+    }
+    if BurnState.kind == 0: Toggle {
+        label: "Test write";
+        description: "The drive goes through the motions; nothing is recorded (CD-R/RW and DVD-R/RW)";
+        checked: BurnState.simulate;
+        enabled: BurnState.options-enabled;
+        toggled(v) => { BurnState.set-flag("simulate", v); }
+    }
+    if BurnState.kind == 0: Toggle {
+        label: "Erase a rewritable disc";
+        description: "Needed to blank or overwrite a CD-RW, DVD±RW or BD-RE that holds data";
+        checked: BurnState.erase;
+        enabled: BurnState.options-enabled;
+        toggled(v) => { BurnState.set-flag("erase", v); }
+    }
+    if BurnState.kind == 0: Toggle {
+        label: "Leave the disc appendable";
+        description: "Close the session but not the disc (multisession)";
+        checked: BurnState.multisession;
+        enabled: BurnState.options-enabled;
+        toggled(v) => { BurnState.set-flag("multisession", v); }
+    }
+    if BurnState.kind == 1: Toggle {
+        label: "Unmount the stick first";
+        description: "Its mounted partitions are unmounted after you confirm";
+        checked: BurnState.unmount;
+        enabled: BurnState.options-enabled;
+        toggled(v) => { BurnState.set-flag("unmount", v); }
+    }
+    Toggle {
+        label: "Read back and compare";
+        description: "Every block is compared with the source after writing";
+        checked: BurnState.verify;
+        enabled: BurnState.options-enabled;
+        toggled(v) => { BurnState.set-flag("verify", v); }
+    }
+    if BurnState.kind == 0: Overline { text: "WRITE OFFSET (AUDIO)"; }
+    if BurnState.kind == 0: Segmented {
+        label: "Write offset";
+        options: ["None", "Drive database", "Manual"];
+        current <=> BurnState.offset;
+        enabled: BurnState.options-enabled;
+        chosen(i) => { BurnState.set-offset(i); }
+    }
+    if BurnState.kind == 0 && BurnState.offset == 2: Stepper {
+        label: "Write offset (samples)";
+        description: "Negative: the drive writes audio early";
+        value: BurnState.offset-samples;
+        minimum: -5000;
+        maximum: 5000;
+        enabled: BurnState.options-enabled;
+        edited(v) => { BurnState.set-offset-samples(v); }
+    }
+    if BurnState.kind == 0: Small { text: BurnState.offset-note; font-size: Theme.t-caption; }
+}
+
+component BurnButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !BurnState.busy: Button {
+            text: BurnState.checking ? "Checking…" : "Dry run";
+            kind: BurnState.has-plan ? ButtonKind.secondary : ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: BurnState.can-check;
+            hint: BurnState.can-check ? "Ask the drive what would be written; nothing is written (Ctrl+Return)" : BurnState.check-hint;
+            clicked => { BurnState.check(); }
+        }
+        if !BurnState.busy: Button {
+            text: BurnState.write-label;
+            kind: ButtonKind.danger;
+            enabled: BurnState.can-write;
+            hint: BurnState.can-write ? "Write, after one more question" : BurnState.write-hint;
+            clicked => { BurnState.write(); }
+        }
+        if BurnState.busy: Button {
+            text: BurnState.phase == PagePhase.stopping ? "Stopping…" : "Stop writing";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: BurnState.phase == PagePhase.working;
+            hint: "Stop between writes; a stopped burn can leave the disc unusable";
+            clicked => { BurnState.stop(); }
+        }
+    }
+}
+
+component PlanPanel inherits Panel {
+    title: "DRY RUN";
+    note: BurnState.plan-target;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if BurnState.checking: Spinner { size: 14px; }
+            if !BurnState.checking: StatusLight { tone: BurnState.plan-tone; label: BurnState.plan-title; }
+        }
+        Text {
+            text: BurnState.plan-title;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: BurnState.plan-tone == Tone.neutral ? Theme.text-dim : Theme.tone-color(BurnState.plan-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+    }
+    if BurnState.plan-rows.length > 0: CheckList {
+        label: "Dry run";
+        rows: BurnState.plan-rows;
+    }
+    if BurnState.identity != "" && !BurnState.allowed: Banner {
+        tone: Tone.warn;
+        text: "Writing is off in Settings (“Allow burning discs and writing USB sticks”): this page only shows what would be written.";
+    }
+    if BurnState.identity != "" && !BurnState.allowed: HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Open Settings";
+            compact: true;
+            hint: "Turn Writing on in Settings";
+            clicked => { BurnState.open-settings(); }
+        }
+    }
+    if BurnState.identity != "" && BurnState.allowed: VerticalLayout {
+        spacing: Theme.s2;
+        Overline { text: "CONFIRM"; }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Small { text: "Identity to type:"; vertical-alignment: center; }
+            Text {
+                text: BurnState.identity;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+                font-family: Theme.font-mono;
+                font-size: Theme.t-body;
+                color: Theme.accent;
+                accessible-role: AccessibleRole.text;
+                accessible-label: "Identity to type: " + BurnState.identity;
+            }
+        }
+        Field {
+            label: "Type the identity shown above";
+            placeholder: BurnState.identity;
+            mono: true;
+            enabled: !BurnState.busy;
+            text <=> BurnState.typed;
+            edited(t) => { BurnState.set-typed(t); }
+            accepted(t) => { if BurnState.can-write { BurnState.write(); } }
+        }
+    }
+}
+
+component JobPanel inherits Panel {
+    title: "WRITE";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if BurnState.busy: Spinner { size: 14px; }
+            if !BurnState.busy: StatusLight { tone: BurnState.headline-tone; label: BurnState.word; }
+        }
+        Text {
+            text: BurnState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: BurnState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(BurnState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: BurnState.word; tone: BurnState.word-tone; } }
+    }
+    if BurnState.busy: ProgressBar { progress: BurnState.fraction; label: "Write progress"; height: 8px; }
+}
+
+component EventsPanel inherits Panel {
+    inner-padding: Theme.s3;
+    title: "EVENTS";
+    if BurnState.events.length == 0: Small {
+        vertical-stretch: 1;
+        text: "The write's phases show here: calibration, writing, closing and the read-back.";
+        color: Theme.text-faint;
+    }
+    if BurnState.events.length > 0: LogConsole { vertical-stretch: 1; min-height: 120px; label: "Write events"; lines: BurnState.events; }
+}
+
+export component BurnPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Burn";
+            subtitle: "Write an image or a folder to a disc, or an image to a USB stick. A dry run shows first what would be written and where; nothing is written unless Writing is on in Settings and you type the identity it shows.";
+            VerticalLayout { alignment: center; BurnButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 380px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    WherePanel { }
+                    OptionsPanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: Math.max(self.height, right.preferred-height);
+                    right := VerticalLayout {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: Math.max(self.preferred-height, parent.height);
+                        spacing: Theme.s3;
+                        PlanPanel { vertical-stretch: 0; }
+                        JobPanel { vertical-stretch: 0; }
+                        EventsPanel { vertical-stretch: 1; min-height: 160px; }
+                    }
+                }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Burn"; narrow: true; BurnButtons { } }
+            // A write under way or its result first.
+            if BurnState.busy || BurnState.has-result: JobPanel { }
+            WherePanel { }
+            OptionsPanel { }
+            PlanPanel { }
+            if !BurnState.busy && !BurnState.has-result: JobPanel { }
+            EventsPanel { height: 220px; }
+        }
+    }
+}

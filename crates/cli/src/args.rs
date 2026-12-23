@@ -61,6 +61,9 @@ USAGE:
                        [--include-damaged] [--force] [--json]
                        [--progress text|jsonl|none]
     drivesalvage raid examine|lvm|guess MEMBER... [--json]
+    drivesalvage floppy info|decode|map <INPUT> [-o OUT.img] [--map OUT.map]
+                       [--format NAME] [--json] (flux .scp/.hfe/KryoFlux,
+                       sector .imd/.td0; see drivesalvage floppy --help)
     drivesalvage raid assemble MEMBER... (-o OUT.img | --volume OUT.dsvol) [--layout SPEC] [--lv VG/LV]
     drivesalvage inspect <IMAGE> [--verify] [--json]
     drivesalvage hash <IMAGE> [--name NAME] [--dat-out FILE.dat] [--force]
@@ -290,6 +293,13 @@ COMMANDS:
                holes (mapfile), a `tape read` file or folder: per-file
                damage, resync after damage, bomb limits, safe extraction.
                See drivesalvage unpack --help and docs/UNPACK.md.
+    floppy info / decode / map
+               Floppy disks from flux captures (SuperCard Pro .scp,
+               KryoFlux stream folders, HxC .hfe) and sector images
+               (ImageDisk .imd, Teledisk .td0): PLL clock recovery, IBM
+               MFM/FM and Amiga MFM, multi-revolution voting with weak
+               sector report, a sector image plus mapfile for disk files.
+               See drivesalvage floppy --help and docs/FLOPPY.md.
     raid examine / assemble / lvm / guess
                Multi-disk volumes, read-only: Linux md RAID (superblocks 0.90
                and 1.x; linear, RAID 0/1/4/5/6/10) assembled from member images
@@ -1026,6 +1036,8 @@ pub enum Command {
     Backup(Vec<String>),
     /// `unpack ...`: arguments after `unpack`, parsed by `unpack::parse`.
     Unpack(Vec<String>),
+    /// `floppy ...`: arguments after `floppy`, parsed by `floppy::parse`.
+    Floppy(Vec<String>),
 }
 
 fn parse_kind(s: &str) -> Result<Interface, String> {
@@ -1084,6 +1096,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("zfs") => return Ok(Command::Zfs(args[1..].to_vec())),
         Some("backup") => return Ok(Command::Backup(args[1..].to_vec())),
         Some("unpack") => return Ok(Command::Unpack(args[1..].to_vec())),
+        Some("floppy") => return Ok(Command::Floppy(args[1..].to_vec())),
         Some(other) => return Err(format!("unknown command '{other}'")),
     };
     let mut device = None;

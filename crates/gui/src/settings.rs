@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The settings the new app uses, kept in the same file as the GTK app's
-//! (`$XDG_CONFIG_HOME/drivesalvage/settings.json`), so both share the backup
-//! folder and the backup options. Keys this app does not know are kept as
+//! (`$XDG_CONFIG_HOME/drivesalvage/settings.json`), so both share every
+//! setting (appcore's `settings::Settings`). Keys this app does not know are kept as
 //! they are when it saves.
 //!
 //! Provenance: original code; key names are those of the GTK app's settings
@@ -11,43 +11,30 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use drivesalvage_appcore::settings::Settings as CoreSettings;
 use serde_json::{json, Map, Value};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The shared settings (every key of appcore's [`CoreSettings`], so the
+/// Settings page can show and change each of them) and this app's own.
+/// Fields of the shared settings are reached through `Deref`
+/// (`settings.backup_folder`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Settings {
-    pub backup_folder: Option<PathBuf>,
-    pub passes: u32,
-    pub extract: bool,
-    pub auto_eject: bool,
+    pub core: CoreSettings,
     /// This app only: no spinner, pulse or animated map.
     pub reduced_motion: bool,
-    /// Audio CD: where rips go, and FLAC (else WAV).
-    pub audio_folder: Option<PathBuf>,
-    pub audio_flac: bool,
-    /// Disc library: the library folder, the time budget per disc in
-    /// minutes (0: none) and MusicBrainz names after archiving (online).
-    pub archive_library: Option<PathBuf>,
-    pub archive_minutes: u32,
-    pub archive_names: bool,
-    /// Disk rescue: where rescue job folders go (the GTK app's key).
-    pub rescue_folder: Option<PathBuf>,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            backup_folder: None,
-            passes: 3,
-            extract: true,
-            auto_eject: true,
-            reduced_motion: false,
-            audio_folder: None,
-            audio_flac: true,
-            archive_library: None,
-            archive_minutes: 20,
-            archive_names: false,
-            rescue_folder: None,
-        }
+impl std::ops::Deref for Settings {
+    type Target = CoreSettings;
+    fn deref(&self) -> &CoreSettings {
+        &self.core
+    }
+}
+
+impl std::ops::DerefMut for Settings {
+    fn deref_mut(&mut self) -> &mut CoreSettings {
+        &mut self.core
     }
 }
 
@@ -75,52 +62,56 @@ fn read(path: &Path) -> Map<String, Value> {
 }
 
 impl Settings {
-    /// From `path`; a missing or broken file gives the defaults.
+    /// From `path`; a missing or broken file gives the defaults, and a
+    /// value of the wrong kind gives that key's default (the others are
+    /// kept).
     pub fn load(path: &Path) -> Settings {
         let m = read(path);
-        let d = Settings::default();
-        let flag = |k: &str, def: bool| m.get(k).and_then(Value::as_bool).unwrap_or(def);
-        let folder = |k: &str| {
-            m.get(k)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
+        let d = CoreSettings::default();
+        let Ok(Value::Object(mut merged)) = serde_json::to_value(&d) else {
+            return Settings::default();
         };
+        for (k, v) in &m {
+            let Some(old) = merged.get(k).cloned() else {
+                continue;
+            };
+            merged.insert(k.clone(), v.clone());
+            if serde_json::from_value::<CoreSettings>(Value::Object(merged.clone())).is_err() {
+                merged.insert(k.clone(), old);
+            }
+        }
+        let mut core: CoreSettings =
+            serde_json::from_value(Value::Object(merged)).unwrap_or_default();
+        core.passes = core.passes.clamp(1, 99);
+        core.archive_minutes = core.archive_minutes.min(24 * 60);
+        for f in [
+            &mut core.backup_folder,
+            &mut core.rescue_folder,
+            &mut core.audio_folder,
+            &mut core.archive_library,
+        ] {
+            if f.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
+                *f = None;
+            }
+        }
         Settings {
-            backup_folder: folder("backup_folder"),
-            audio_folder: folder("audio_folder"),
-            audio_flac: flag("audio_flac", d.audio_flac),
-            archive_library: folder("archive_library"),
-            archive_minutes: m
-                .get("archive_minutes")
-                .and_then(Value::as_u64)
-                .map_or(d.archive_minutes, |v| v.min(24 * 60) as u32),
-            archive_names: flag("archive_names", d.archive_names),
-            passes: m
-                .get("passes")
-                .and_then(Value::as_u64)
-                .map_or(d.passes, |p| p.clamp(1, 99) as u32),
-            extract: flag("extract", d.extract),
-            auto_eject: flag("auto_eject", d.auto_eject),
-            reduced_motion: flag("gui_reduced_motion", d.reduced_motion),
-            rescue_folder: folder("rescue_folder"),
+            core,
+            reduced_motion: m
+                .get("gui_reduced_motion")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }
     }
 
     /// Save atomically, keeping the keys of the GTK app.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let mut m = read(path);
-        m.insert("backup_folder".into(), json!(self.backup_folder));
-        m.insert("passes".into(), json!(self.passes.clamp(1, 99)));
-        m.insert("extract".into(), json!(self.extract));
-        m.insert("auto_eject".into(), json!(self.auto_eject));
+        let mut core = self.core.clone();
+        core.passes = core.passes.clamp(1, 99);
+        if let Ok(Value::Object(c)) = serde_json::to_value(&core) {
+            m.extend(c);
+        }
         m.insert("gui_reduced_motion".into(), json!(self.reduced_motion));
-        m.insert("audio_folder".into(), json!(self.audio_folder));
-        m.insert("audio_flac".into(), json!(self.audio_flac));
-        m.insert("archive_library".into(), json!(self.archive_library));
-        m.insert("archive_minutes".into(), json!(self.archive_minutes));
-        m.insert("archive_names".into(), json!(self.archive_names));
-        m.insert("rescue_folder".into(), json!(self.rescue_folder));
         let dir = path.parent().ok_or("Invalid settings path")?;
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let tmp = path.with_extension("tmp");

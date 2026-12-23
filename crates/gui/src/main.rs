@@ -42,6 +42,23 @@ Environment:
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The Burn page runs a confirmed write as `<this program> burn|write-image
+    // ... --write --confirm ID --progress jsonl` (drivesalvage_appcore::burn):
+    // the command's own checks, confirmation and signal handling, in a
+    // process of its own, without a window.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("burn" | "write-image")
+    ) {
+        let done = drivesalvage::api::run(&args);
+        if !done.out.is_empty() {
+            println!("{}", done.out);
+        }
+        if !done.err.is_empty() {
+            eprintln!("{}", done.err);
+        }
+        return ExitCode::from(done.code);
+    }
     let mut demo = false;
     let mut gallery = false;
     let mut shots: Option<PathBuf> = None;

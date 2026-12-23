@@ -649,6 +649,19 @@ metadata, so a degraded array is not resynced or marked.
 - Metadata is parsed bounds-checked from bytes read into memory; hostile
   and random members are fuzz-tested (`md`, `lvm`, `guess`).
 
+## Floppy images (`floppy`)
+
+`floppy` reads files only: flux captures (SCP, KryoFlux stream files, HFE)
+and sector images (IMD, TD0) made by other tools. It sends nothing to any
+device and has no capture or write path; flux has to be captured with the
+capture device's own software. Inputs are parsed bounds-checked from
+memory with size caps (1 GiB SCP, 256 MiB HFE and stream files, 64 MiB
+IMD/TD0 and Teledisk decompression, 16 M flux transitions and 48 M cells
+per track, 64 MiB images) and are fuzz-tested. `floppy decode` creates the
+image and its mapfile new (`create_new`), replaces them only with
+`--force`, refuses an output that is the input and writes nothing when
+cancelled.
+
 ## Damaged archives (`unpack`)
 
 `unpack` only reads its input: an image or archive file opened read-only

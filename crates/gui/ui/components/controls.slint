@@ -113,7 +113,9 @@ export component Toggle {
     callback toggled(bool);
     property <bool> kb-focus;
 
-    min-height: Theme.control-height;
+    // Sized from the texts as laid out: the layout alone gives a wrapped
+    // description the height of one line, so it ran into the next row.
+    min-height: max(Theme.control-height, title.preferred-height + (root.description == "" ? 0px : desc.preferred-height) + 2 * Theme.s1);
     forward-focus: fs;
     accessible-role: switch;
     accessible-label: root.label;
@@ -136,14 +138,16 @@ export component Toggle {
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Text {
+            title := Text {
                 text: root.label;
                 font-family: Theme.font-sans;
                 font-size: Theme.t-body;
                 color: root.enabled ? Theme.text : Theme.text-dim;
                 wrap: word-wrap;
             }
-            if root.description != "": Text {
+            desc := Text {
+                max-height: root.description == "" ? 0px : 10000px;
+                visible: root.description != "";
                 text: root.description;
                 font-family: Theme.font-sans;
                 font-size: Theme.t-small;
@@ -206,7 +210,8 @@ export component Stepper {
     callback edited(int);
     property <bool> kb-focus;
 
-    min-height: Theme.control-height;
+    // As in Toggle: room for a wrapped description.
+    min-height: max(Theme.control-height, title.preferred-height + (root.description == "" ? 0px : desc.preferred-height));
     forward-focus: fs;
     accessible-role: spinbox;
     accessible-label: root.label;
@@ -233,13 +238,15 @@ export component Stepper {
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Text {
+            title := Text {
                 text: root.label;
                 font-family: Theme.font-sans;
                 font-size: Theme.t-body;
                 color: root.enabled ? Theme.text : Theme.text-dim;
             }
-            if root.description != "": Text {
+            desc := Text {
+                max-height: root.description == "" ? 0px : 10000px;
+                visible: root.description != "";
                 text: root.description;
                 font-family: Theme.font-sans;
                 font-size: Theme.t-small;
@@ -300,6 +307,8 @@ export component Field {
     in-out property <string> text;
     in property <bool> mono: false;
     in property <bool> enabled: true;
+    // Hide what is typed (passwords, tokens).
+    in property <bool> password: false;
     callback edited(string);
     callback accepted(string);
 
@@ -324,6 +333,7 @@ export component Field {
                 input := TextInput {
                     text <=> root.text;
                     enabled: root.enabled;
+                    input-type: root.password ? InputType.password : InputType.text;
                     vertical-alignment: center;
                     single-line: true;
                     font-family: root.mono ? Theme.font-mono : Theme.font-sans;

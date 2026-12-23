@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Create image: master a folder into an ISO 9660 / Joliet / Rock Ridge /
+// UDF image, optionally bootable (El Torito BIOS / UEFI with boot images
+// the user supplies) and hybrid, as ISO or BIN/CUE, with a fixed date for
+// reproducible output. A preview of the layout follows every change; the
+// image is always a new file. On the left what and how; on the right the
+// job and the preview. Narrow: one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Create image page.
+
+import { Theme, Tone } from "../theme.slint";
+import { PagePhase } from "../pagestate.slint";
+import { CreateState } from "../pagestate3.slint";
+import { Button, ButtonKind, Toggle, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel, Overline } from "../components/controls.slint";
+import { LogConsole } from "../components/logconsole.slint";
+import { ReportText } from "../components/checklist.slint";
+import { PageTitle, Banner, Segmented, Chooser } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component SourcePanel inherits Panel {
+    title: "FOLDER AND IMAGE";
+    FilePicker {
+        label: "Folder to put into the image";
+        path: CreateState.folder;
+        button-text: "Folder…";
+        enabled: CreateState.options-enabled;
+        choose => { CreateState.choose-folder(); }
+    }
+    FilePicker {
+        label: "Save the image in";
+        path: CreateState.save-in;
+        button-text: "Save in…";
+        enabled: CreateState.options-enabled;
+        choose => { CreateState.choose-save-in(); }
+    }
+    Field {
+        label: "Image name";
+        placeholder: "name, without .iso or .cue";
+        enabled: CreateState.options-enabled;
+        text <=> CreateState.name;
+        edited(t) => { CreateState.set-name(t); }
+    }
+    Segmented {
+        label: "Image format";
+        options: ["ISO", "BIN/CUE"];
+        current <=> CreateState.format;
+        enabled: CreateState.options-enabled;
+        chosen(i) => { CreateState.set-format(i); }
+    }
+    if CreateState.output != "": Small {
+        text: (CreateState.taken ? "Exists already, never overwritten: " : "New file: ") + CreateState.output;
+        font-size: Theme.t-caption;
+        color: CreateState.taken ? Theme.tone-color(Tone.bad) : Theme.text-faint;
+    }
+}
+
+component FsPanel inherits Panel {
+    title: "FILE SYSTEMS";
+    Field {
+        label: "Volume label";
+        placeholder: "up to 32 characters";
+        mono: true;
+        enabled: CreateState.options-enabled;
+        text <=> CreateState.volid;
+        edited(t) => { CreateState.set-text("volid", t); }
+    }
+    VerticalLayout {
+        spacing: Theme.s1;
+        Small { text: "ISO 9660 level"; }
+        Segmented {
+            label: "ISO 9660 level";
+            options: ["1 (8.3 names)", "2", "3 (large files)"];
+            current <=> CreateState.level;
+            enabled: CreateState.options-enabled;
+            chosen(i) => { CreateState.set-choice("level", i); }
+        }
+    }
+    Toggle {
+        label: "Joliet";
+        description: "Long names for Windows";
+        checked: CreateState.joliet;
+        enabled: CreateState.options-enabled;
+        toggled(v) => { CreateState.set-flag("joliet", v); }
+    }
+    Toggle {
+        label: "Rock Ridge";
+        description: "Long names, permissions and links for Linux and macOS";
+        checked: CreateState.rock-ridge;
+        enabled: CreateState.options-enabled;
+        toggled(v) => { CreateState.set-flag("rock-ridge", v); }
+    }
+    Chooser {
+        label: "UDF";
+        options: CreateState.udfs;
+        current <=> CreateState.udf;
+        enabled: CreateState.options-enabled;
+        chosen(i) => { CreateState.set-choice("udf", i); }
+    }
+    if CreateState.udf > 0: Toggle {
+        label: "UDF bridge";
+        description: "ISO 9660 and UDF side by side (DVD video players read UDF)";
+        checked: CreateState.bridge;
+        enabled: CreateState.options-enabled;
+        toggled(v) => { CreateState.set-flag("bridge", v); }
+    }
+}
+
+component BootRow {
+    in property <string> label;
+    in property <string> path;
+    in property <string> button-text;
+    callback choose();
+    callback clear();
+    HorizontalLayout {
+        spacing: Theme.s2;
+        FilePicker {
+            horizontal-stretch: 1;
+            label: root.label;
+            path: root.path;
+            placeholder: "none";
+            button-text: root.button-text;
+            enabled: CreateState.options-enabled;
+            choose => { root.choose(); }
+        }
+        if root.path != "": VerticalLayout {
+            alignment: end;
+            Button {
+                text: "Clear " + root.button-text;
+                compact: true;
+                enabled: CreateState.options-enabled;
+                hint: "Leave this boot image out";
+                clicked => { root.clear(); }
+            }
+        }
+    }
+}
+
+component BootPanel inherits Panel {
+    title: "BOOT AND DATE";
+    BootRow {
+        label: "BIOS boot image (El Torito)";
+        path: CreateState.bios;
+        button-text: "BIOS image…";
+        choose => { CreateState.choose-boot(false); }
+        clear => { CreateState.clear-boot(false); }
+    }
+    BootRow {
+        label: "UEFI boot image (FAT)";
+        path: CreateState.efi;
+        button-text: "UEFI image…";
+        choose => { CreateState.choose-boot(true); }
+        clear => { CreateState.clear-boot(true); }
+    }
+    VerticalLayout {
+        spacing: Theme.s1;
+        Small { text: "Hybrid (boots from a USB stick too)"; }
+        Segmented {
+            label: "Hybrid partition table";
+            options: CreateState.hybrids;
+            current <=> CreateState.hybrid;
+            enabled: CreateState.options-enabled;
+            chosen(i) => { CreateState.set-choice("hybrid", i); }
+        }
+    }
+    Field {
+        label: "Fixed date (reproducible image)";
+        placeholder: "2026-01-01T00:00:00Z, empty: now";
+        mono: true;
+        enabled: CreateState.options-enabled;
+        text <=> CreateState.date;
+        edited(t) => { CreateState.set-text("date", t); }
+    }
+}
+
+component CreateButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !CreateState.busy && CreateState.made != "": Button {
+            text: "Burn this image";
+            compact: true;
+            hint: "Open the Burn page with the new image";
+            clicked => { CreateState.burn-it(); }
+        }
+        if !CreateState.busy && CreateState.made != "": Button {
+            text: "Open folder";
+            compact: true;
+            hint: "Show the new image in the file manager";
+            clicked => { CreateState.open-folder(); }
+        }
+        if !CreateState.busy: Button {
+            text: "Create image";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: CreateState.can-start;
+            hint: CreateState.can-start ? "Write the image as a new file (Ctrl+Return)" : CreateState.start-hint;
+            clicked => { CreateState.start(); }
+        }
+        if CreateState.busy: Button {
+            text: CreateState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: CreateState.phase == PagePhase.working;
+            hint: "Stop; the unfinished image is removed";
+            clicked => { CreateState.stop(); }
+        }
+    }
+}
+
+component JobPanel inherits Panel {
+    title: "IMAGE";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if CreateState.busy: Spinner { size: 14px; }
+            if !CreateState.busy: StatusLight { tone: CreateState.headline-tone; label: CreateState.word; }
+        }
+        Text {
+            text: CreateState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: CreateState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(CreateState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: CreateState.word; tone: CreateState.word-tone; } }
+    }
+    if CreateState.busy: ProgressBar { progress: CreateState.fraction; label: "Image progress"; height: 8px; }
+    if CreateState.events.length > 0: LogConsole { height: 120px; label: "Image events"; lines: CreateState.events; }
+}
+
+component PreviewPanel inherits Panel {
+    title: "PREVIEW";
+    note: CreateState.previewing ? "reading the folder…" : "nothing is written";
+    if CreateState.preview-tone == Tone.bad: Banner { tone: Tone.bad; text: CreateState.preview; }
+    ReportText {
+        vertical-stretch: 1;
+        label: "Image layout preview";
+        text: CreateState.preview-tone == Tone.bad ? "" : CreateState.preview;
+        empty-text: CreateState.folder == "" ? "Choose a folder: its layout in the image shows here." : CreateState.preview-tone == Tone.bad ? "The layout shows here once the problem above is fixed." : "Reading the folder…";
+    }
+}
+
+export component CreatePage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Create image";
+            subtitle: "Put a folder into a disc image (ISO 9660 with Joliet, Rock Ridge and UDF), bootable if you like. The image is always a new file; the folder is only read.";
+            VerticalLayout { alignment: center; CreateButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 380px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    SourcePanel { }
+                    FsPanel { }
+                    BootPanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                JobPanel { vertical-stretch: 0; }
+                PreviewPanel { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Create image"; narrow: true; CreateButtons { } }
+            // A job under way or its result first.
+            if CreateState.busy || CreateState.phase != PagePhase.idle: JobPanel { }
+            SourcePanel { }
+            FsPanel { }
+            BootPanel { }
+            if !CreateState.busy && CreateState.phase == PagePhase.idle: JobPanel { }
+            PreviewPanel { height: 320px; }
+        }
+    }
+}

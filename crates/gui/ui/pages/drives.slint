@@ -67,6 +67,12 @@ component HeadPanel inherits Panel {
             hint: "Ask the device again (read-only identify and logs)";
             clicked => { DrivesState.again(); }
         }
+        Button {
+            text: "Diagnose…";
+            compact: true;
+            hint: "Diagnose this device on the Diagnose page (read-only)";
+            clicked => { DrivesState.diagnose(); }
+        }
     }
     if DrivesState.has-device: HorizontalLayout {
         spacing: Theme.s2;

@@ -21,6 +21,11 @@ pub mod pages;
 pub mod appcore_pages_b;
 pub mod demo_pages_b;
 pub mod pages_b;
+// The pages of wave C (Burn, Error correction, Virtual drives, Tape
+// capture, Create image, Settings, About, File backup).
+pub mod appcore_pages_c;
+pub mod demo_pages_c;
+pub mod pages_c;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -146,7 +151,7 @@ pub enum Event {
 
 /// The engine as the pages see it. Methods block; the app calls them on a
 /// worker thread.
-pub trait Backend: pages::Pages + pages_b::PagesB + Send + Sync {
+pub trait Backend: pages::Pages + pages_b::PagesB + pages_c::PagesC + Send + Sync {
     /// The optical drives (no device I/O).
     fn drives(&self) -> Vec<DriveInfo>;
     /// Ask the drive what disc it holds.

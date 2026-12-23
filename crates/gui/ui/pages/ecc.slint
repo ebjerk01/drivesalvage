@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Error correction: protect an image with error-correction data, verify
+// it, write a repaired copy, make an image with the data built in for
+// burning, or fill a backup project's unreadable sectors. Files only: no
+// device is opened and the image is never changed. Narrow: one scrolling
+// column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Error correction page.
+
+import { Theme, Tone } from "../theme.slint";
+import { PagePhase } from "../pagestate.slint";
+import { EccState } from "../pagestate3.slint";
+import { Button, ButtonKind, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel } from "../components/controls.slint";
+import { PageTitle, Segmented, Chooser } from "../components/pagekit.slint";
+import { LogConsole } from "../components/logconsole.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+// A line about an optional input, with its Choose and Clear buttons.
+component InputLine {
+    in property <string> label;
+    in property <string> text;
+    in property <bool> has;
+    in property <bool> enabled: true;
+    in property <string> choose-hint;
+    callback choose();
+    callback clear();
+    VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: root.label;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Small { text: root.text; font-size: Theme.t-caption; horizontal-stretch: 1; vertical-alignment: center; }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Choose…";
+                    compact: true;
+                    enabled: root.enabled;
+                    hint: root.choose-hint;
+                    clicked => { root.choose(); }
+                }
+            }
+            if root.has: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Clear";
+                    kind: ButtonKind.ghost;
+                    compact: true;
+                    enabled: root.enabled;
+                    hint: "Forget " + root.label;
+                    clicked => { root.clear(); }
+                }
+            }
+        }
+    }
+}
+
+component SetupPanel inherits Panel {
+    title: "IMAGE";
+    FilePicker {
+        label: "Image (ISO, BIN, IMG or a rescued disk image)";
+        path: EccState.image;
+        enabled: EccState.options-enabled;
+        choose => { EccState.choose-image(); }
+    }
+    InputLine {
+        label: "Error-correction data";
+        text: EccState.ecc-text;
+        has: EccState.has-ecc;
+        enabled: EccState.options-enabled;
+        choose-hint: "Choose an .ecc file made for this image";
+        choose => { EccState.choose-ecc(); }
+        clear => { EccState.clear-ecc(); }
+    }
+    InputLine {
+        label: "Map (optional)";
+        text: EccState.map-text;
+        has: EccState.has-map;
+        enabled: EccState.options-enabled;
+        choose-hint: "A rescue or backup map: its unread areas count as known damage";
+        choose => { EccState.choose-map(); }
+        clear => { EccState.clear-map(); }
+    }
+}
+
+component ActionPanel inherits Panel {
+    title: "ACTION";
+    Segmented {
+        label: "Action";
+        options: EccState.actions;
+        current <=> EccState.action;
+        enabled: EccState.options-enabled;
+        chosen(i) => { EccState.set-action(i); }
+    }
+    Small { text: EccState.explain; }
+    if EccState.action == 2: Chooser {
+        label: "Redundancy";
+        options: EccState.levels;
+        current <=> EccState.level;
+        enabled: EccState.options-enabled;
+        chosen(i) => { EccState.set-level(i); }
+    }
+    if EccState.action == 2: Small { text: EccState.level-text; font-size: Theme.t-caption; }
+    if EccState.action == 3: Chooser {
+        label: "Disc to burn";
+        options: EccState.media;
+        current <=> EccState.medium;
+        enabled: EccState.options-enabled;
+        chosen(i) => { EccState.set-medium(i); }
+    }
+    if EccState.action == 4: FilePicker {
+        label: "Backup project (the disc.dsr folder)";
+        path: EccState.project;
+        enabled: EccState.options-enabled;
+        choose => { EccState.choose-project(); }
+    }
+    if EccState.output != "": Small {
+        text: "Writes " + EccState.output;
+        font-size: Theme.t-caption;
+        font-family: Theme.font-mono;
+        color: Theme.text-faint;
+    }
+    if !EccState.can-start && EccState.start-hint != "" && !EccState.busy: Text {
+        text: EccState.start-hint;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.warn;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+component EccButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !EccState.busy: Button {
+            text: EccState.button;
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: EccState.can-start;
+            hint: EccState.can-start ? EccState.explain + " (Ctrl+Return)" : EccState.start-hint;
+            clicked => { EccState.start(); }
+        }
+        if EccState.busy: Button {
+            text: EccState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: EccState.phase == PagePhase.working;
+            hint: "Stop; nothing is changed and no partial file is kept";
+            clicked => { EccState.stop(); }
+        }
+    }
+}
+
+component JobPanel inherits Panel {
+    title: "RESULT";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if EccState.busy: Spinner { size: 14px; }
+            if !EccState.busy: StatusLight { tone: EccState.headline-tone; label: EccState.word; }
+        }
+        Text {
+            text: EccState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: EccState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(EccState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: EccState.word; tone: EccState.word-tone; } }
+    }
+    if EccState.busy: ProgressBar { progress: EccState.fraction; label: "Error correction progress"; height: 8px; }
+    if EccState.has-result: Text {
+        text: EccState.details;
+        wrap: word-wrap;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+        accessible-role: AccessibleRole.text;
+    }
+    if EccState.has-folder: HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Open folder";
+            hint: "Show the new file in the file manager";
+            clicked => { EccState.open-folder(); }
+        }
+    }
+}
+
+export component EccPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Error correction";
+            subtitle: "Protect an image against scratches and bit rot, check it, and repair it. Works on files only; the image is never changed.";
+            VerticalLayout { alignment: center; EccButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 380px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    SetupPanel { }
+                    ActionPanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                JobPanel { vertical-stretch: 0; }
+                Panel {
+                    title: "STEPS";
+                    inner-padding: Theme.s3;
+                    vertical-stretch: 1;
+                    LogConsole { lines: EccState.log; label: "Steps of the job"; min-height: 120px; vertical-stretch: 1; }
+                }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Error correction"; narrow: true; EccButtons { } }
+            SetupPanel { }
+            ActionPanel { }
+            JobPanel { }
+            Panel {
+                title: "STEPS";
+                inner-padding: Theme.s3;
+                LogConsole { lines: EccState.log; label: "Steps of the job"; height: 160px; }
+            }
+        }
+    }
+}

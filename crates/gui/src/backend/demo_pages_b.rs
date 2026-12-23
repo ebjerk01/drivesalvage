@@ -258,7 +258,7 @@ pub fn demo_scan(src: &Source) -> Scanned {
             "zfs",
             vec![(
                 t.dataset.clone().unwrap_or_else(|| "tank".into()),
-                format!("ZFS · txg {} · 6 files", t.txg.unwrap_or(48_213)),
+                format!("ZFS · txg {} · 6 files", demo_read_txg(t.txg)),
                 vec![
                     item("/projects", 0, State::Intact, false),
                     item("/projects/thesis.odt", 1_204_224, State::Intact, false),
@@ -270,7 +270,7 @@ pub fn demo_scan(src: &Source) -> Scanned {
                 ],
             )],
             "6 files: 5 intact, 1 damaged",
-            vec!["Pool tank read at txg 48213".to_string()],
+            vec![format!("Pool tank read at txg {}", demo_read_txg(t.txg))],
         ),
         Source::Android { .. } => (
             "android",
@@ -409,6 +409,12 @@ pub fn demo_scan(src: &Source) -> Scanned {
     }
 }
 
+/// The txg the made-up pool is read at: the one asked for, else the
+/// newest whose MOS reads (48212: the newest, 48213, does not).
+pub fn demo_read_txg(txg: Option<u64>) -> u64 {
+    txg.unwrap_or(48_212)
+}
+
 /// The made-up ZFS pool.
 pub fn demo_pool(txg: Option<u64>) -> PoolView {
     PoolView {
@@ -430,7 +436,7 @@ pub fn demo_pool(txg: Option<u64>) -> PoolView {
                 valid: true,
             },
         ],
-        active: Some(txg.unwrap_or(48_212)),
+        active: Some(demo_read_txg(txg)),
         datasets: vec![
             DatasetRow {
                 name: "tank".into(),
@@ -461,10 +467,14 @@ pub fn demo_pool(txg: Option<u64>) -> PoolView {
                 encrypted: true,
             },
         ],
-        notes: vec![
-            "The newest uberblock (txg 48213) does not lead to a readable MOS: read at 48212"
-                .into(),
-        ],
+        notes: if txg.is_none() {
+            vec![format!(
+                "The newest uberblock (txg 48213) does not lead to a readable MOS: read at {}",
+                demo_read_txg(None)
+            )]
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -642,11 +652,21 @@ pub fn demo_diagnosis(device: &Path) -> Result<Diagnosis, String> {
         firmware: vec![
             "Revision CC43 · no known problem for this revision in the drive database".into(),
         ],
-        next: failing.then(|| Next {
-            page: "rescue",
-            device: Some(device.to_owned()),
-            label: "Rescue This Disk…".into(),
-        }),
+        next: if failing {
+            Some(Next {
+                page: "rescue",
+                device: Some(device.to_owned()),
+                label: "Rescue This Disk…".into(),
+            })
+        } else if optical {
+            Some(Next {
+                page: "backup",
+                device: Some(device.to_owned()),
+                label: "Back Up the Disc…".into(),
+            })
+        } else {
+            None
+        },
         seed_data: true,
     })
 }

@@ -45,7 +45,6 @@ pub const STATES: &[(&str, Setup)] = &[
     ("backup-finished-damage", finished),
     ("backup-error-dialog", error_dialog),
     ("gallery", gallery),
-    ("placeholder-settings", placeholder),
     // The pages beyond Disc backup (src/pages/).
     ("worklog-idle", crate::pages::shots::worklog_idle),
     ("worklog-working", crate::pages::shots::worklog_working),
@@ -99,6 +98,73 @@ pub const STATES: &[(&str, Setup)] = &[
     ),
     ("diagnose-steps", crate::pages::shots_b::diagnose_steps),
     ("diagnose-error", crate::pages::shots_b::diagnose_error),
+    // Wave C (src/pages/shots_c.rs); each page in its own section.
+    // ==== burn (begin) ====
+    ("burn-idle", crate::pages::shots_c::burn_idle),
+    ("burn-plan", crate::pages::shots_c::burn_plan),
+    ("burn-confirm", crate::pages::shots_c::burn_confirm),
+    ("burn-audio", crate::pages::shots_c::burn_audio),
+    ("burn-usb", crate::pages::shots_c::burn_usb),
+    ("burn-working", crate::pages::shots_c::burn_working),
+    ("burn-problems", crate::pages::shots_c::burn_problems),
+    ("burn-error", crate::pages::shots_c::burn_error),
+    // ==== burn (end) ====
+    // ==== ecc (begin) ====
+    ("ecc-idle", crate::pages::shots_c::ecc_idle),
+    ("ecc-working", crate::pages::shots_c::ecc_working),
+    ("ecc-problems", crate::pages::shots_c::ecc_problems),
+    ("ecc-repaired", crate::pages::shots_c::ecc_repaired),
+    ("ecc-error", crate::pages::shots_c::ecc_error),
+    // ==== ecc (end) ====
+    // ==== vdrives (begin) ====
+    ("vdrives-idle", crate::pages::shots_c::vdrives_idle),
+    ("vdrives-working", crate::pages::shots_c::vdrives_working),
+    ("vdrives-problems", crate::pages::shots_c::vdrives_problems),
+    ("vdrives-error", crate::pages::shots_c::vdrives_error),
+    // ==== vdrives (end) ====
+    // ==== tape (begin) ====
+    ("tape-idle", crate::pages::shots_c::tape_idle),
+    ("tape-working", crate::pages::shots_c::tape_working),
+    ("tape-problems", crate::pages::shots_c::tape_problems),
+    ("tape-repair", crate::pages::shots_c::tape_repair),
+    ("tape-error", crate::pages::shots_c::tape_error),
+    ("tape-nocamera", crate::pages::shots_c::tape_nocamera),
+    ("tape-permission", crate::pages::shots_c::tape_permission),
+    // ==== tape (end) ====
+    // ==== create (begin) ====
+    ("create-idle", crate::pages::shots_c::create_idle),
+    ("create-empty", crate::pages::shots_c::create_empty),
+    ("create-working", crate::pages::shots_c::create_working),
+    ("create-problems", crate::pages::shots_c::create_problems),
+    ("create-done", crate::pages::shots_c::create_done),
+    ("create-error", crate::pages::shots_c::create_error),
+    // ==== create (end) ====
+    // ==== settings (begin) ====
+    ("settings-idle", crate::pages::shots_c::settings_idle),
+    ("settings-working", crate::pages::shots_c::settings_working),
+    (
+        "settings-problems",
+        crate::pages::shots_c::settings_problems,
+    ),
+    ("settings-error", crate::pages::shots_c::settings_error),
+    ("settings-general", crate::pages::shots_c::settings_general),
+    // ==== settings (end) ====
+    // ==== about (begin) ====
+    ("about-idle", crate::pages::shots_c::about_idle),
+    ("about-working", crate::pages::shots_c::about_working),
+    ("about-problems", crate::pages::shots_c::about_problems),
+    ("about-error", crate::pages::shots_c::about_error),
+    // ==== about (end) ====
+    // ==== fbackup (begin) ====
+    ("fbackup-idle", crate::pages::shots_c::fbackup_idle),
+    ("fbackup-working", crate::pages::shots_c::fbackup_working),
+    ("fbackup-problems", crate::pages::shots_c::fbackup_problems),
+    ("fbackup-error", crate::pages::shots_c::fbackup_error),
+    ("fbackup-restore", crate::pages::shots_c::fbackup_restore),
+    ("fbackup-check", crate::pages::shots_c::fbackup_check),
+    ("fbackup-prune", crate::pages::shots_c::fbackup_prune),
+    ("fbackup-new", crate::pages::shots_c::fbackup_new),
+    // ==== fbackup (end) ====
 ];
 
 /// A demo folder name (no real path of anyone's machine).
@@ -178,11 +244,6 @@ fn error_dialog(app: &App, ui: &AppWindow) {
 fn gallery(app: &App, ui: &AppWindow) {
     idle(app, ui);
     ui.global::<AppState>().set_page("gallery".into());
-}
-
-fn placeholder(app: &App, ui: &AppWindow) {
-    idle(app, ui);
-    ui.global::<AppState>().set_page("settings".into());
 }
 
 /// A platform whose windows are software-rendered buffers.

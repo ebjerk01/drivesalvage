@@ -342,7 +342,10 @@ impl Files {
             Mode::Zfs => (!self.members.is_empty()).then(|| {
                 Source::Zfs(ZfsTarget {
                     members: self.members.clone(),
-                    txg: self.txg,
+                    // "Newest that reads": the txg the pool was read at, so
+                    // the listing, its header and the pool panel name the
+                    // same one.
+                    txg: self.txg.or_else(|| self.pool_view().and_then(|p| p.active)),
                     dataset: self.dataset.clone(),
                     deleted: true,
                 })
@@ -973,6 +976,11 @@ mod tests {
         assert!(f.set_pool(&m, Ok(view)));
         assert_eq!(f.txg_options().len(), 3);
         assert!(f.txg_options()[0].contains("txg 90"));
+        // "Newest that reads" lists the txg the pool was read at.
+        match f.source() {
+            Some(Source::Zfs(t)) => assert_eq!(t.txg, Some(90)),
+            _ => panic!("not zfs"),
+        }
         assert!(f.set_txg(2));
         assert_eq!(f.txg, Some(80));
         assert_eq!(f.txg_index(), 2);

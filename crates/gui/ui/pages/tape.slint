@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Tape capture: a DV camcorder on FireWire. The camera's state (and what
+// to do when there is no FireWire card, no camera or no permission), the
+// tape and its transport buttons, the capture settings, the capture into
+// a new project folder with live timecode, scenes and damage, and
+// afterwards recovery of damaged frames and MP4 copies. Narrow: one
+// scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Tape capture page.
+
+import { Theme, Tone } from "../theme.slint";
+import { PagePhase } from "../pagestate.slint";
+import { TapeState } from "../pagestate3.slint";
+import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel, Overline } from "../components/controls.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { LogConsole } from "../components/logconsole.slint";
+import { ReportText } from "../components/checklist.slint";
+import { PageTitle, ListPane, PageTab, Chooser } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component CameraPanel inherits Panel {
+    title: "CAMERA";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 4px;
+            if TapeState.asking: Spinner { size: 12px; }
+            if !TapeState.asking: StatusLight { tone: TapeState.camera-tone; label: TapeState.camera-word; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: TapeState.camera-title;
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-body;
+                font-weight: 600;
+                color: Theme.text;
+                accessible-role: AccessibleRole.text;
+                accessible-live-region: polite;
+            }
+            if TapeState.camera-text != "": Small { text: TapeState.camera-text; accessible-role: AccessibleRole.text; }
+        }
+        VerticalLayout { alignment: start; Badge { text: TapeState.camera-word; tone: TapeState.camera-tone; } }
+    }
+    if TapeState.found: VerticalLayout {
+        spacing: Theme.s2;
+        Overline { text: "TAPE"; }
+        Text {
+            text: TapeState.tape-line;
+            wrap: word-wrap;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-small;
+            color: TapeState.tape-tone == Tone.neutral ? Theme.text : Theme.tone-color(TapeState.tape-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Button { text: "Rewind"; compact: true; horizontal-stretch: 1; enabled: TapeState.can-control; hint: "Rewind the tape"; clicked => { TapeState.control(0); } }
+            Button { text: "Play"; compact: true; horizontal-stretch: 1; enabled: TapeState.can-control; hint: "Play the tape"; clicked => { TapeState.control(1); } }
+            Button { text: "Pause"; compact: true; horizontal-stretch: 1; enabled: TapeState.can-control; hint: "Pause the tape"; clicked => { TapeState.control(2); } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Button { text: "Stop"; compact: true; horizontal-stretch: 1; enabled: TapeState.can-control; hint: "Stop the tape"; clicked => { TapeState.control(3); } }
+            Button { text: "Fast forward"; compact: true; horizontal-stretch: 2; enabled: TapeState.can-control; hint: "Wind the tape forward"; clicked => { TapeState.control(4); } }
+        }
+    }
+    if TapeState.hints != "": Small { text: TapeState.hints; font-size: Theme.t-caption; color: Theme.text-faint; }
+    if TapeState.fix != "": VerticalLayout {
+        spacing: Theme.s2;
+        Small { text: "Run these commands in a terminal (they ask for your password), then log out and in again:"; }
+        ReportText { height: 176px; label: "Commands that give this account the camera"; text: TapeState.fix; }
+    }
+    if TapeState.sim-note != "": Small { text: TapeState.sim-note; font-size: Theme.t-caption; color: Theme.text-faint; }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: TapeState.asking ? "Looking…" : "Look again";
+            compact: true;
+            enabled: !TapeState.asking && !TapeState.busy;
+            hint: "Look for a camera on the FireWire bus again (F5)";
+            clicked => { TapeState.refresh(); }
+        }
+    }
+}
+
+component CapturePanel inherits Panel {
+    title: "CAPTURE";
+    note: "a new folder per tape";
+    Field {
+        label: "Tape name";
+        placeholder: "tape01";
+        text <=> TapeState.name;
+        enabled: TapeState.options-enabled;
+        edited(t) => { TapeState.set-name(t); }
+    }
+    FilePicker {
+        label: "Save in";
+        path: TapeState.parent;
+        enabled: TapeState.options-enabled;
+        choose => { TapeState.choose-parent(); }
+    }
+    Small {
+        text: TapeState.target;
+        font-size: Theme.t-caption;
+        color: TapeState.target-ok ? Theme.text-faint : Theme.warn;
+        font-family: TapeState.target-ok ? Theme.font-mono : Theme.font-sans;
+    }
+    Chooser {
+        label: "Start";
+        options: TapeState.starts;
+        current <=> TapeState.start;
+        enabled: TapeState.options-enabled;
+        chosen(i) => { TapeState.set-start(i); }
+    }
+    Stepper {
+        label: "Stop after blank tape (seconds)";
+        description: "A blank stretch this long means the recordings have ended";
+        value: TapeState.blank;
+        minimum: 3;
+        maximum: 120;
+        enabled: TapeState.options-enabled;
+        edited(v) => { TapeState.set-blank(v); }
+    }
+    Chooser {
+        label: "New scene";
+        options: TapeState.splits;
+        current <=> TapeState.split;
+        enabled: TapeState.options-enabled;
+        chosen(i) => { TapeState.set-split(i); }
+    }
+    Toggle {
+        label: "Press PLAY on the camera myself";
+        description: "For cameras that refuse remote control: no tape commands are sent; Stop ends the capture";
+        checked: TapeState.manual;
+        enabled: TapeState.options-enabled;
+        toggled(v) => { TapeState.set-flag("manual", v); }
+    }
+    Toggle {
+        label: "Also save AVI files";
+        description: "For video editors that do not open .dv files; needs as much space again";
+        checked: TapeState.avi;
+        enabled: TapeState.options-enabled;
+        toggled(v) => { TapeState.set-flag("avi", v); }
+    }
+    if !TapeState.can-start && TapeState.start-hint != "" && !TapeState.busy: Text {
+        text: TapeState.start-hint;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: TapeState.found ? Theme.warn : Theme.text-dim;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+component CaptureButtons {
+    // Narrow windows: shorter labels and no shortcut hints so both fit.
+    in property <bool> narrow;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !TapeState.busy: Button {
+            text: root.narrow ? "Open…" : "Open project…";
+            hint: "Show a tape captured earlier";
+            clicked => { TapeState.open-project(); }
+        }
+        if !TapeState.busy: Button {
+            text: "Capture";
+            kind: ButtonKind.primary;
+            shortcut: root.narrow ? "" : "Ctrl+↵";
+            enabled: TapeState.can-start;
+            hint: TapeState.can-start ? "Play the tape and save every scene (Ctrl+Return)" : TapeState.start-hint;
+            clicked => { TapeState.capture(); }
+        }
+        if TapeState.busy: Button {
+            text: TapeState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
+            kind: ButtonKind.danger;
+            shortcut: root.narrow ? "" : "Ctrl+.";
+            enabled: TapeState.phase == PagePhase.working;
+            hint: "Stop; what was saved so far is kept";
+            clicked => { TapeState.stop(); }
+        }
+    }
+}
+
+component JobPanel inherits Panel {
+    in property <bool> narrow;
+    title: "STATUS";
+    note: TapeState.project-folder;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if TapeState.busy: Spinner { size: 14px; }
+            if !TapeState.busy: StatusLight { tone: TapeState.headline-tone; label: TapeState.word; }
+        }
+        Text {
+            text: TapeState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: TapeState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(TapeState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: TapeState.word; tone: TapeState.word-tone; } }
+    }
+    if TapeState.busy: ProgressBar { progress: TapeState.fraction; label: "Tape job progress"; height: 8px; }
+    if TapeState.stats.length > 0: StatGrid { stats: TapeState.stats; columns: root.narrow ? 2 : 3; }
+    if TapeState.detail != "": Small { text: TapeState.detail; }
+    if TapeState.has-project && !TapeState.busy: HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Open folder";
+            hint: "Show the project folder with the .dv files";
+            clicked => { TapeState.open-folder(); }
+        }
+        if TapeState.can-recover: Button {
+            text: "Recover damaged frames";
+            kind: ButtonKind.primary;
+            hint: "Play the damaged stretches again and keep the best copy of each frame";
+            clicked => { TapeState.recover(); }
+        }
+    }
+}
+
+component AfterView {
+    VerticalLayout {
+        spacing: Theme.s3;
+        Overline { text: "RECOVER DAMAGED FRAMES"; }
+        Small { text: TapeState.recover-text; }
+        Stepper {
+            label: "Recovery passes";
+            description: "How many times each damaged stretch is played again";
+            value: TapeState.passes;
+            minimum: 1;
+            maximum: 10;
+            enabled: !TapeState.busy;
+            edited(v) => { TapeState.set-passes(v); }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Recover";
+                enabled: TapeState.can-recover;
+                hint: TapeState.can-recover ? "Play the damaged stretches again (the camera needs this cassette)" : TapeState.recover-hint;
+                clicked => { TapeState.recover(); }
+            }
+        }
+        if !TapeState.can-recover && TapeState.recover-hint != "" && TapeState.has-project: Small { text: TapeState.recover-hint; font-size: Theme.t-caption; color: Theme.text-faint; }
+        Overline { text: "MP4 COPIES FOR WATCHING"; }
+        Small { text: TapeState.mp4-text; }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            Button {
+                text: "Make MP4 copies";
+                enabled: TapeState.can-convert;
+                hint: TapeState.can-convert ? "Convert every scene to MP4 (needs ffmpeg)" : TapeState.convert-hint;
+                clicked => { TapeState.convert(); }
+            }
+            if TapeState.has-mp4: Button {
+                text: "Open MP4 folder";
+                hint: "Show the MP4 copies";
+                clicked => { TapeState.open-mp4(); }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component DetailTabs inherits Panel {
+    inner-padding: Theme.s3;
+    HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        PageTab { text: "SCENES"; count: TapeState.row-total > 0 ? TapeState.row-total + "" : ""; active: TapeState.tab == 0; activate => { TapeState.tab = 0; } }
+        PageTab { text: "EVENTS"; count: TapeState.events.length > 0 ? TapeState.events.length + "" : ""; active: TapeState.tab == 1; activate => { TapeState.tab = 1; } }
+        PageTab { text: "REPAIR & COPIES"; active: TapeState.tab == 2; activate => { TapeState.tab = 2; } }
+    }
+    if TapeState.tab == 0: ListPane {
+        vertical-stretch: 1;
+        min-height: 180px;
+        label: "Scenes";
+        rows: TapeState.rows;
+        total: TapeState.row-total;
+        current <=> TapeState.row-current;
+        empty-text: TapeState.has-project ? "This tape has no scenes." : "During a capture each recording on the tape shows here as a scene, with its date, its length and any damaged frames.";
+        window(f, c) => { TapeState.rows-window(f, c); }
+        select(i) => { TapeState.select-row(i); }
+        activate(i) => { TapeState.open-scene(); }
+    }
+    if TapeState.tab == 0 && TapeState.row-total > 0 && !TapeState.busy: HorizontalLayout {
+        alignment: start;
+        Button { text: "Play scene"; hint: "Open the selected scene's .dv file (Return)"; clicked => { TapeState.open-scene(); } }
+    }
+    if TapeState.tab == 1: LogConsole { vertical-stretch: 1; min-height: 180px; label: "Tape events"; lines: TapeState.events; }
+    if TapeState.tab == 2: AfterView { vertical-stretch: 1; min-height: 180px; }
+}
+
+export component TapePage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Tape capture";
+            subtitle: "Copy a DV or Digital8 camcorder tape over FireWire, frame for frame, one file per scene. The tape is only played; nothing can record over it.";
+            VerticalLayout { alignment: center; CaptureButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 360px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    CameraPanel { }
+                    CapturePanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                JobPanel { vertical-stretch: 0; }
+                DetailTabs { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Tape capture"; narrow: true; CaptureButtons { narrow: true; } }
+            CameraPanel { }
+            JobPanel { narrow: true; }
+            CapturePanel { }
+            DetailTabs { height: 440px; }
+        }
+    }
+}

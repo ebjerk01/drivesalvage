@@ -21,6 +21,8 @@ drivesalvage-android = { path = "../android" }
 drivesalvage-zfs = { path = "../zfs" }
 # GPL-3.0-or-later (this workspace): damaged archive recovery (`unpack`).
 drivesalvage-unpack = { path = "../unpack" }
+# GPL-3.0-or-later (this workspace): floppy flux and sector images (floppy).
+drivesalvage-flux = { path = "../flux" }
 drivesalvage-formats = { path = "../formats" }
 drivesalvage-merge = { path = "../merge" }
 drivesalvage-dsr = { path = "../dsr" }

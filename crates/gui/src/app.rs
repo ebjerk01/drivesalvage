@@ -34,19 +34,21 @@ pub const PAGES: &[(&str, &str, &str, bool)] = &[
     ("backup", "Disc backup", "BACKUP", true),
     ("audio", "Audio CD", "", true),
     ("library", "Disc library", "", true),
+    ("fbackup", "File backup", "", true),
     ("rescue", "Disk rescue", "RESCUE", true),
     ("files", "Files", "", true),
     ("diagnose", "Diagnose", "", true),
     ("images", "Images", "IMAGES", true),
     ("salvage", "Salvage", "", true),
-    ("create", "Create image", "", false),
-    ("burn", "Burn", "", false),
-    ("ecc", "Error correction", "", false),
-    ("vdrives", "Virtual drives", "", false),
+    ("create", "Create image", "", true),
+    ("burn", "Burn", "", true),
+    ("ecc", "Error correction", "", true),
+    ("vdrives", "Virtual drives", "", true),
     ("drives", "Drives", "SYSTEM", true),
     ("worklog", "Work log", "", true),
-    ("tape", "Tape capture", "", false),
-    ("settings", "Settings", "", false),
+    ("tape", "Tape capture", "", true),
+    ("settings", "Settings", "", true),
+    ("about", "About", "", true),
 ];
 
 /// How the app behaves (the real app, the screenshot harness, tests).
@@ -906,6 +908,11 @@ impl App {
             self.worker.send(Command::Eject(d));
         }
         self.render();
+    }
+
+    /// A copy of the current settings (for tests).
+    pub fn settings(&self) -> Settings {
+        self.settings.borrow().clone()
     }
 
     pub(crate) fn save_settings(&self) {

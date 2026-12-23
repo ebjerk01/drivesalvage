@@ -25,6 +25,17 @@ pub mod salvage;
 pub mod shots;
 pub mod shots_b;
 pub mod worklog;
+// Wave C: Burn, Error correction, Virtual drives, Tape capture, Create
+// image, Settings, About, File backup.
+pub mod about;
+pub mod burn;
+pub mod create;
+pub mod ecc;
+pub mod fbackup;
+pub mod settings;
+pub mod shots_c;
+pub mod tape;
+pub mod vdrives;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,6 +109,14 @@ pub struct Pages {
     pub images: images::View,
     pub salvage: salvage::View,
     pub diagnose: diagnose::View,
+    pub burn: burn::View,
+    pub ecc: ecc::View,
+    pub vdrives: vdrives::View,
+    pub tape: tape::View,
+    pub create: create::View,
+    pub settings: settings::View,
+    pub about: about::View,
+    pub fbackup: fbackup::View,
     timer: slint::Timer,
 }
 
@@ -181,6 +200,14 @@ pub fn install(app: &std::rc::Rc<App>, ui: &crate::ui::AppWindow) {
     images::install(app, ui);
     salvage::install(app, ui);
     diagnose::install(app, ui);
+    burn::install(app, ui);
+    ecc::install(app, ui);
+    vdrives::install(app, ui);
+    tape::install(app, ui);
+    create::install(app, ui);
+    settings::install(app, ui);
+    about::install(app, ui);
+    fbackup::install(app, ui);
     if app.opts.probe {
         let weak = std::rc::Rc::downgrade(app);
         app.pages.timer.start(
@@ -212,6 +239,14 @@ pub fn shown(app: &App, id: &str) {
         "rescue" if !app.pages.rescue.state.borrow().loaded => rescue::load(app),
         "salvage" => salvage::shown(app),
         "diagnose" if !app.pages.diagnose.state.borrow().loaded => diagnose::load(app),
+        "burn" => burn::shown(app),
+        "ecc" => ecc::shown(app),
+        "vdrives" => vdrives::shown(app),
+        "tape" => tape::shown(app),
+        "create" => create::shown(app),
+        "settings" => settings::shown(app),
+        "about" => about::shown(app),
+        "fbackup" => fbackup::shown(app),
         _ => {}
     }
 }
@@ -236,6 +271,14 @@ pub fn start_job(app: &App) -> bool {
         "images" => images::start(app),
         "salvage" => salvage::start(app),
         "diagnose" => diagnose::run(app),
+        "burn" => burn::start(app),
+        "ecc" => ecc::start(app),
+        "vdrives" => vdrives::start(app),
+        "tape" => tape::start(app),
+        "create" => create::start(app),
+        "settings" => settings::start(app),
+        "about" => about::start(app),
+        "fbackup" => fbackup::start(app),
         "worklog" | "drives" => {}
         _ => return false,
     }
@@ -251,6 +294,14 @@ pub fn cancel_job(app: &App) -> bool {
         "files" => files::ask_stop(app),
         "images" => images::ask_stop(app),
         "salvage" => salvage::ask_stop(app),
+        "burn" => burn::ask_stop(app),
+        "ecc" => ecc::ask_stop(app),
+        "vdrives" => vdrives::ask_stop(app),
+        "tape" => tape::ask_stop(app),
+        "create" => create::ask_stop(app),
+        "settings" => settings::ask_stop(app),
+        "about" => about::ask_stop(app),
+        "fbackup" => fbackup::ask_stop(app),
         "worklog" | "drives" | "diagnose" => {}
         _ => return false,
     }
@@ -266,6 +317,14 @@ pub fn refresh(app: &App) -> bool {
         "drives" => drives::load(app),
         "rescue" => rescue::load(app),
         "diagnose" => diagnose::load(app),
+        "burn" => burn::refresh(app),
+        "ecc" => ecc::refresh(app),
+        "vdrives" => vdrives::refresh(app),
+        "tape" => tape::refresh(app),
+        "create" => create::refresh(app),
+        "settings" => settings::refresh(app),
+        "about" => about::refresh(app),
+        "fbackup" => fbackup::refresh(app),
         "files" | "images" | "salvage" => {}
         _ => return false,
     }
@@ -296,6 +355,14 @@ pub fn dialog_answer(app: &App, id: u32, confirmed: bool) {
         files::ASK_STOP => files::stop(app),
         images::ASK_STOP => images::stop(app),
         salvage::ASK_STOP => salvage::stop(app),
+        40..=49 => burn::answer(app, id),
+        50..=59 => ecc::answer(app, id),
+        60..=69 => vdrives::answer(app, id),
+        70..=79 => tape::answer(app, id),
+        80..=89 => create::answer(app, id),
+        90..=99 => settings::answer(app, id),
+        100..=109 => about::answer(app, id),
+        110..=119 => fbackup::answer(app, id),
         _ => {}
     }
 }

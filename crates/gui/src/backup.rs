@@ -114,6 +114,9 @@ pub struct Backup {
     /// Something asked the user's attention on this drive (a failed job).
     pub attention: bool,
     pub ejecting: bool,
+    /// A drive another page chose (Diagnose's next step): selected when
+    /// it is in the list.
+    pub prefer: Option<PathBuf>,
 }
 
 impl Backup {
@@ -136,6 +139,14 @@ impl Backup {
     pub fn set_drives(&mut self, list: Vec<DriveInfo>) {
         let current = self.selected_drive().map(|d| d.device.clone());
         self.drives = list;
+        if let Some(i) = self.preferred() {
+            self.prefer = None;
+            self.selected = Some(i);
+            self.disc = None;
+            self.misses = 0;
+            self.disc_message = "Checking the drive…".into();
+            return;
+        }
         self.selected = current
             .and_then(|c| self.drives.iter().position(|d| d.device == c))
             .or(if self.drives.is_empty() {
@@ -177,6 +188,33 @@ impl Backup {
     }
 
     /// Pick a drive; returns whether it changed.
+    fn preferred(&self) -> Option<usize> {
+        if self.phase.busy() {
+            return None;
+        }
+        let p = self.prefer.as_ref()?;
+        self.drives.iter().position(|d| &d.device == p)
+    }
+
+    /// Select the drive `device` (from another page). When it is not
+    /// listed yet it is selected as soon as it is; a running job keeps its
+    /// drive. Returns whether the selection changed (probe it then).
+    pub fn select_device(&mut self, device: &Path) -> bool {
+        if self.phase.busy() {
+            return false;
+        }
+        match self.drives.iter().position(|d| d.device == device) {
+            Some(i) => {
+                self.prefer = None;
+                self.select(i)
+            }
+            None => {
+                self.prefer = Some(device.to_owned());
+                false
+            }
+        }
+    }
+
     pub fn select(&mut self, i: usize) -> bool {
         if self.phase.busy() || i >= self.drives.len() || self.selected == Some(i) {
             return false;
@@ -669,6 +707,22 @@ mod tests {
         b.probed(Path::new("/dev/sr1"), Ok(demo_disc()));
         assert_eq!(b.start_blocker(), None);
         assert!(b.begin(JobKind::Retry, &mut job).is_err());
+    }
+
+    #[test]
+    fn another_page_chooses_the_drive() {
+        let mut b = Backup::new(Some("/backups".into()), 3, true, true);
+        // Not listed yet: chosen as soon as it is.
+        assert!(!b.select_device(Path::new("/dev/sr2")));
+        b.set_drives(demo_drives());
+        assert_eq!(b.selected_drive().unwrap().device, Path::new("/dev/sr2"));
+        assert!(b.prefer.is_none());
+        // A later list keeps it; choosing the listed other one selects it.
+        b.set_drives(demo_drives());
+        assert_eq!(b.selected, Some(1));
+        assert!(b.select_device(Path::new("/dev/sr1")));
+        assert_eq!(b.selected, Some(0));
+        assert!(!b.select_device(Path::new("/dev/sr1")));
     }
 
     #[test]

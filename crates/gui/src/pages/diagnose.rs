@@ -138,10 +138,15 @@ fn next(app: &App) {
     let Some((_, page, device)) = app.pages.diagnose.state.borrow().next() else {
         return;
     };
-    if page == "rescue" {
-        if let Some(d) = device {
-            super::rescue::select_node(app, d);
+    match (page, device) {
+        ("rescue", Some(d)) => super::rescue::select_node(app, d),
+        // Disc backup with the diagnosed drive chosen (probed at once).
+        ("backup", Some(d)) => {
+            app.backup.borrow_mut().select_device(&d);
+            app.probe();
+            app.render();
         }
+        _ => {}
     }
     kit_b::go(app, page);
 }

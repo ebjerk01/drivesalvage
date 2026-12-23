@@ -64,7 +64,22 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
             load(&app);
         }
     });
+    let w = Rc::downgrade(app);
+    s.on_diagnose(move || {
+        if let Some(app) = w.upgrade() {
+            diagnose(&app);
+        }
+    });
     render(app);
+}
+
+/// The selected device on the Diagnose page, diagnosed at once.
+pub fn diagnose(app: &App) {
+    let node = app.pages.drives.state.borrow().selected.clone();
+    if let Some(node) = node {
+        super::diagnose::diagnose_device(app, node);
+        super::kit_b::go(app, "diagnose");
+    }
 }
 
 /// List the devices again (sysfs only).

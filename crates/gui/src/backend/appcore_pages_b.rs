@@ -80,7 +80,7 @@ pub fn job_event(u: Update) -> Option<JobEvent> {
     })
 }
 
-fn feed(ev: &mut dyn FnMut(JobEvent)) -> impl FnMut(Update) + '_ {
+pub(crate) fn feed(ev: &mut dyn FnMut(JobEvent)) -> impl FnMut(Update) + '_ {
     move |u| {
         if let Some(e) = job_event(u) {
             ev(e)

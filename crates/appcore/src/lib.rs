@@ -17,6 +17,7 @@ pub mod clock;
 pub mod damage;
 pub mod devices;
 pub mod diagnose;
+pub mod diagnostics;
 pub mod diskfiles;
 pub mod disks;
 pub mod ecc;

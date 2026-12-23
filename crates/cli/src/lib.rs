@@ -34,6 +34,7 @@ pub mod dv;
 pub mod ecc;
 pub mod fbackup;
 mod files;
+pub mod floppy;
 mod image_run;
 pub mod imagetools;
 mod imaging;
@@ -234,6 +235,7 @@ pub fn main() -> ExitCode {
         Ok(Command::Zfs(a)) => zfs::run(&a).emit(),
         Ok(Command::Backup(a)) => fbackup::run(&a).emit(),
         Ok(Command::Unpack(a)) => unpack::run(&a).emit(),
+        Ok(Command::Floppy(a)) => floppy::run(&a).emit(),
         Err(msg) => {
             eprintln!("drivesalvage: {msg}\n\n{}", args::HELP);
             ExitCode::from(2)

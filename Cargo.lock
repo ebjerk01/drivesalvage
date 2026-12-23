@@ -1216,6 +1216,7 @@ dependencies = [
  "drivesalvage-ecc",
  "drivesalvage-fbackup",
  "drivesalvage-firewire",
+ "drivesalvage-flux",
  "drivesalvage-formats",
  "drivesalvage-image",
  "drivesalvage-loader",
@@ -1426,6 +1427,14 @@ dependencies = [
  "drivesalvage-core",
  "libc",
  "serde",
+]
+
+[[package]]
+name = "drivesalvage-flux"
+version = "1.0.0-rc2"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

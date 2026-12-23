@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Virtual drives: an image or a backup project in a virtual optical drive
+// that every program sees as a real one (DSTEST-style vhba drives run by
+// the vdrive service), its disc and tray, a data track's files without a
+// drive, and the service itself. Narrow: one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Virtual drives page.
+
+import { Theme, Tone } from "../theme.slint";
+import { VdrivesState } from "../pagestate3.slint";
+import { Button, ButtonKind, Toggle, FilePicker, Badge, StatusLight, Spinner, Panel } from "../components/controls.slint";
+import { PageTitle, ListPane } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component AddPanel inherits Panel {
+    title: "ADD";
+    FilePicker {
+        label: "Image or backup project";
+        path: VdrivesState.image;
+        enabled: !VdrivesState.busy;
+        choose => { VdrivesState.choose-image(); }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Backup project…";
+            compact: true;
+            kind: ButtonKind.ghost;
+            enabled: !VdrivesState.busy;
+            hint: "Choose a backup's disc.dsr folder instead of an image";
+            clicked => { VdrivesState.choose-project(); }
+        }
+    }
+    Toggle {
+        label: "Replay damage";
+        description: "The drive fails the sectors the backup could not read, as the damaged disc did (for testing other programs). Off: every sector reads.";
+        checked: VdrivesState.replay-damage;
+        enabled: !VdrivesState.busy;
+        toggled(v) => { VdrivesState.set-replay-damage(v); }
+    }
+    if VdrivesState.replay-damage: HorizontalLayout {
+        spacing: Theme.s2;
+        Small { text: "Damage: " + VdrivesState.replay-text; font-size: Theme.t-caption; horizontal-stretch: 1; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Map…";
+                compact: true;
+                enabled: !VdrivesState.busy;
+                hint: "Choose a map or sample store whose damage the drive replays";
+                clicked => { VdrivesState.choose-replay(); }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Open files";
+            enabled: VdrivesState.can-add;
+            hint: "Show the data track's files without a drive (read-only data mount)";
+            clicked => { VdrivesState.data-mount(); }
+        }
+    }
+    if !VdrivesState.can-add && VdrivesState.add-hint != "" && !VdrivesState.busy: Small {
+        text: VdrivesState.add-hint;
+        color: Theme.warn;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+component ServicePanel inherits Panel {
+    title: "SERVICE";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout { alignment: center; StatusLight { tone: VdrivesState.daemon ? Tone.good : Tone.unknown; active: VdrivesState.daemon; label: VdrivesState.daemon ? "Running" : "Not running"; } }
+        Small { text: VdrivesState.daemon-text; horizontal-stretch: 1; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: VdrivesState.daemon ? "Stop" : "Start";
+                compact: true;
+                enabled: !VdrivesState.busy && VdrivesState.loaded;
+                hint: VdrivesState.daemon ? "Stop the vdrive service: the drives leave the system and come back at its next start" : "Start the vdrive service: it brings back the drives of the last session";
+                clicked => { VdrivesState.daemon-toggle(); }
+            }
+        }
+    }
+    Toggle {
+        label: "Start at login";
+        description: VdrivesState.login-text;
+        checked: VdrivesState.login;
+        enabled: !VdrivesState.busy && VdrivesState.login-available;
+        toggled(v) => { VdrivesState.set-login(v); }
+    }
+}
+
+component VdButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "Refresh";
+            compact: true;
+            kind: ButtonKind.ghost;
+            enabled: !VdrivesState.busy;
+            hint: "Ask the service again (F5)";
+            clicked => { VdrivesState.refresh(); }
+        }
+        Button {
+            text: "Add drive";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: VdrivesState.can-add;
+            hint: VdrivesState.can-add ? "Put the image into a new virtual drive (Ctrl+Return)" : VdrivesState.add-hint;
+            clicked => { VdrivesState.add(); }
+        }
+    }
+}
+
+component StatusPanel inherits Panel {
+    title: "STATUS";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if VdrivesState.busy: Spinner { size: 14px; }
+            if !VdrivesState.busy: StatusLight { tone: VdrivesState.headline-tone; label: VdrivesState.word; }
+        }
+        Text {
+            text: VdrivesState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: VdrivesState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(VdrivesState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: VdrivesState.word; tone: VdrivesState.word-tone; } }
+    }
+}
+
+component DrivesPanel inherits Panel {
+    in property <length> list-h: 0px;
+    title: "VIRTUAL DRIVES";
+    inner-padding: Theme.s3;
+    ListPane {
+        vertical-stretch: 1;
+        min-height: root.list-h > 0 ? root.list-h : 110px;
+        label: "Virtual drives";
+        rows: VdrivesState.drives;
+        total: VdrivesState.drives.length;
+        current <=> VdrivesState.drive-current;
+        empty-text: "No virtual drives. Choose an image and add a drive.";
+        select(i) => { VdrivesState.select-drive(i); }
+        activate(i) => { VdrivesState.tray(); }
+    }
+    if VdrivesState.drive-notes != "": Small { text: VdrivesState.drive-notes; font-size: Theme.t-caption; }
+    if VdrivesState.drive-current >= 0: HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Change disc…";
+            enabled: !VdrivesState.busy && VdrivesState.drive-running;
+            hint: "Put another image into this drive";
+            clicked => { VdrivesState.change-disc(); }
+        }
+        Button {
+            text: VdrivesState.tray-open ? "Close tray" : "Eject";
+            enabled: !VdrivesState.busy && VdrivesState.drive-running;
+            hint: VdrivesState.tray-open ? "Close the tray with the same disc (Return)" : "Press the drive's eject button (Return)";
+            clicked => { VdrivesState.tray(); }
+        }
+        Button {
+            text: "Remove";
+            kind: ButtonKind.danger;
+            enabled: !VdrivesState.busy;
+            hint: "Remove the drive from the system (the image is not touched)";
+            clicked => { VdrivesState.remove-drive(); }
+        }
+    }
+}
+
+component ViewsPanel inherits Panel {
+    title: "OPENED FILES (DATA MOUNTS)";
+    inner-padding: Theme.s3;
+    ListPane {
+        vertical-stretch: 1;
+        min-height: 64px;
+        label: "Data views";
+        rows: VdrivesState.views;
+        total: VdrivesState.views.length;
+        current <=> VdrivesState.view-current;
+        empty-text: "None. Open files shows a data track's files without a drive.";
+        select(i) => { VdrivesState.select-view(i); }
+        activate(i) => { VdrivesState.open-view(); }
+    }
+    if VdrivesState.view-current >= 0: HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Show files";
+            enabled: VdrivesState.view-mounted;
+            hint: "Open the mounted files in the file manager (Return)";
+            clicked => { VdrivesState.open-view(); }
+        }
+        Button {
+            text: "Remove";
+            enabled: !VdrivesState.busy;
+            hint: "Unmount and remove the data view";
+            clicked => { VdrivesState.remove-view(); }
+        }
+    }
+}
+
+export component VdrivesPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Virtual drives";
+            subtitle: "Put an image or a backup into a virtual optical drive that every program sees as a real one, or open a data track's files without a drive.";
+            VerticalLayout { alignment: center; VdButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 380px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    AddPanel { }
+                    ServicePanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                StatusPanel { vertical-stretch: 0; }
+                DrivesPanel { vertical-stretch: 2; }
+                ViewsPanel { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Virtual drives"; narrow: true; VdButtons { } }
+            StatusPanel { }
+            DrivesPanel { list-h: 170px; }
+            ViewsPanel { height: 170px; }
+            AddPanel { }
+            ServicePanel { }
+        }
+    }
+}

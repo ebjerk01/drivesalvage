@@ -383,6 +383,8 @@ pub fn page(ctx: &Ctx) -> Page {
                     erase: erase.is_active(),
                     multisession: multi.is_active(),
                     verify: verify.is_active(),
+                    speed: None,
+                    write_offset: None,
                 }
             })
         }

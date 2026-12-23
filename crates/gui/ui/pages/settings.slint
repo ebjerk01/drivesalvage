@@ -1,0 +1,523 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Settings: every setting the app shares with the GTK app, in four tabs.
+// General (appearance, notifications, language), Jobs (Disc backup, Disk
+// rescue, Audio CD, Disc library and its background service), Alerts
+// (desktop, ntfy, webhook, e-mail; a test alert) and Opt-in (the grey
+// preservation options, drive state, writing, the drive-state helper):
+// everything under Opt-in is off by default and marked so. A change is
+// saved at once; alert fields are saved together with "Save alerts".
+// Narrow: one scrolling column.
+// Provenance: original design and code; the groups follow the GTK app's
+// Settings page.
+
+import { Theme, Tone } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { SettingsState } from "../pagestate3.slint";
+import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, Panel } from "../components/controls.slint";
+import { PageTitle, Banner, PageTab, Chooser } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+/// A folder setting: the chooser and, when set, "Use default".
+component FolderRow {
+    in property <string> label;
+    in property <string> key;
+    in property <string> path;
+    in property <string> placeholder: "Not chosen: asked for at the first job";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        FilePicker {
+            horizontal-stretch: 1;
+            label: root.label;
+            path: root.path;
+            placeholder: root.placeholder;
+            choose => { SettingsState.choose-folder(root.key); }
+        }
+        if root.path != "": VerticalLayout {
+            alignment: end;
+            Button {
+                text: "Clear";
+                kind: ButtonKind.ghost;
+                hint: "Forget " + root.label;
+                clicked => { SettingsState.clear-folder(root.key); }
+            }
+        }
+    }
+}
+
+/// "OFF BY DEFAULT" next to a panel's switches.
+component OptInNote {
+    in property <string> text;
+    in property <bool> on;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout { alignment: start; Badge { text: root.on ? "ON" : "OFF BY DEFAULT"; tone: root.on ? Tone.warn : Tone.neutral; } }
+        Small { text: root.text; horizontal-stretch: 1; }
+    }
+}
+
+// ---- General -------------------------------------------------------------
+
+component AppearancePanel inherits Panel {
+    title: "APPEARANCE";
+    Toggle {
+        label: "Reduce motion";
+        description: "Stop the spinner, the pulsing status lights and the live map's pulse";
+        checked: Theme.reduced-motion;
+        toggled(v) => { AppState.set-reduced-motion(v); }
+    }
+    Chooser {
+        label: "Colour scheme of the GTK app";
+        options: SettingsState.schemes;
+        current <=> SettingsState.scheme;
+        chosen(i) => { SettingsState.set-choice("scheme", i); }
+    }
+    Small { text: "This app is always dark; the scheme applies to drivesalvage-ui."; color: Theme.text-faint; }
+}
+
+component NotifyPanel inherits Panel {
+    title: "WHEN A JOB ENDS";
+    Toggle {
+        label: "Desktop notification";
+        description: "A notification with the result when a job ends";
+        checked: SettingsState.notify;
+        toggled(v) => { SettingsState.set-flag("notify", v); }
+    }
+    Small { text: "For alerts by ntfy, webhook or e-mail see the Alerts tab."; color: Theme.text-faint; }
+}
+
+component LanguagePanel inherits Panel {
+    title: "LANGUAGE";
+    Small { text: SettingsState.language-text; }
+}
+
+// ---- Jobs ----------------------------------------------------------------
+
+component BackupPanel inherits Panel {
+    title: "DISC BACKUP";
+    FolderRow { label: "Backup folder"; key: "backup_folder"; path: SettingsState.backup-folder; }
+    Stepper {
+        label: "Read passes";
+        description: "The first pass reads forward; the rest retry failed sectors one by one";
+        value: SettingsState.passes;
+        minimum: 1;
+        maximum: 99;
+        edited(v) => { SettingsState.set-number("passes", v); }
+    }
+    Toggle {
+        label: "Extract intact files";
+        description: "Copy every intact file out of the image after the backup";
+        checked: SettingsState.extract;
+        toggled(v) => { SettingsState.set-flag("extract", v); }
+    }
+    Toggle {
+        label: "Eject when finished";
+        description: "Only after a backup with every file intact";
+        checked: SettingsState.auto-eject;
+        toggled(v) => { SettingsState.set-flag("auto_eject", v); }
+    }
+    Toggle {
+        label: "Also create error-correction data";
+        description: "IMAGE.ecc next to the image of a backup in which every sector was read";
+        checked: SettingsState.ecc-after;
+        toggled(v) => { SettingsState.set-flag("ecc_after_backup", v); }
+    }
+    Chooser {
+        label: "Error-correction redundancy";
+        options: SettingsState.redundancies;
+        current <=> SettingsState.redundancy;
+        chosen(i) => { SettingsState.set-choice("ecc_redundancy", i); }
+    }
+    Small { text: SettingsState.redundancy-text; color: Theme.text-faint; }
+}
+
+component RescuePanel inherits Panel {
+    title: "DISK RESCUE";
+    FolderRow { label: "Rescue folder"; key: "rescue_folder"; path: SettingsState.rescue-folder; }
+    Stepper {
+        label: "Wait for a disconnected disk (s)";
+        description: "0: off. A USB disk that drops out is waited for this long; applies to new rescues";
+        value: SettingsState.wait-reconnect;
+        minimum: 0;
+        maximum: 3600;
+        edited(v) => { SettingsState.set-number("wait_reconnect", v); }
+    }
+    Stepper {
+        label: "Read timeout (s)";
+        description: "0: the kernel's default (30 s)";
+        value: SettingsState.read-timeout;
+        minimum: 0;
+        maximum: 600;
+        edited(v) => { SettingsState.set-number("read_timeout", v); }
+    }
+}
+
+component AudioPanel inherits Panel {
+    title: "AUDIO CD";
+    FolderRow { label: "Rip folder"; key: "audio_folder"; path: SettingsState.audio-folder; }
+    Toggle {
+        label: "FLAC";
+        description: "Off: WAV files";
+        checked: SettingsState.audio-flac;
+        toggled(v) => { SettingsState.set-flag("audio_flac", v); }
+    }
+}
+
+component LibraryPanel inherits Panel {
+    title: "DISC LIBRARY";
+    FolderRow { label: "Library folder"; key: "archive_library"; path: SettingsState.library-folder; placeholder: "Not chosen"; }
+    Stepper {
+        label: "Time per disc (min)";
+        description: "0: no limit. A disc that takes longer is set aside";
+        value: SettingsState.archive-minutes;
+        minimum: 0;
+        maximum: 1440;
+        edited(v) => { SettingsState.set-number("archive_minutes", v); }
+    }
+    Toggle {
+        label: "Sound when a disc is done";
+        description: "Played when the tray opens";
+        checked: SettingsState.archive-sound;
+        toggled(v) => { SettingsState.set-flag("archive_sound", v); }
+    }
+    Toggle {
+        label: "Name audio CDs from MusicBrainz";
+        description: "Online, after archiving. Off by default";
+        checked: SettingsState.archive-names;
+        toggled(v) => { SettingsState.set-flag("archive_names", v); }
+    }
+    Toggle {
+        label: "Background service";
+        description: "Archive discs into the library while the app is closed (a systemd user service)";
+        checked: SettingsState.service-on;
+        enabled: !SettingsState.service-busy;
+        toggled(v) => { SettingsState.set-service(v); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout { alignment: center; StatusLight { tone: SettingsState.service-tone; label: "Background service"; } }
+        Small {
+            horizontal-stretch: 1;
+            text: SettingsState.service-text;
+            color: SettingsState.service-tone == Tone.neutral ? Theme.text-dim : Theme.tone-color(SettingsState.service-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+    }
+}
+
+// ---- Alerts --------------------------------------------------------------
+
+component ChannelsPanel inherits Panel {
+    title: "DESKTOP AND NTFY";
+    Toggle {
+        label: "Desktop notifications";
+        description: "Shown on this computer";
+        checked: SettingsState.desktop;
+        enabled: SettingsState.alerts-readable;
+        toggled(v) => { SettingsState.alert-edit("desktop", v ? "on" : "off"); }
+    }
+    Toggle {
+        label: "ntfy";
+        description: "Push to a phone through an ntfy server";
+        checked: SettingsState.ntfy;
+        enabled: SettingsState.alerts-readable;
+        toggled(v) => { SettingsState.alert-edit("ntfy.enabled", v ? "true" : "false"); }
+    }
+    Field { label: "ntfy server"; text: SettingsState.ntfy-server; mono: true; enabled: SettingsState.alerts-readable; edited(t) => { SettingsState.alert-edit("ntfy.server", t); } }
+    Field { label: "ntfy topic"; text: SettingsState.ntfy-topic; mono: true; enabled: SettingsState.alerts-readable; edited(t) => { SettingsState.alert-edit("ntfy.topic", t); } }
+    Field {
+        label: "ntfy access token";
+        placeholder: SettingsState.ntfy-token-set ? "Saved (type to replace)" : "Not set";
+        password: true;
+        enabled: SettingsState.alerts-readable;
+        edited(t) => { SettingsState.secret-edit("ntfy-token", t); }
+    }
+}
+
+component WebhookPanel inherits Panel {
+    title: "WEBHOOK";
+    Toggle {
+        label: "Webhook";
+        description: "A JSON POST to an address of yours";
+        checked: SettingsState.webhook;
+        enabled: SettingsState.alerts-readable;
+        toggled(v) => { SettingsState.alert-edit("webhook.enabled", v ? "true" : "false"); }
+    }
+    Field { label: "Webhook address (URL)"; text: SettingsState.webhook-url; mono: true; enabled: SettingsState.alerts-readable; edited(t) => { SettingsState.alert-edit("webhook.url", t); } }
+    Field {
+        label: "Webhook token";
+        placeholder: SettingsState.webhook-token-set ? "Saved (type to replace)" : "Not set";
+        password: true;
+        enabled: SettingsState.alerts-readable;
+        edited(t) => { SettingsState.secret-edit("webhook-token", t); }
+    }
+}
+
+component EmailPanel inherits Panel {
+    title: "E-MAIL";
+    Toggle {
+        label: "E-mail";
+        description: "Through your mail server (SMTP)";
+        checked: SettingsState.email;
+        enabled: SettingsState.alerts-readable;
+        toggled(v) => { SettingsState.alert-edit("email.enabled", v ? "true" : "false"); }
+    }
+    Field { label: "Mail server"; text: SettingsState.email-server; mono: true; enabled: SettingsState.alerts-readable; edited(t) => { SettingsState.alert-edit("email.server", t); } }
+    Stepper {
+        label: "Port";
+        value: SettingsState.email-port;
+        minimum: 1;
+        maximum: 65535;
+        enabled: SettingsState.alerts-readable;
+        edited(v) => { SettingsState.alert-edit("email.port", "" + v); }
+    }
+    Chooser {
+        label: "Encryption";
+        options: SettingsState.securities;
+        current <=> SettingsState.email-security;
+        enabled: SettingsState.alerts-readable;
+        chosen(i) => { SettingsState.set-choice("email.security", i); }
+    }
+    Field { label: "Login name"; text: SettingsState.email-username; enabled: SettingsState.alerts-readable; edited(t) => { SettingsState.alert-edit("email.username", t); } }
+    Field {
+        label: "Password";
+        placeholder: SettingsState.smtp-password-set ? "Saved (type to replace)" : "Not set";
+        password: true;
+        enabled: SettingsState.alerts-readable;
+        edited(t) => { SettingsState.secret-edit("smtp-password", t); }
+    }
+    Field { label: "From"; text: SettingsState.email-from; enabled: SettingsState.alerts-readable; edited(t) => { SettingsState.alert-edit("email.from", t); } }
+    Field { label: "To (comma-separated)"; text: SettingsState.email-to; enabled: SettingsState.alerts-readable; edited(t) => { SettingsState.alert-edit("email.to", t); } }
+}
+
+component AlertActions inherits Panel {
+    title: "ALERTS";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Save alerts";
+            kind: ButtonKind.primary;
+            enabled: SettingsState.can-save-alerts;
+            hint: "Save the alert settings (a channel is switched on only with its fields filled in)";
+            clicked => { SettingsState.save-alerts(); }
+        }
+        Button {
+            text: "Send a test alert";
+            enabled: SettingsState.can-test;
+            hint: "Send a test alert through every channel that is on";
+            clicked => { SettingsState.test-alert(); }
+        }
+        if SettingsState.alerts-busy: VerticalLayout { alignment: center; Spinner { size: 14px; } }
+    }
+    Text {
+        text: SettingsState.alert-text;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: SettingsState.alert-tone == Tone.neutral ? Theme.text-dim : Theme.tone-color(SettingsState.alert-tone);
+        accessible-role: AccessibleRole.text;
+        accessible-live-region: polite;
+    }
+}
+
+// ---- Opt-in --------------------------------------------------------------
+
+component PreservePanel inherits Panel {
+    title: "PRESERVATION (GREY OPTIONS)";
+    OptInNote {
+        on: SettingsState.preserve-subchannel || SettingsState.preserve-timing;
+        text: "Keep data that only matters for copy-protection research. New backup projects only.";
+    }
+    Toggle {
+        label: "Keep subchannel data";
+        description: "Store the subchannel of every CD sector read";
+        checked: SettingsState.preserve-subchannel;
+        toggled(v) => { SettingsState.set-flag("preserve_subchannel", v); }
+    }
+    Toggle {
+        label: "Keep read timing";
+        description: "Store how long every read took";
+        checked: SettingsState.preserve-timing;
+        toggled(v) => { SettingsState.set-flag("preserve_timing", v); }
+    }
+}
+
+component DriveStatePanel inherits Panel {
+    title: "DRIVE SPEED AND RETRIES";
+    OptInNote {
+        on: SettingsState.allow-drive-state;
+        text: "Off: the drive's own settings are left alone. On: they are set for a read and restored at its end.";
+    }
+    Toggle {
+        label: "Change drive settings during a read";
+        description: "Read speed and the drive's retry count";
+        checked: SettingsState.allow-drive-state;
+        toggled(v) => { SettingsState.set-flag("allow_drive_state", v); }
+    }
+    Field {
+        label: "Read speed (max, min, 8x or kB/s; empty: unchanged)";
+        text: SettingsState.read-speed;
+        mono: true;
+        enabled: SettingsState.allow-drive-state;
+        edited(t) => { SettingsState.set-text("read_speed", t); }
+    }
+    Field {
+        label: "Retry speed (empty: the read speed)";
+        text: SettingsState.retry-speed;
+        mono: true;
+        enabled: SettingsState.allow-drive-state;
+        edited(t) => { SettingsState.set-text("retry_speed", t); }
+    }
+    Toggle {
+        label: "Set the drive's retry count";
+        checked: SettingsState.set-retries;
+        enabled: SettingsState.allow-drive-state;
+        toggled(v) => { SettingsState.set-flag("set_drive_retries", v); }
+    }
+    Stepper {
+        label: "Drive retries";
+        value: SettingsState.drive-retries;
+        minimum: 0;
+        maximum: 255;
+        enabled: SettingsState.allow-drive-state && SettingsState.set-retries;
+        edited(v) => { SettingsState.set-number("drive_retries", v); }
+    }
+    if SettingsState.drive-state-errors != "": Text {
+        text: SettingsState.drive-state-errors;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.bad;
+        accessible-role: AccessibleRole.text;
+        accessible-live-region: polite;
+    }
+}
+
+component WritingPanel inherits Panel {
+    title: "WRITING";
+    OptInNote {
+        on: SettingsState.allow-writing;
+        text: "Everything else in this app only reads. With this on, the Burn page can write discs and USB sticks; each write still needs a dry run and the typed identity of the drive and disc (or the stick).";
+    }
+    Toggle {
+        label: "Allow burning discs and writing USB sticks";
+        description: "Off: the Burn page only shows what would be written";
+        checked: SettingsState.allow-writing;
+        toggled(v) => { SettingsState.set-flag("allow_writing", v); }
+    }
+}
+
+component HelperPanel inherits Panel {
+    title: "DRIVE-STATE HELPER";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout { alignment: start; Badge { text: "NOT IN THIS VERSION"; tone: Tone.unknown; } }
+        Small { text: SettingsState.helper-text; horizontal-stretch: 1; }
+    }
+}
+
+component Tabs {
+    HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        accessible-role: tab-list;
+        accessible-label: "Settings groups";
+        PageTab { text: "GENERAL"; active: SettingsState.tab == 0; activate => { SettingsState.tab = 0; } }
+        PageTab { text: "JOBS"; active: SettingsState.tab == 1; activate => { SettingsState.tab = 1; } }
+        PageTab { text: "ALERTS"; active: SettingsState.tab == 2; activate => { SettingsState.tab = 2; } }
+        PageTab {
+            text: "OPT-IN";
+            count: SettingsState.opt-ins-on > 0 ? SettingsState.opt-ins-on + " on" : "";
+            active: SettingsState.tab == 3;
+            activate => { SettingsState.tab = 3; }
+        }
+    }
+}
+
+/// The current tab's panels: two columns when wide, one when narrow.
+component TabBody {
+    in property <bool> narrow;
+    if !root.narrow: HorizontalLayout {
+        spacing: Theme.s3;
+        alignment: start;
+        VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            horizontal-stretch: 1;
+            if SettingsState.tab == 0: AppearancePanel { }
+            if SettingsState.tab == 1: BackupPanel { }
+            if SettingsState.tab == 1: AudioPanel { }
+            if SettingsState.tab == 2: ChannelsPanel { }
+            if SettingsState.tab == 2: WebhookPanel { }
+            if SettingsState.tab == 3: PreservePanel { }
+            if SettingsState.tab == 3: WritingPanel { }
+            if SettingsState.tab == 3: HelperPanel { }
+        }
+        VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            horizontal-stretch: 1;
+            if SettingsState.tab == 0: NotifyPanel { }
+            if SettingsState.tab == 0: LanguagePanel { }
+            if SettingsState.tab == 1: RescuePanel { }
+            if SettingsState.tab == 1: LibraryPanel { }
+            if SettingsState.tab == 2: AlertActions { }
+            if SettingsState.tab == 2: EmailPanel { }
+            if SettingsState.tab == 3: DriveStatePanel { }
+        }
+    }
+    if root.narrow: VerticalLayout {
+        spacing: Theme.s3;
+        alignment: start;
+        if SettingsState.tab == 0: AppearancePanel { }
+        if SettingsState.tab == 0: NotifyPanel { }
+        if SettingsState.tab == 0: LanguagePanel { }
+        if SettingsState.tab == 1: BackupPanel { }
+        if SettingsState.tab == 1: RescuePanel { }
+        if SettingsState.tab == 1: AudioPanel { }
+        if SettingsState.tab == 1: LibraryPanel { }
+        if SettingsState.tab == 2: AlertActions { }
+        if SettingsState.tab == 2: ChannelsPanel { }
+        if SettingsState.tab == 2: WebhookPanel { }
+        if SettingsState.tab == 2: EmailPanel { }
+        if SettingsState.tab == 3: PreservePanel { }
+        if SettingsState.tab == 3: DriveStatePanel { }
+        if SettingsState.tab == 3: WritingPanel { }
+        if SettingsState.tab == 3: HelperPanel { }
+    }
+}
+
+export component SettingsPage {
+    in property <bool> narrow;
+    VerticalLayout {
+        padding: root.narrow ? Theme.s3 : Theme.s5;
+        padding-top: Theme.s4;
+        padding-bottom: 0;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Settings";
+            narrow: root.narrow;
+            subtitle: "Shared with the GTK app and the command line. A change is saved at once. Everything under Opt-in is off by default.";
+        }
+        Tabs { }
+        if SettingsState.save-error != "": Banner { text: SettingsState.save-error; tone: Tone.bad; }
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: body.preferred-height + Theme.s5;
+            body := TabBody {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                narrow: root.narrow;
+            }
+        }
+    }
+}

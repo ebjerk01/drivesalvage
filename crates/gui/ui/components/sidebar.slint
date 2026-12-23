@@ -92,6 +92,25 @@ export component Sidebar inherits Rectangle {
 
     public function focus-list() { fs.focus(); }
 
+    // Scroll the list so a row (its section title included) is in view:
+    // with every page live the list is taller than a 800 px window.
+    // The current page's row: revealed again when the list gets shorter
+    // (the drives below it fill in after the first layout).
+    property <length> current-top;
+    property <length> current-h;
+    function reveal-current(top: length, h: length) {
+        root.current-top = top;
+        root.current-h = h;
+        root.reveal(top, h);
+    }
+    function reveal(top: length, h: length) {
+        if top + flick.viewport-y < 0 {
+            flick.viewport-y = -top;
+        } else if top + h + flick.viewport-y > flick.height {
+            flick.viewport-y = flick.height - top - h;
+        }
+    }
+
     Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
     VerticalLayout {
         padding: Theme.s3;
@@ -99,12 +118,13 @@ export component Sidebar inherits Rectangle {
         spacing: Theme.s1;
         Brand { busy: root.busy; height: 24px; }
         Rectangle { height: Theme.s3; }
-        Flickable {
+        flick := Flickable {
             vertical-stretch: 1;
             content-height: list.preferred-height;
+            changed height => { if root.current-h > 0 { root.reveal(root.current-top, root.current-h); } }
             list := VerticalLayout {
                 spacing: 1px;
-                for item[i] in root.items: VerticalLayout {
+                for item[i] in root.items: row := VerticalLayout {
                     if item.section != "": HorizontalLayout {
                         padding-left: Theme.s3;
                         Overline {
@@ -118,6 +138,10 @@ export component Sidebar inherits Rectangle {
                         current: item.id == root.current;
                         focused-row: fs.has-focus && root.kb-focus && root.cursor == i;
                         activate => { root.cursor = i; root.navigate(item.id); }
+                        // init too: a change tracker starts with the first value.
+                        init => { if self.current { root.reveal-current(row.y, row.height); } }
+                        changed current => { if self.current { root.reveal-current(row.y, row.height); } }
+                        changed focused-row => { if self.focused-row { root.reveal(row.y, row.height); } }
                     }
                 }
             }

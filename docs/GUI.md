@@ -1,11 +1,11 @@
 # drivesalvage-gui: the Slint desktop app (preview)
 
 `crates/gui` builds `drivesalvage-gui`, a second desktop front end next to
-the GTK 4 app (`drivesalvage-ui`). It is a preview: Disc backup, Audio CD,
-Disc library, Disk rescue, Files, Diagnose, Images, Salvage, Drives and
-Work log are complete; every other page is listed
-in the sidebar with a "coming in the new UI" note. It is not part of the
-.deb package yet.
+the GTK 4 app (`drivesalvage-ui`). It is a preview: every page of the GTK app
+is complete (Disc backup, Audio CD, Disc library, Disk rescue, Files,
+Diagnose, Images, Salvage, Create image, Burn, Error correction, Virtual
+drives, Drives, Work log, Tape capture, Settings), plus File backup and
+About. It is not part of the .deb package yet.
 
 The app logic is shared with the GTK app through `crates/appcore`: the
 Disc backup page drives appcore's drive worker (`appcore::backup`), so a
@@ -27,15 +27,27 @@ the Slint UI, the page state machines and a thin adapter.
 | Diagnose | a drive or disk, or saved identify / log / smartctl reports (`appcore::diagnose`): state, findings, what is still recoverable, next steps with their command lines, what not to do, firmware notes, the whole report as selectable text, and the next step's page with the device chosen |
 | Images | open a disc image (`appcore::images`): layout, map, files with intact / damaged / lost and a filter (`appcore::damage`); extract intact or all files, convert (with header repair), verify, hashes, a DAT check, a redumper import; new files always get new names; "Salvage partial files" hands the image to Salvage |
 | Salvage | partial-file salvage of an image with its map (`appcore::salvage`): every damaged file decoded as far as it goes, with previews and shortened copies, optionally the intact files and a PhotoRec carve |
+| File backup | saved backup jobs (`appcore::filebackup` over `drivesalvage-fbackup`) with their health (ok, partial, failed, stopped, missed, never, running); Run now with progress and a verdict; the snapshots of the selected job; restore into a new or empty folder (damaged files named); check (quick or full) with repair; retention: dry run first (keep/remove per snapshot with the reason), then prune after a question; the schedule switch (a systemd user timer, off by default); a new job |
+| Create image | a folder mastered into an ISO 9660 / Joliet / Rock Ridge / UDF image (`appcore::images`, `drivesalvage-master`): level, UDF version and bridge, El Torito BIOS/UEFI boot images you supply, hybrid MBR/GPT, a fixed date, ISO or BIN/CUE; a live preview of the layout; an existing file is never overwritten; "Burn this image" |
+| Burn | an image, a folder or an audio CD (CUE/BIN with audio tracks) to a disc, or an image to a USB stick (`appcore::burn`): the dry run first (drive and medium checks, the plan, whether the disc must be erased), speed, test write (simulation), erase, multisession, read back and compare, write offset from the drive database or a number; the write needs Writing on in Settings, the identity typed exactly and a question; progress, stop (asks first), the verify verdict. Tests use the demo backend only |
+| Error correction | ECC files for images (`appcore::ecc`): verify, repair to a new file (the image is never changed), protect (create `IMAGE.ecc`, low / normal / high), augment for a disc, repair a recovery project; live steps, stop (asks first), verdict and details. Folders are not supported by the ECC format |
+| Virtual drives | the vdrive daemon's drives and data views (`appcore::vdrives`): add an image or project (replaying damage off by default), change disc, eject or close, remove (asks first); open a data track's files; start and stop the service, start at login; errors in plain words |
+| Tape capture | a DV camcorder over FireWire (`appcore::tape`): the camera's state (no FireWire card, no camera, no access with the udev fix, connected, simulated), tape status and transport, capture settings, live capture with scenes, stop (asks first), recover damaged frames, MP4 copies, open an earlier project; `DRIVESALVAGE_UI_DV_SIM` uses the simulator |
+| Settings | every setting shared with the GTK app (`appcore::settings`), saved at once, in four tabs: General (reduce motion, the GTK app's colour scheme, notifications, the language slot), Jobs (Disc backup, Disk rescue, Audio CD, Disc library and its background service), Alerts (desktop, ntfy, webhook, e-mail, passwords and tokens kept in the secrets file; save and a test alert, `appcore::alerts`), Opt-in (the grey preservation options, drive speed and retries, writing, the drive-state helper slot): each marked "off by default" |
+| About | version, licence (GPL-3.0-or-later; Slint under GPL-3.0), the project page, every third-party crate with its licence text (from `THIRD-PARTY-LICENSES.md`, searchable), and a diagnostics bundle: a new folder of plain-text facts (version and system, settings with secret-looking keys blanked, which alert channels are on, the drives, the last jobs; `appcore::diagnostics`) |
 
 Each page has a toolkit-free state machine (`src/audio.rs`,
 `src/library.rs`, `src/drives.rs`, `src/worklog.rs`, `src/rescue.rs`,
-`src/files.rs`, `src/diagnose.rs`, `src/images.rs`, `src/salvage.rs`) and
+`src/files.rs`, `src/diagnose.rs`, `src/images.rs`, `src/salvage.rs`,
+`src/burn.rs`, `src/create.rs`, `src/ecc.rs`, `src/vdrives.rs`,
+`src/tape.rs`, `src/fbackup.rs`, `src/prefs.rs`, `src/about.rs`) and
 glue in `src/pages/` that fills its Slint global (`ui/pagestate.slint`,
-`ui/pagestate2.slint`). Engine work runs on worker threads behind the
-`backend::pages::Pages` and `backend::pages_b::PagesB` traits (real:
-`appcore_pages.rs`, `appcore_pages_b.rs`; demo: `demo_pages.rs`,
-`demo_audio.rs`, `demo_library.rs`, `demo_pages_b.rs`); results come back
+`ui/pagestate2.slint`, `ui/pagestate3.slint`). Engine work runs on worker
+threads behind the `backend::pages::Pages`, `backend::pages_b::PagesB` and
+`backend::pages_c::PagesC` traits (real: `appcore_pages.rs`,
+`appcore_pages_b.rs`, `appcore_pages_c.rs`; demo: `demo_pages.rs`,
+`demo_audio.rs`, `demo_library.rs`, `demo_pages_b.rs`,
+`demo_pages_c.rs`); results come back
 through a mailbox drained on the UI thread, job events in batches of at
 most ~12 a second (`src/pages/kit_b.rs`). Ctrl+Return starts and Ctrl+.
 stops the page's job (a running job asks first), F5 reads the page's data
@@ -74,10 +86,11 @@ The backend refuses a probe, read or eject of any device outside that list.
 | --- | --- |
 | `ui/theme.slint` | the design tokens (global `Theme`) |
 | `ui/components/` | the components (below) |
-| `ui/pages/` | Disc backup, Audio CD, Disc library, Drives, Work log, the component gallery, placeholders |
+| `ui/pages/` | one file per page, the component gallery |
 | `ui/state.slint` | the globals the Rust side fills (`AppState`, `BackupState`, `GalleryState`) |
 | `ui/pagestate.slint` | the other pages' globals (`AudioState`, `LibraryState`, `DrivesState`, `WorklogState`) |
 | `ui/pagestate2.slint` | Disk rescue, Files, Images, Salvage and Diagnose (`RescueState`, `FilesState`, `ImagesState`, `SalvageState`, `DiagnoseState`) |
+| `ui/pagestate3.slint` | Burn, Error correction, Virtual drives, Tape capture, Create image, Settings, About, File backup (`BurnState` … `FbackupState`) |
 | `src/pages/` | the other pages' glue, the mailbox, their screenshot states |
 | `src/app.rs` | wires the window to the state machine and the worker |
 | `src/backup.rs` | the Disc backup state machine (no toolkit) |
@@ -147,14 +160,19 @@ results are live regions.
 
 renders, with Slint's software renderer and no window or display, the
 states `backup-idle`, `backup-reading`, `backup-cancel-confirm`,
-`backup-finished-damage`, `backup-error-dialog`, `gallery`,
-`placeholder-settings`, and for each other page `-idle`, `-working`,
+`backup-finished-damage`, `backup-error-dialog`, `gallery`, and for each
+other page `-idle`, `-working`,
 `-problems` and `-error` (`worklog-*`, `drives-*`, `audio-*` plus
 `audio-map` and `audio-result`, `library-*` plus `library-catalogue`,
 `library-reports`, `library-check` and `library-checking`, `rescue-*` plus
 `rescue-summary`, `files-*` plus `files-zfs` and `files-android`,
 `images-*` plus `images-map` and `images-report`, `salvage-*`,
-`diagnose-*` plus `diagnose-steps`; `--only` takes a part of the name) at 1280x800 and 420x800, scale 1 and 2, to
+`diagnose-*` plus `diagnose-steps`, `burn-*` plus `burn-plan`,
+`burn-confirm`, `burn-audio` and `burn-usb`, `create-*` plus `create-empty`
+and `create-done`, `ecc-*` plus `ecc-repaired`, `vdrives-*`, `tape-*` plus
+`tape-repair`, `tape-nocamera` and `tape-permission`, `fbackup-*` plus
+`fbackup-restore`, `fbackup-check`, `fbackup-prune` and `fbackup-new`,
+`settings-*` plus `settings-general`, `about-*`; `--only` takes a part of the name) at 1280x800 and 420x800, scale 1 and 2, to
 `DIR/NAME-WxH@Sx.png`. Demo data only: no device is opened and no file is
 written except the PNGs. `scripts/check.sh` renders one state as a smoke
 test.
@@ -174,7 +192,14 @@ test.
   first), Files (image, ZFS pool with txg rewind and an encrypted dataset,
   Android, `.dsvol`; tree, search, copy), Images (filter, extract, verify,
   a missing image), Salvage (handed over from Images) and Diagnose (on to
-  Disk rescue with the disk chosen; a drive that does not answer).
+  Disk rescue with the disk chosen; a drive that does not answer);
+  `tests/pages_c.rs` covers Burn (the dry run, the Writing and identity
+  gates, a demo write, USB), Create image (never overwrites, on to Burn),
+  Error correction, Virtual drives, Tape capture (no FireWire, a demo
+  capture with scenes), File backup (run, stop asks first, restore into a
+  non-empty folder refused, prune only after a dry run and a question, the
+  schedule through the demo backend only), Settings, About, and the links
+  Drives → Diagnose → Disc backup and the one-txg rule of Files.
 - `scripts/vtest/guitest.sh` (needs vhba and xorriso): a DSTEST virtual
   drive with replayed damage; backup, retry and re-export driven from the
   keyboard with the real backend, limited to that drive; then a two-track
@@ -182,7 +207,12 @@ test.
   (needs mkfs.ext4) an ext4 image file made from a folder is rescued
   through Disk rescue with the real backend (`tests/disk_e2e.rs`; an image
   file, never a disk), opened with "Browse files", and every file copied
-  out through Files and compared with the folder.
+  out through Files and compared with the folder; then an error-correction
+  file is made for a scratch image through Error correction, the image is
+  damaged, verified and repaired to a new file that matches the original
+  (`tests/ecc_e2e.rs`); then a File backup job of a scratch folder is run
+  and its snapshot restored through File backup (`tests/fbackup_e2e.rs`),
+  compared with `diff -r`. No timer is installed and nothing is burned.
 
 ## Licence
 

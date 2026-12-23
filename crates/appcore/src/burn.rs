@@ -38,6 +38,10 @@ pub enum Request {
         multisession: bool,
         /// Read back and compare (default).
         verify: bool,
+        /// `--speed max|Nx|Nk`; `None`: the drive's choice.
+        speed: Option<String>,
+        /// `--write-offset N|auto` (audio tracks); `None`: no correction.
+        write_offset: Option<String>,
     },
     /// An image to a USB stick or memory card.
     Usb {
@@ -69,8 +73,16 @@ impl Request {
                 erase,
                 multisession,
                 verify,
+                speed,
+                write_offset,
             } => {
                 let mut a = vec!["burn".into(), s(device), s(source)];
+                if let Some(v) = speed.as_deref().filter(|v| !v.trim().is_empty()) {
+                    a.extend(["--speed".into(), v.trim().to_owned()]);
+                }
+                if let Some(v) = write_offset.as_deref().filter(|v| !v.trim().is_empty()) {
+                    a.extend(["--write-offset".into(), v.trim().to_owned()]);
+                }
                 for (on, flag) in [
                     (*simulate, "--simulate"),
                     (*erase, "--erase"),
@@ -344,6 +356,14 @@ pub fn dry_run(r: &Request) -> Result<Plan> {
         Request::Disc { .. } => burn_plan(&v),
         Request::Usb { .. } => usb_plan(&v),
     })
+}
+
+/// The drive database's write offset (samples) for an optical drive and
+/// the name of the entry it matched; `None` when the drive is not in the
+/// database or the entry has no write offset (no device I/O).
+pub fn db_write_offset(vendor: &str, product: &str) -> Option<(i32, String)> {
+    let (_, w, name) = drivesalvage::burn::db_offsets(vendor, product)?;
+    Some((w?, name))
 }
 
 /// Whether the typed confirmation matches (surrounding spaces ignored, as
@@ -664,8 +684,34 @@ mod tests {
             erase: false,
             multisession: false,
             verify: true,
+            speed: None,
+            write_offset: None,
         };
         assert_eq!(r.args(None), ["burn", "/dev/sr9", "/x/a.iso", "--simulate"]);
+        let mut r2 = r.clone();
+        if let Request::Disc {
+            speed,
+            write_offset,
+            ..
+        } = &mut r2
+        {
+            *speed = Some("8x".into());
+            *write_offset = Some("auto".into());
+        }
+        assert_eq!(
+            r2.args(None),
+            [
+                "burn",
+                "/dev/sr9",
+                "/x/a.iso",
+                "--speed",
+                "8x",
+                "--write-offset",
+                "auto",
+                "--simulate"
+            ]
+        );
+        assert!(db_write_offset("NOSUCHVENDOR", "NO SUCH DRIVE").is_none());
         assert_eq!(
             r.args(Some("VR1:CD-R"))[4..],
             ["--write", "--confirm", "VR1:CD-R"]
@@ -786,6 +832,8 @@ echo '{"type":"result","result":"finalized; verified: every block matches the so
             erase: false,
             multisession: false,
             verify: true,
+            speed: None,
+            write_offset: None,
         };
         let stop = AtomicBool::new(false);
         let mut fractions = Vec::new();

@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// About: the version, the licence, links, the diagnostics bundle and the
+// third-party licences (every crate built into the program with its
+// licence text, searchable). Narrow: one scrolling column.
+// Provenance: original design and code.
+
+import { Theme, Tone } from "../theme.slint";
+import { AboutState } from "../pagestate3.slint";
+import { Button, ButtonKind, Badge, StatusLight, Spinner, Panel } from "../components/controls.slint";
+import { PageTitle, ListPane, PageTab, PropList, SearchField } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component AppPanel inherits Panel {
+    title: "DRIVESALVAGE";
+    Text {
+        text: AboutState.version;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-title;
+        color: Theme.accent;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-label: "Version " + AboutState.version;
+    }
+    Small { text: "Disc and drive recovery: backups of damaged discs, rescues of failing disks, files from damaged images, error correction, burning, file backup."; }
+    Small { text: AboutState.licence; }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Project page";
+            hint: "Open " + AboutState.homepage;
+            clicked => { AboutState.open-homepage(); }
+        }
+    }
+    Text {
+        text: AboutState.homepage;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+        overflow: elide;
+    }
+}
+
+component BundlePanel inherits Panel {
+    title: "DIAGNOSTICS BUNDLE";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: AboutState.bundling ? "Collecting…" : "Make a diagnostics bundle…";
+            enabled: !AboutState.bundling;
+            hint: "Choose a folder; a new folder of plain-text facts is made in it";
+            clicked => { AboutState.make-bundle(); }
+        }
+        if AboutState.has-bundle: Button {
+            text: "Open folder";
+            hint: "Show the bundle in the file manager";
+            clicked => { AboutState.open-bundle(); }
+        }
+        if AboutState.bundling: VerticalLayout { alignment: center; Spinner { size: 14px; } }
+    }
+    Text {
+        text: AboutState.bundle-text;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: AboutState.bundle-tone == Tone.neutral ? Theme.text-dim : Theme.tone-color(AboutState.bundle-tone);
+        accessible-role: AccessibleRole.text;
+        accessible-live-region: polite;
+    }
+}
+
+component OverviewPanel inherits Panel {
+    title: "THIRD-PARTY LICENCES";
+    note: AboutState.summary;
+    PropList { items: AboutState.overview; key-width: 260px; }
+    Small { text: AboutState.intro; color: Theme.text-faint; }
+}
+
+component LicenceText inherits Rectangle {
+    background: Theme.sunken;
+    border-radius: Theme.r-md;
+    border-width: 1px;
+    border-color: Theme.line;
+    min-height: 200px;
+    Flickable {
+        x: Theme.s3;
+        y: Theme.s2;
+        width: parent.width - 2 * Theme.s3;
+        height: parent.height - 2 * Theme.s2;
+        content-width: self.width;
+        content-height: body.preferred-height;
+        body := TextInput {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            text: AboutState.licence-text;
+            read-only: true;
+            wrap: word-wrap;
+            single-line: false;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-caption;
+            color: Theme.text;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            accessible-label: "Licence text";
+        }
+    }
+}
+
+component CratesPanel inherits Panel {
+    in property <bool> narrow;
+    inner-padding: Theme.s3;
+    title: "CRATES";
+    note: AboutState.crate-total + " shown";
+    SearchField {
+        label: "Search the crates";
+        placeholder: "Search by crate or licence";
+        text: AboutState.query;
+        edited(t) => { AboutState.set-query(t); }
+    }
+    if !root.narrow: HorizontalLayout {
+        spacing: Theme.s3;
+        vertical-stretch: 1;
+        ListPane {
+            width: 300px;
+            min-height: 240px;
+            label: "Crates";
+            lights: false;
+            row-h: 44px;
+            rows: AboutState.crates;
+            total: AboutState.crate-total;
+            current <=> AboutState.crate-current;
+            empty-text: "No crate matches.";
+            window(f, c) => { AboutState.crates-window(f, c); }
+            select(i) => { AboutState.select-crate(i); }
+        }
+        LicenceText { horizontal-stretch: 1; }
+    }
+    if root.narrow: ListPane {
+        height: 260px;
+        label: "Crates";
+        lights: false;
+        row-h: 44px;
+        rows: AboutState.crates;
+        total: AboutState.crate-total;
+        current <=> AboutState.crate-current;
+        empty-text: "No crate matches.";
+        window(f, c) => { AboutState.crates-window(f, c); }
+        select(i) => { AboutState.select-crate(i); }
+    }
+    if root.narrow: LicenceText { height: 360px; }
+}
+
+export component AboutPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle { title: "About"; subtitle: "Version, licence, the libraries inside and a diagnostics bundle for bug reports."; }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 380px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    AppPanel { }
+                    BundlePanel { }
+                    OverviewPanel { }
+                }
+            }
+            CratesPanel { horizontal-stretch: 1; }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "About"; narrow: true; }
+            AppPanel { }
+            BundlePanel { }
+            CratesPanel { narrow: true; }
+            OverviewPanel { }
+        }
+    }
+}

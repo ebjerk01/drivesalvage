@@ -126,6 +126,7 @@ pub fn run(argv: &[String]) -> Done {
         // progress; `backup cat` writes nowhere (use fbackup::browse::cat).
         Ok(Command::Backup(a)) => crate::fbackup::run_with(&a, &|| false, &mut std::io::sink()),
         Ok(Command::Unpack(a)) => crate::unpack::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Floppy(a)) => crate::floppy::run_with(&a, &|| false, &mut std::io::sink()),
         Err(msg) => Done {
             out: String::new(),
             err: msg,

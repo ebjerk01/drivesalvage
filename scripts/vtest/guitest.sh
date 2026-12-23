@@ -5,7 +5,8 @@
 # (no window): the Disc backup page on a disc with replayed damage (backup,
 # retry and re-export), then the Audio CD page on an audio CD (secure rip
 # and verify), then Disk rescue of an image file and a Files copy from the
-# rescued image.
+# rescued image; then an Error correction create/verify/repair of a scratch
+# image and a File backup run plus restore of a scratch folder (diff -r).
 #
 #   scripts/vtest/guitest.sh [WORKDIR]
 #
@@ -20,6 +21,7 @@ here=$repo/scripts/vtest
 cargo build -q -p drivesalvage || exit 2
 cargo test -q -p drivesalvage-gui --test vdrive --no-run || exit 2
 cargo test -q -p drivesalvage-gui --test disk_e2e --no-run || exit 2
+cargo test -q -p drivesalvage-gui --test ecc_e2e --test fbackup_e2e --no-run || exit 2
 target=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 export DRIVESALVAGE=${DRIVESALVAGE:-$target/debug/drivesalvage}
 # shellcheck source=lib.sh
@@ -82,4 +84,46 @@ if command -v mkfs.ext4 >/dev/null; then
 else
   echo "SKIP  gui disk rescue (mkfs.ext4 is needed)"
 fi
-[[ $status -eq 0 && $astatus -eq 0 && $dstatus -eq 0 ]]
+# Error correction of a scratch image: create, verify, damage, repair.
+estatus=0
+# ==== ecc (begin) ====
+# A scratch image of random data: the Error correction page (real backend)
+# protects it, verifies it, damages 3 blocks, finds them and writes a
+# repaired copy, which must equal the original.
+mkdir -p "$work/ecc"
+rm -f "$work/ecc/"*
+head -c $((2048 * 600)) /dev/urandom >"$work/ecc/scratch.iso"
+cp "$work/ecc/scratch.iso" "$work/ecc-original.iso"
+DS_GUI_E2E_ECC=$work/ecc/scratch.iso XDG_STATE_HOME=$work/state \
+  cargo test -q -p drivesalvage-gui --test ecc_e2e -- --nocapture || estatus=1
+if [[ $estatus -eq 0 ]] && ! cmp -s "$work/ecc-original.iso" "$work/ecc/scratch-repaired.iso"; then
+  echo "the repaired copy differs from the original"
+  estatus=1
+fi
+if [[ $estatus -eq 0 ]]; then echo "PASS  gui error correction create, verify, repair"; else echo "FAIL  gui error correction"; fi
+# ==== ecc (end) ====
+# File backup of a scratch folder: run, then restore, compared with diff -r.
+fstatus=0
+# ==== fbackup (begin) ====
+# A scratch folder (nested folders, random files, an empty file) backed up
+# through the page into a new repository, then restored through the page
+# into a new folder. The job file and its log go to scratch config and
+# state folders; no schedule (timer) is switched on.
+fb=$work/fbackup
+rm -rf "$fb"
+mkdir -p "$fb/fbsrc/docs/2026/q4" "$fb/fbsrc/photos" "$fb/fbsrc/empty-dir" "$fb/config" "$fb/state"
+for i in $(seq 1 9); do head -c $((1000 + i * 37777)) /dev/urandom >"$fb/fbsrc/photos/img$i.jpg"; done
+head -c 2500000 /dev/urandom >"$fb/fbsrc/docs/big.bin"
+echo "budget for the fourth quarter" >"$fb/fbsrc/docs/2026/q4/notes.txt"
+: >"$fb/fbsrc/docs/empty.txt"
+DS_GUI_E2E_FB_SRC=$fb/fbsrc DS_GUI_E2E_FB_REPO=$fb/repo DS_GUI_E2E_FB_RESTORE=$fb/restored \
+  XDG_CONFIG_HOME=$fb/config XDG_STATE_HOME=$fb/state \
+  cargo test -q -p drivesalvage-gui --test fbackup_e2e -- --nocapture
+fstatus=$?
+if [[ $fstatus -eq 0 ]]; then
+  diff -r "$fb/fbsrc" "$fb/restored/fbsrc" || fstatus=1
+fi
+if [[ $fstatus -eq 0 ]]; then echo "PASS  gui file backup, check and restore (diff -r)"; else echo "FAIL  gui file backup"; fi
+
+# ==== fbackup (end) ====
+[[ $status -eq 0 && $astatus -eq 0 && $dstatus -eq 0 && $estatus -eq 0 && $fstatus -eq 0 ]]
