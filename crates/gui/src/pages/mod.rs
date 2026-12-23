@@ -15,7 +15,15 @@
 pub mod audio;
 pub mod drives;
 pub mod library;
+// Wave B: Disk rescue, Files, Images, Salvage, Diagnose.
+pub mod diagnose;
+pub mod files;
+pub mod images;
+pub mod kit_b;
+pub mod rescue;
+pub mod salvage;
 pub mod shots;
+pub mod shots_b;
 pub mod worklog;
 
 use std::path::Path;
@@ -85,6 +93,11 @@ pub struct Pages {
     pub drives: drives::View,
     pub library: library::View,
     pub worklog: worklog::View,
+    pub rescue: rescue::View,
+    pub files: files::View,
+    pub images: images::View,
+    pub salvage: salvage::View,
+    pub diagnose: diagnose::View,
     timer: slint::Timer,
 }
 
@@ -163,6 +176,11 @@ pub fn install(app: &std::rc::Rc<App>, ui: &crate::ui::AppWindow) {
     drives::install(app, ui);
     library::install(app, ui);
     worklog::install(app, ui);
+    rescue::install(app, ui);
+    files::install(app, ui);
+    images::install(app, ui);
+    salvage::install(app, ui);
+    diagnose::install(app, ui);
     if app.opts.probe {
         let weak = std::rc::Rc::downgrade(app);
         app.pages.timer.start(
@@ -191,6 +209,9 @@ pub fn shown(app: &App, id: &str) {
         "drives" if !app.pages.drives.state.borrow().loaded => drives::load(app),
         "audio" if !app.pages.audio.state.borrow().loaded => audio::load(app),
         "library" => library::shown(app),
+        "rescue" if !app.pages.rescue.state.borrow().loaded => rescue::load(app),
+        "salvage" => salvage::shown(app),
+        "diagnose" if !app.pages.diagnose.state.borrow().loaded => diagnose::load(app),
         _ => {}
     }
 }
@@ -210,6 +231,11 @@ pub fn start_job(app: &App) -> bool {
     match current(app).as_str() {
         "audio" => audio::start(app),
         "library" => library::start(app),
+        "rescue" => rescue::start(app),
+        "files" => files::start(app),
+        "images" => images::start(app),
+        "salvage" => salvage::start(app),
+        "diagnose" => diagnose::run(app),
         "worklog" | "drives" => {}
         _ => return false,
     }
@@ -221,7 +247,11 @@ pub fn cancel_job(app: &App) -> bool {
     match current(app).as_str() {
         "audio" => audio::ask_stop(app),
         "library" => library::ask_stop(app),
-        "worklog" | "drives" => {}
+        "rescue" => rescue::ask_stop(app),
+        "files" => files::ask_stop(app),
+        "images" => images::ask_stop(app),
+        "salvage" => salvage::ask_stop(app),
+        "worklog" | "drives" | "diagnose" => {}
         _ => return false,
     }
     true
@@ -234,6 +264,9 @@ pub fn refresh(app: &App) -> bool {
         "library" => library::shown(app),
         "worklog" => worklog::load(app),
         "drives" => drives::load(app),
+        "rescue" => rescue::load(app),
+        "diagnose" => diagnose::load(app),
+        "files" | "images" | "salvage" => {}
         _ => return false,
     }
     true
@@ -259,6 +292,10 @@ pub fn dialog_answer(app: &App, id: u32, confirmed: bool) {
         _ if !confirmed => {}
         audio::ASK_STOP => audio::stop(app),
         library::ASK_STOP => library::stop(app),
+        rescue::ASK_STOP => rescue::stop(app),
+        files::ASK_STOP => files::stop(app),
+        images::ASK_STOP => images::stop(app),
+        salvage::ASK_STOP => salvage::stop(app),
         _ => {}
     }
 }

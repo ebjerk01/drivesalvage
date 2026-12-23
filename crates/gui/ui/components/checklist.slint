@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// CheckList: rows of checks or findings, each with a light, a title, a
+// detail and a word (OK, WARNING, REFUSED...). Read as plain text by
+// assistive technology; a polite live region announces changes.
+// Provenance: original design and code.
+
+import { Theme, Tone, FocusTrace } from "../theme.slint";
+import { CheckView } from "../pagestate2.slint";
+import { Badge, StatusLight } from "controls.slint";
+
+/// A long report as selectable read-only text (select and copy with the
+/// keyboard: Ctrl+A, Ctrl+C).
+export component ReportText {
+    in property <string> text;
+    in property <string> label: "Report";
+    in property <string> empty-text;
+    Rectangle {
+        background: Theme.sunken;
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.focus : Theme.line;
+    }
+    flick := Flickable {
+        x: Theme.s3;
+        y: Theme.s2;
+        width: parent.width - 2 * Theme.s3;
+        height: parent.height - 2 * Theme.s2;
+        content-width: self.width;
+        content-height: Math.max(self.height, input.preferred-height);
+        input := TextInput {
+            width: parent.width;
+            text: root.text;
+            read-only: true;
+            single-line: false;
+            wrap: word-wrap;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-small;
+            color: Theme.text;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            accessible-label: root.label;
+            changed has-focus => { if self.has-focus { FocusTrace.current = root.label; } }
+        }
+    }
+    if root.text == "": Text {
+        x: Theme.s3;
+        width: parent.width - 2 * Theme.s3;
+        text: root.empty-text;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-faint;
+    }
+}
+
+export component CheckList {
+    in property <[CheckView]> rows;
+    in property <string> empty-text;
+    in property <string> label: "Checks";
+    accessible-role: list;
+    accessible-label: root.label;
+    accessible-item-count: root.rows.length;
+    VerticalLayout {
+        spacing: Theme.s2;
+        if root.rows.length == 0 && root.empty-text != "": Text {
+            text: root.empty-text;
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            color: Theme.text-faint;
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        for r in root.rows: HorizontalLayout {
+            spacing: Theme.s2;
+            accessible-role: list-item;
+            accessible-label: (r.word != "" ? r.word + ": " : "") + r.title;
+            accessible-description: r.detail;
+            VerticalLayout { alignment: start; padding-top: 2px; StatusLight { tone: r.tone; label: r.word; } }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: r.title;
+                    wrap: word-wrap;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-small;
+                    font-weight: 600;
+                    color: r.tone == Tone.bad || r.tone == Tone.warn ? Theme.tone-color(r.tone) : Theme.text;
+                }
+                if r.detail != "": Text {
+                    text: r.detail;
+                    wrap: word-wrap;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-caption;
+                    color: Theme.text-dim;
+                }
+            }
+            if r.word != "": VerticalLayout { alignment: start; Badge { text: r.word; tone: r.tone; } }
+        }
+    }
+}

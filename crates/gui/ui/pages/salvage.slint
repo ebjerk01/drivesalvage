@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Salvage: keep what can be used of damaged files. For each file of an
+// image that a rescue could not read completely, the readable part is
+// decoded (photos, video, audio, documents, archives) and saved with a
+// preview; PhotoRec can carve the free space too. The image is only read;
+// results go to a new folder. Narrow: one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Salvage page.
+
+import { Theme, Tone } from "../theme.slint";
+import { PagePhase } from "../pagestate.slint";
+import { SalvageState } from "../pagestate2.slint";
+import { Button, ButtonKind, Toggle, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel } from "../components/controls.slint";
+import { PageTitle, Banner, ListPane } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component SetupPanel inherits Panel {
+    title: "SALVAGE";
+    FilePicker {
+        label: "Image (from a backup or a rescue)";
+        path: SalvageState.image;
+        enabled: SalvageState.options-enabled;
+        choose => { SalvageState.choose-image(); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Small {
+            text: SalvageState.map != "" ? "Map: " + SalvageState.map : "No map: every file counts as intact";
+            font-size: Theme.t-caption;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        Button {
+            text: "Map…";
+            compact: true;
+            enabled: SalvageState.options-enabled && SalvageState.image != "";
+            hint: "Choose the image's map, so damaged files are known";
+            clicked => { SalvageState.choose-map(); }
+        }
+    }
+    FilePicker {
+        label: "Results go to (a new or empty folder)";
+        path: SalvageState.out;
+        enabled: SalvageState.options-enabled && SalvageState.image != "";
+        choose => { SalvageState.choose-out(); }
+    }
+    Toggle {
+        label: "Also intact files";
+        description: "Check and copy every file, not only the damaged ones";
+        checked: SalvageState.all;
+        enabled: SalvageState.options-enabled;
+        toggled(v) => { SalvageState.set-all(v); }
+    }
+    Toggle {
+        label: "Carve with PhotoRec";
+        description: SalvageState.photorec-text;
+        checked: SalvageState.photorec;
+        enabled: SalvageState.options-enabled && SalvageState.photorec-available;
+        toggled(v) => { SalvageState.set-photorec(v); }
+    }
+    if !SalvageState.can-start && SalvageState.start-hint != "" && !SalvageState.busy: Text {
+        text: SalvageState.start-hint;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.warn;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+component SalvageButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !SalvageState.busy: Button {
+            text: "Salvage";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: SalvageState.can-start;
+            hint: SalvageState.can-start ? "Save what can be used of the damaged files (Ctrl+Return)" : SalvageState.start-hint;
+            clicked => { SalvageState.start(); }
+        }
+        if SalvageState.busy: Button {
+            text: SalvageState.phase == PagePhase.stopping ? "Stopping…" : "Stop salvage";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: SalvageState.phase == PagePhase.working;
+            hint: "Stop; what was saved so far is kept";
+            clicked => { SalvageState.stop(); }
+        }
+    }
+}
+
+component JobPanel inherits Panel {
+    title: "RESULT";
+    note: SalvageState.result-folder;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if SalvageState.busy: Spinner { size: 14px; }
+            if !SalvageState.busy: StatusLight { tone: SalvageState.headline-tone; label: SalvageState.word; }
+        }
+        Text {
+            text: SalvageState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: SalvageState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(SalvageState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: SalvageState.word; tone: SalvageState.word-tone; } }
+    }
+    if SalvageState.busy: ProgressBar { progress: SalvageState.fraction; label: "Salvage progress"; height: 8px; }
+    if SalvageState.has-result: HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Open folder";
+            hint: "Show the salvaged files";
+            clicked => { SalvageState.open-folder(); }
+        }
+        if SalvageState.has-carved: Button {
+            text: "Carved files";
+            hint: "Show what PhotoRec carved";
+            clicked => { SalvageState.open-carved(); }
+        }
+    }
+}
+
+component FilesPanel inherits Panel {
+    inner-padding: Theme.s3;
+    title: "FILES";
+    ListPane {
+        vertical-stretch: 1;
+        min-height: 200px;
+        label: "Salvaged files";
+        rows: SalvageState.rows;
+        total: SalvageState.row-total;
+        current <=> SalvageState.row-current;
+        empty-text: SalvageState.has-result ? "No damaged file was found in the image." : "After a salvage, each damaged file shows here with how much of it could be used.";
+        window(f, c) => { SalvageState.rows-window(f, c); }
+        select(i) => { SalvageState.select-row(i); }
+        activate(i) => { SalvageState.open-preview(); }
+    }
+    if SalvageState.has-result: HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Open preview";
+            enabled: SalvageState.has-preview;
+            hint: "Show the preview of the selected file (Return)";
+            clicked => { SalvageState.open-preview(); }
+        }
+        Button {
+            text: "Open partial file";
+            enabled: SalvageState.has-partial;
+            hint: "Open the salvaged part of the selected file";
+            clicked => { SalvageState.open-partial(); }
+        }
+    }
+}
+
+export component SalvagePage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Salvage";
+            subtitle: "Keep what can be used of damaged files: the readable part of a photo, a video or a document, with a preview. The image is only read.";
+            VerticalLayout { alignment: center; SalvageButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 360px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    SetupPanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                JobPanel { vertical-stretch: 0; }
+                FilesPanel { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Salvage"; narrow: true; SalvageButtons { } }
+            SetupPanel { }
+            JobPanel { }
+            FilesPanel { height: 420px; }
+        }
+    }
+}

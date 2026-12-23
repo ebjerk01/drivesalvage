@@ -29,3 +29,9 @@ pub mod shots;
 pub mod theme;
 pub mod tree;
 pub mod worklog;
+// Wave B: Disk rescue, Files, Images, Salvage, Diagnose.
+pub mod diagnose;
+pub mod files;
+pub mod images;
+pub mod rescue;
+pub mod salvage;

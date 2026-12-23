@@ -98,7 +98,7 @@ export component DriveCard {
         focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
         focus-lost => { root.kb-focus = false; }
         key-pressed(e) => {
-            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat { root.select(); return accept; }
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat && !e.modifiers.control { root.select(); return accept; }
             return reject;
         }
     }

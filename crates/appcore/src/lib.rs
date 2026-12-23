@@ -32,6 +32,7 @@ pub mod salvage;
 pub mod sectormap;
 pub mod service_client;
 pub mod settings;
+pub mod sources;
 pub mod tape;
 pub mod task;
 pub mod udisks;

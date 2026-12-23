@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Disk rescue: image a failing disk, ddrescue-style, into a job folder
+// with its map. On the left the source (a disk, with its SMART verdict, or
+// an image file), the destination (or an earlier rescue to continue), the
+// read options and the safety checks; on the right the job and, in tabs,
+// the live sector map, the events and the summary. Below
+// Theme.narrow-below everything stacks in one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Disk rescue page.
+
+import { Theme, Tone } from "../theme.slint";
+import { PagePhase } from "../pagestate.slint";
+import { RescueState } from "../pagestate2.slint";
+import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel, Overline } from "../components/controls.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { SectorMap } from "../components/sectormap.slint";
+import { LogConsole } from "../components/logconsole.slint";
+import { CheckList } from "../components/checklist.slint";
+import { PageTitle, Banner, ListPane, PageTab } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component SourcePanel inherits Panel {
+    in property <bool> narrow;
+    title: "SOURCE";
+    note: RescueState.has-health ? RescueState.health-word : "";
+    ListPane {
+        height: root.narrow ? 200px : 230px;
+        label: "Disks to rescue";
+        rows: RescueState.disks;
+        total: RescueState.disk-total;
+        current <=> RescueState.disk-current;
+        empty-text: RescueState.disks-note;
+        window(f, c) => { RescueState.disks-window(f, c); }
+        select(i) => { RescueState.select-disk(i); }
+        activate(i) => { RescueState.select-disk(i); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "Image file…";
+            horizontal-stretch: 1;
+            enabled: RescueState.options-enabled;
+            hint: "Rescue from an image file instead of a disk";
+            clicked => { RescueState.choose-file(); }
+        }
+        Button {
+            text: "Refresh";
+            horizontal-stretch: 1;
+            enabled: RescueState.options-enabled;
+            hint: "Look for disks again (F5)";
+            clicked => { RescueState.refresh(); }
+        }
+    }
+    if RescueState.has-source: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: RescueState.source-title;
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            font-weight: 600;
+            color: Theme.text;
+            accessible-role: AccessibleRole.text;
+        }
+        Small { text: RescueState.source-note; font-size: Theme.t-caption; }
+    }
+    if RescueState.is-disk && RescueState.health-busy && !RescueState.has-health: HorizontalLayout {
+        spacing: Theme.s2;
+        Spinner { size: 14px; }
+        Small { text: "Reading SMART…"; horizontal-stretch: 1; }
+    }
+    if RescueState.is-disk && RescueState.has-health: HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout { alignment: start; padding-top: 3px; StatusLight { tone: RescueState.health-tone; label: RescueState.health-word; } }
+        Text {
+            horizontal-stretch: 1;
+            text: RescueState.health-text;
+            wrap: word-wrap;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-caption;
+            color: Theme.tone-color(RescueState.health-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+    }
+    if RescueState.is-disk: Toggle {
+        label: "Allow reading this disk";
+        description: "The rescue only reads it, never writes; a failing disk may still get worse with every hour it runs";
+        checked: RescueState.allow-device;
+        enabled: RescueState.options-enabled;
+        toggled(v) => { RescueState.set-flag("allow-device", v); }
+    }
+}
+
+component DestPanel inherits Panel {
+    title: "DESTINATION";
+    FilePicker {
+        label: "Rescue folder (on another disk)";
+        path: RescueState.folder;
+        enabled: RescueState.options-enabled && RescueState.resume == "";
+        choose => { RescueState.choose-folder(); }
+    }
+    if RescueState.resume == "": Field {
+        label: "Name";
+        placeholder: "disk";
+        text <=> RescueState.name;
+        enabled: RescueState.options-enabled;
+        edited(t) => { RescueState.set-name(t); }
+    }
+    if RescueState.resume != "": Banner {
+        text: "Continues the rescue in " + RescueState.resume + ": only what is still missing is read.";
+        tone: Tone.accent;
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "Continue a rescue…";
+            horizontal-stretch: 1;
+            enabled: RescueState.options-enabled;
+            hint: "Choose the folder of an earlier rescue to read only what it is missing";
+            clicked => { RescueState.choose-resume(); }
+        }
+        if RescueState.resume != "": Button {
+            text: "New rescue";
+            enabled: RescueState.options-enabled;
+            hint: "Start a new rescue folder instead";
+            clicked => { RescueState.clear-resume(); }
+        }
+    }
+    if RescueState.target != "": Text {
+        text: "Writes " + RescueState.target + " and its map";
+        wrap: word-wrap;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-caption;
+        color: Theme.text-dim;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+component OptionsPanel inherits Panel {
+    title: "READING";
+    Stepper {
+        label: "Extra passes over bad areas";
+        description: "Read the unreadable areas again this many times at the end (0: none)";
+        value: RescueState.retries;
+        minimum: 0;
+        maximum: 20;
+        enabled: RescueState.options-enabled;
+        edited(v) => { RescueState.set-number("retries", v); }
+    }
+    Toggle {
+        label: "Skip the scrape pass";
+        description: "Do not read the edges of bad areas sector by sector (faster, rescues less)";
+        checked: RescueState.no-scrape;
+        enabled: RescueState.options-enabled;
+        toggled(v) => { RescueState.set-flag("no-scrape", v); }
+    }
+    Toggle {
+        label: "Read backwards";
+        description: "Start at the end of the disk (helps when the start is damaged)";
+        checked: RescueState.reverse;
+        enabled: RescueState.options-enabled;
+        toggled(v) => { RescueState.set-flag("reverse", v); }
+    }
+    Toggle {
+        label: "Direct reads";
+        description: "Bypass the kernel's cache (O_DIRECT), for exact error positions";
+        checked: RescueState.direct;
+        enabled: RescueState.options-enabled;
+        toggled(v) => { RescueState.set-flag("direct", v); }
+    }
+    Toggle {
+        label: "Wait for a disk that drops out";
+        description: "A USB disk that resets is waited for, then reading goes on";
+        checked: RescueState.wait;
+        enabled: RescueState.options-enabled;
+        toggled(v) => { RescueState.set-flag("wait", v); }
+    }
+    if RescueState.wait: Stepper {
+        label: "Wait at most (seconds)";
+        value: RescueState.wait-s;
+        minimum: 10;
+        maximum: 86400;
+        enabled: RescueState.options-enabled;
+        edited(v) => { RescueState.set-number("wait-s", v); }
+    }
+    Toggle {
+        label: "Read timeout";
+        description: "Give up on a read that takes longer and mark the area bad";
+        checked: RescueState.timeout;
+        enabled: RescueState.options-enabled;
+        toggled(v) => { RescueState.set-flag("timeout", v); }
+    }
+    if RescueState.timeout: Stepper {
+        label: "Timeout (seconds)";
+        value: RescueState.timeout-s;
+        minimum: 1;
+        maximum: 600;
+        enabled: RescueState.options-enabled;
+        edited(v) => { RescueState.set-number("timeout-s", v); }
+    }
+}
+
+component SafetyPanel inherits Panel {
+    title: "SAFETY";
+    Toggle {
+        label: "Allow a ZFS pool member";
+        description: "Read a disk that belongs to a ZFS pool (only with the pool exported)";
+        checked: RescueState.allow-zfs;
+        enabled: RescueState.options-enabled;
+        toggled(v) => { RescueState.set-flag("allow-zfs", v); }
+    }
+    Toggle {
+        label: "Allow this destination";
+        description: "Write to a folder the checks warn about (e.g. on the same bus)";
+        checked: RescueState.allow-placement;
+        enabled: RescueState.options-enabled;
+        toggled(v) => { RescueState.set-flag("allow-placement", v); }
+    }
+    if !RescueState.can-start && RescueState.start-hint != "" && !RescueState.busy: Text {
+        text: RescueState.start-hint;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.warn;
+        accessible-role: AccessibleRole.text;
+        accessible-live-region: polite;
+    }
+}
+
+component RescueButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !RescueState.busy: Button {
+            text: RescueState.resuming ? "Continue rescue" : "Start rescue";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: RescueState.can-start;
+            hint: RescueState.can-start ? "Read the source into the rescue folder (Ctrl+Return)" : RescueState.start-hint;
+            clicked => { RescueState.start(); }
+        }
+        if RescueState.busy: Button {
+            text: RescueState.phase == PagePhase.stopping ? "Stopping…" : "Stop rescue";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: RescueState.phase == PagePhase.working;
+            hint: "Stop after the current read; the map is kept, so the rescue can continue later";
+            clicked => { RescueState.stop(); }
+        }
+    }
+}
+
+component JobPanel inherits Panel {
+    in property <bool> narrow;
+    title: "RESCUE";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if RescueState.busy: Spinner { size: 14px; }
+            if !RescueState.busy: StatusLight { tone: RescueState.headline-tone; label: RescueState.word; }
+        }
+        Text {
+            text: RescueState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: RescueState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(RescueState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: RescueState.word; tone: RescueState.word-tone; } }
+    }
+    if RescueState.busy: ProgressBar { progress: RescueState.fraction; label: "Rescue progress"; height: 8px; }
+    if RescueState.stats.length > 0: StatGrid {
+        stats: RescueState.stats;
+        columns: root.narrow ? 2 : 3;
+    }
+    if !RescueState.busy && !RescueState.has-result: Overline { text: RescueState.checking ? "SAFETY CHECKS · CHECKING…" : "SAFETY CHECKS"; }
+    if !RescueState.busy && !RescueState.has-result: CheckList {
+        label: "Safety checks";
+        rows: RescueState.checks;
+        empty-text: RescueState.checks-note;
+    }
+}
+
+component ResultView {
+    in property <bool> narrow;
+    VerticalLayout {
+        spacing: Theme.s3;
+        if !RescueState.has-result: Small {
+            text: "When a rescue ends, its summary shows here: what was read, what could not be, and where the image and its map are.";
+            color: Theme.text-faint;
+        }
+        if RescueState.has-result: StatGrid { stats: RescueState.result-stats; columns: 1; }
+        if RescueState.has-result: HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            Button {
+                text: "Browse files";
+                kind: ButtonKind.primary;
+                enabled: RescueState.can-browse;
+                hint: "Open the rescued image on the Files page";
+                clicked => { RescueState.browse-files(); }
+            }
+            Button {
+                text: "Open folder";
+                enabled: RescueState.can-open;
+                hint: "Show the rescue folder: the image, the map and the log";
+                clicked => { RescueState.open-folder(); }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component ResultTabs inherits Panel {
+    in property <bool> narrow;
+    inner-padding: Theme.s3;
+    HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        accessible-role: tab-list;
+        accessible-label: "Rescue details";
+        PageTab { text: "SECTOR MAP"; active: RescueState.tab == 0; activate => { RescueState.tab = 0; } }
+        PageTab { text: "EVENTS"; count: RescueState.events.length > 0 ? RescueState.events.length + "" : ""; active: RescueState.tab == 1; activate => { RescueState.tab = 1; } }
+        PageTab { text: "SUMMARY"; active: RescueState.tab == 2; activate => { RescueState.tab = 2; } }
+    }
+    if RescueState.tab == 0 && !RescueState.has-map: Small {
+        vertical-stretch: 1;
+        min-height: 200px;
+        text: "During a rescue the map shows every area of the source: rescued, not tried yet, slow or retried, and unreadable. Click a cell to zoom in; the map of an earlier rescue shows when you continue it.";
+        color: Theme.text-faint;
+    }
+    if RescueState.tab == 0 && RescueState.has-map: SectorMap {
+        vertical-stretch: 1;
+        min-height: 200px;
+        cells: RescueState.map-cells;
+        legend: RescueState.map-legend;
+        reading: RescueState.map-reading;
+        scale-text: RescueState.map-scale;
+        summary: RescueState.map-summary;
+        live: RescueState.map-live;
+        geometry(c, r) => { RescueState.map-geometry(c, r); }
+        describe(i) => { return RescueState.map-describe(i); }
+        zoom-in(i) => { RescueState.map-zoom-in(i); }
+        zoom-out => { RescueState.map-zoom-out(); }
+        zoom-reset => { RescueState.map-zoom-reset(); }
+    }
+    if RescueState.tab == 1: LogConsole { vertical-stretch: 1; min-height: 200px; label: "Rescue events"; lines: RescueState.events; }
+    if RescueState.tab == 2: ResultView { vertical-stretch: 1; min-height: 200px; narrow: root.narrow; }
+}
+
+export component RescuePage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Disk rescue";
+            subtitle: "Copy a failing disk into an image, the good areas first and the bad ones last, with a map that lets the rescue stop and continue. The source is only read.";
+            VerticalLayout { alignment: center; RescueButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 360px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    SourcePanel { }
+                    DestPanel { }
+                    SafetyPanel { }
+                    OptionsPanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                JobPanel { vertical-stretch: 0; }
+                ResultTabs { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Disk rescue"; narrow: true; RescueButtons { } }
+            SourcePanel { narrow: true; }
+            DestPanel { }
+            SafetyPanel { }
+            JobPanel { narrow: true; }
+            ResultTabs { height: 420px; narrow: true; }
+            OptionsPanel { }
+        }
+    }
+}

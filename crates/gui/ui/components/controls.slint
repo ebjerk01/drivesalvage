@@ -93,7 +93,8 @@ export component Button {
         focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
         focus-lost => { root.kb-focus = false; }
         key-pressed(e) => {
-            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat {
+            // Ctrl+Return is the page's start shortcut, not a click.
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat && !e.modifiers.control {
                 root.clicked();
                 return accept;
             }
@@ -185,7 +186,7 @@ export component Toggle {
         focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
         focus-lost => { root.kb-focus = false; }
         key-pressed(e) => {
-            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat {
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat && !e.modifiers.control {
                 root.flip();
                 return accept;
             }

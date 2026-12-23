@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The state the Rust side fills for the pages of wave B (Disk rescue,
+// Files, Images, Salvage, Diagnose; src/pages/) and the actions they
+// answer. The pages hold no logic of their own beyond layout.
+// Provenance: original code.
+
+import { CellState, Tone } from "theme.slint";
+import { Stat, LegendItem, TreeRow, LogLine } from "data.slint";
+import { ListRow } from "components/pagekit.slint";
+import { PagePhase } from "pagestate.slint";
+
+/// One row of a checks or findings list.
+export struct CheckView {
+    title: string,
+    detail: string,
+    tone: Tone,
+    word: string,
+}
+
+/// One next step: what to do and its command line.
+export struct StepView {
+    text: string,
+    command: string,
+}
+
+export global RescueState {
+    // The source.
+    in-out property <[ListRow]> disks;
+    in-out property <int> disk-total;
+    in-out property <int> disk-current: -1;
+    in-out property <string> disks-note;
+    in-out property <bool> has-source;
+    in-out property <bool> is-disk;
+    in-out property <string> source-title;
+    in-out property <string> source-note;
+    in-out property <bool> health-busy;
+    in-out property <bool> has-health;
+    in-out property <string> health-word;
+    in-out property <Tone> health-tone;
+    in-out property <string> health-text;
+    // The destination.
+    in-out property <string> folder;
+    in-out property <string> name;
+    in-out property <string> resume;
+    // The rescue continues an earlier one (its image and map are there).
+    in-out property <bool> resuming;
+    in-out property <string> target;
+    // Options.
+    in-out property <bool> options-enabled: true;
+    in-out property <bool> wait;
+    in-out property <int> wait-s: 600;
+    in-out property <bool> timeout;
+    in-out property <int> timeout-s: 10;
+    in-out property <int> retries;
+    in-out property <bool> reverse;
+    in-out property <bool> no-scrape;
+    in-out property <bool> direct;
+    in-out property <bool> allow-device;
+    in-out property <bool> allow-zfs;
+    in-out property <bool> allow-placement;
+    // The safety checks.
+    in-out property <[CheckView]> checks;
+    in-out property <string> checks-note;
+    in-out property <bool> checking;
+    // The job.
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <bool> can-start;
+    in-out property <string> start-hint;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <[Stat]> stats;
+    in-out property <[LogLine]> events;
+    in-out property <int> tab;
+    // The map.
+    in-out property <[CellState]> map-cells;
+    in-out property <[LegendItem]> map-legend;
+    in-out property <int> map-reading: -1;
+    in-out property <string> map-scale;
+    in-out property <string> map-summary;
+    in-out property <bool> map-live;
+    in-out property <bool> has-map;
+    // The result.
+    in-out property <bool> has-result;
+    in-out property <[Stat]> result-stats;
+    in-out property <bool> can-open;
+    in-out property <bool> can-browse;
+    callback disks-window(int, int);
+    callback select-disk(int);
+    callback choose-file();
+    callback choose-folder();
+    callback choose-resume();
+    callback clear-resume();
+    callback set-name(string);
+    callback set-flag(string, bool);
+    callback set-number(string, int);
+    callback start();
+    callback stop();
+    callback open-folder();
+    callback browse-files();
+    callback refresh();
+    callback map-geometry(int, int);
+    pure callback map-describe(int) -> string;
+    callback map-zoom-in(int);
+    callback map-zoom-out();
+    callback map-zoom-reset();
+}
+
+export global FilesState {
+    // Where the files come from: 0 image, 1 ZFS pool, 2 Android.
+    in-out property <int> mode;
+    in-out property <bool> options-enabled: true;
+    in-out property <string> image;
+    in-out property <string> map;
+    in-out property <bool> has-map;
+    in-out property <string> source-text;
+    in-out property <bool> search;
+    in-out property <[string]> members;
+    in-out property <bool> pool-busy;
+    in-out property <[string]> txgs;
+    in-out property <int> txg;
+    in-out property <[string]> datasets;
+    in-out property <int> dataset;
+    in-out property <int> slot;
+    // The job.
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <bool> can-scan;
+    in-out property <string> scan-hint;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <[string]> notes;
+    // The tree.
+    in-out property <bool> has-tree;
+    in-out property <[TreeRow]> rows;
+    in-out property <int> total;
+    in-out property <int> current;
+    in-out property <string> query;
+    in-out property <bool> deleted;
+    in-out property <string> selection;
+    in-out property <string> empty-text;
+    // Copying out.
+    in-out property <string> out;
+    in-out property <bool> can-copy;
+    in-out property <string> copy-hint;
+    in-out property <bool> has-copy;
+    in-out property <[Stat]> copy-stats;
+    callback set-mode(int);
+    callback choose-image();
+    callback choose-map();
+    callback clear-map();
+    callback set-search(bool);
+    callback add-members();
+    callback clear-members();
+    callback set-txg(int);
+    callback set-dataset(int);
+    callback set-slot(int);
+    callback scan();
+    callback stop();
+    callback rows-window(int, int);
+    callback toggle(int);
+    callback select(int);
+    callback set-query(string);
+    callback set-deleted(bool);
+    callback choose-out();
+    callback copy-selected();
+    callback copy-all();
+    callback open-out();
+}
+
+export global ImagesState {
+    in-out property <string> image;
+    in-out property <bool> has-image;
+    in-out property <bool> opening;
+    in-out property <[Stat]> stats;
+    in-out property <string> layout;
+    in-out property <string> out;
+    in-out property <bool> tools-enabled;
+    in-out property <bool> can-extract;
+    in-out property <bool> can-verify;
+    in-out property <[string]> targets;
+    in-out property <int> target;
+    in-out property <bool> repair;
+    // The job.
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <string> report;
+    in-out property <bool> has-extracted;
+    // Files.
+    in-out property <[ListRow]> files;
+    in-out property <int> file-total;
+    in-out property <int> file-current: -1;
+    in-out property <int> filter;
+    in-out property <string> files-summary;
+    in-out property <int> tab;
+    // The map.
+    in-out property <[CellState]> map-cells;
+    in-out property <[LegendItem]> map-legend;
+    in-out property <string> map-scale;
+    in-out property <string> map-summary;
+    in-out property <bool> has-map;
+    callback open-image();
+    callback choose-out();
+    callback run(string);
+    callback set-target(int);
+    callback set-repair(bool);
+    callback choose-dat();
+    callback import-dump();
+    callback salvage();
+    callback stop();
+    callback open-folder();
+    callback files-window(int, int);
+    callback select-file(int);
+    callback set-filter(int);
+    callback map-geometry(int, int);
+    pure callback map-describe(int) -> string;
+    callback map-zoom-in(int);
+    callback map-zoom-out();
+    callback map-zoom-reset();
+}
+
+export global SalvageState {
+    in-out property <string> image;
+    in-out property <string> map;
+    in-out property <string> out;
+    in-out property <bool> all;
+    in-out property <bool> photorec;
+    in-out property <bool> photorec-available;
+    in-out property <string> photorec-text;
+    in-out property <bool> options-enabled: true;
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <bool> can-start;
+    in-out property <string> start-hint;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <bool> has-result;
+    in-out property <[ListRow]> rows;
+    in-out property <int> row-total;
+    in-out property <int> row-current: -1;
+    in-out property <bool> has-preview;
+    in-out property <bool> has-partial;
+    in-out property <bool> has-carved;
+    in-out property <string> result-folder;
+    callback choose-image();
+    callback choose-map();
+    callback choose-out();
+    callback set-all(bool);
+    callback set-photorec(bool);
+    callback start();
+    callback stop();
+    callback rows-window(int, int);
+    callback select-row(int);
+    callback open-preview();
+    callback open-partial();
+    callback open-folder();
+    callback open-carved();
+}
+
+export global DiagnoseState {
+    in-out property <[string]> devices;
+    in-out property <int> device: -1;
+    in-out property <bool> busy;
+    in-out property <bool> can-run;
+    in-out property <bool> has-view;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <string> source;
+    in-out property <string> summary;
+    in-out property <[CheckView]> findings;
+    in-out property <[string]> recoverable;
+    in-out property <[StepView]> steps;
+    in-out property <[string]> do-not;
+    in-out property <[string]> firmware;
+    in-out property <bool> seed-data;
+    in-out property <string> next-label;
+    in-out property <string> report;
+    in-out property <int> tab;
+    callback select-device(int);
+    callback run();
+    callback choose-reports();
+    callback next();
+    callback refresh();
+}

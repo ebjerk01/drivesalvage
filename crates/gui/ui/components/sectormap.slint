@@ -186,7 +186,7 @@ export component SectorMap {
             if e.text == Key.LeftArrow { root.cursor = Math.max(0, root.cursor - 1); return accept; }
             if e.text == Key.DownArrow { root.cursor = Math.min(n - 1, root.cursor + root.cols); return accept; }
             if e.text == Key.UpArrow { root.cursor = Math.max(0, root.cursor - root.cols); return accept; }
-            if e.text == Key.Return || e.text == "+" { root.zoom-in(Math.max(0, root.cursor)); return accept; }
+            if (e.text == Key.Return && !e.modifiers.control) || e.text == "+" { root.zoom-in(Math.max(0, root.cursor)); return accept; }
             if e.text == Key.Backspace || e.text == "-" { root.zoom-out(); return accept; }
             if e.text == Key.Home || e.text == "0" { root.zoom-reset(); return accept; }
             return reject;

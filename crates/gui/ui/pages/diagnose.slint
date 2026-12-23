@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Diagnose: what is wrong with a drive or disk, from read-only identify,
+// log and SMART commands (or from saved reports): the state, the
+// findings, what is still recoverable, the next steps and what not to
+// do, with the next step one click away. Narrow: one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Diagnose page.
+
+import { Theme, Tone } from "../theme.slint";
+import { DiagnoseState } from "../pagestate2.slint";
+import { Button, ButtonKind, Badge, StatusLight, Spinner, Panel, Overline } from "../components/controls.slint";
+import { CheckList, ReportText } from "../components/checklist.slint";
+import { PageTitle, Banner, Chooser, PageTab } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component Bullets {
+    in property <[string]> items;
+    in property <Tone> tone: Tone.neutral;
+    VerticalLayout {
+        spacing: Theme.s1;
+        for t in root.items: HorizontalLayout {
+            spacing: Theme.s2;
+            Text { text: "•"; font-size: Theme.t-small; color: Theme.tone-color(root.tone); }
+            Text {
+                text: t;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                color: root.tone == Tone.neutral ? Theme.text : Theme.tone-color(root.tone);
+                accessible-role: AccessibleRole.text;
+            }
+        }
+    }
+}
+
+component DevicePanel inherits Panel {
+    title: "DEVICE";
+    Chooser {
+        label: "Drive or disk";
+        options: DiagnoseState.devices;
+        current <=> DiagnoseState.device;
+        enabled: !DiagnoseState.busy && DiagnoseState.devices.length > 0;
+        chosen(i) => { DiagnoseState.select-device(i); }
+    }
+    if DiagnoseState.devices.length == 0: Small { text: "No drive or disk was found. Plug one in and press F5, or diagnose from saved reports."; color: Theme.text-faint; }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "Saved reports…";
+            horizontal-stretch: 1;
+            enabled: !DiagnoseState.busy;
+            hint: "Diagnose from saved identify, log or smartctl reports, without the device";
+            clicked => { DiagnoseState.choose-reports(); }
+        }
+        Button {
+            text: "Refresh";
+            horizontal-stretch: 1;
+            enabled: !DiagnoseState.busy;
+            hint: "Look for drives and disks again (F5)";
+            clicked => { DiagnoseState.refresh(); }
+        }
+    }
+    Small {
+        text: "Only read-only identify, log and SMART commands are sent; nothing is written, and the medium is not read. SMART of a disk usually needs root.";
+        font-size: Theme.t-caption;
+        color: Theme.text-faint;
+    }
+}
+
+component StatePanel inherits Panel {
+    title: "DIAGNOSIS";
+    note: DiagnoseState.source;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if DiagnoseState.busy: Spinner { size: 14px; }
+            if !DiagnoseState.busy: StatusLight { tone: DiagnoseState.headline-tone; label: DiagnoseState.word; }
+        }
+        Text {
+            text: DiagnoseState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-title;
+            font-weight: 600;
+            color: DiagnoseState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(DiagnoseState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: DiagnoseState.word; tone: DiagnoseState.word-tone; } }
+    }
+    if DiagnoseState.summary != "": Text {
+        text: DiagnoseState.summary;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-body;
+        color: Theme.text;
+        accessible-role: AccessibleRole.text;
+    }
+    if DiagnoseState.seed-data: Banner {
+        text: "Parts of this diagnosis come from built-in example data for this model, not only from the device.";
+        tone: Tone.warn;
+    }
+    if DiagnoseState.next-label != "": HorizontalLayout {
+        alignment: start;
+        Button {
+            text: DiagnoseState.next-label;
+            kind: ButtonKind.primary;
+            hint: "Go to the page for the next step, with this device chosen";
+            clicked => { DiagnoseState.next(); }
+        }
+    }
+}
+
+component RunButton {
+    Button {
+        text: DiagnoseState.busy ? "Asking…" : "Diagnose";
+        kind: ButtonKind.primary;
+        shortcut: "Ctrl+↵";
+        enabled: DiagnoseState.can-run;
+        hint: "Ask the selected device about itself, read-only (Ctrl+Return)";
+        clicked => { DiagnoseState.run(); }
+    }
+}
+
+component DetailTabs inherits Panel {
+    inner-padding: Theme.s3;
+    HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        accessible-role: tab-list;
+        accessible-label: "Diagnosis details";
+        PageTab { text: "FINDINGS"; count: DiagnoseState.findings.length > 0 ? DiagnoseState.findings.length + "" : ""; active: DiagnoseState.tab == 0; activate => { DiagnoseState.tab = 0; } }
+        PageTab { text: "WHAT TO DO"; active: DiagnoseState.tab == 1; activate => { DiagnoseState.tab = 1; } }
+        PageTab { text: "REPORT"; active: DiagnoseState.tab == 2; activate => { DiagnoseState.tab = 2; } }
+    }
+    if DiagnoseState.tab == 0: Flickable {
+        vertical-stretch: 1;
+        min-height: 200px;
+        content-width: self.width;
+        content-height: Math.max(self.height, fcol.preferred-height);
+        fcol := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: self.preferred-height;
+            spacing: Theme.s3;
+            CheckList {
+                label: "Findings";
+                rows: DiagnoseState.findings;
+                empty-text: DiagnoseState.has-view ? "Nothing to report." : "Choose a drive or disk and press Diagnose: what it says about itself shows here, the worst first.";
+            }
+            if DiagnoseState.firmware.length > 0: Overline { text: "FIRMWARE"; }
+            if DiagnoseState.firmware.length > 0: Bullets { items: DiagnoseState.firmware; }
+        }
+    }
+    if DiagnoseState.tab == 1: Flickable {
+        vertical-stretch: 1;
+        min-height: 200px;
+        content-width: self.width;
+        content-height: Math.max(self.height, scol.preferred-height);
+        scol := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: self.preferred-height;
+            spacing: Theme.s3;
+            if !DiagnoseState.has-view: Small { text: "The next steps for the device show here after a diagnosis."; color: Theme.text-faint; }
+            if DiagnoseState.recoverable.length > 0: Overline { text: "STILL RECOVERABLE"; }
+            if DiagnoseState.recoverable.length > 0: Bullets { items: DiagnoseState.recoverable; tone: Tone.good; }
+            if DiagnoseState.steps.length > 0: Overline { text: "NEXT STEPS"; }
+            for st[i] in DiagnoseState.steps: VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: (i + 1) + ". " + st.text;
+                    wrap: word-wrap;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-small;
+                    color: Theme.text;
+                    accessible-role: AccessibleRole.text;
+                }
+                if st.command != "": Text {
+                    text: st.command;
+                    wrap: word-wrap;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.t-caption;
+                    color: Theme.text-dim;
+                    accessible-role: AccessibleRole.text;
+                }
+            }
+            if DiagnoseState.do-not.length > 0: Overline { text: "DO NOT"; }
+            if DiagnoseState.do-not.length > 0: Bullets { items: DiagnoseState.do-not; tone: Tone.bad; }
+        }
+    }
+    if DiagnoseState.tab == 2: ReportText {
+        vertical-stretch: 1;
+        min-height: 200px;
+        label: "Diagnosis report";
+        text: DiagnoseState.report;
+        empty-text: "The whole diagnosis as text, to select and copy, shows here.";
+    }
+}
+
+export component DiagnosePage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Diagnose";
+            subtitle: "What is wrong with a drive or disk and what to do next, from what it says about itself. Read-only: nothing is written and the medium is not read.";
+            VerticalLayout { alignment: center; RunButton { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            VerticalLayout {
+                width: 360px;
+                spacing: Theme.s3;
+                DevicePanel { }
+                Rectangle { vertical-stretch: 1; }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                StatePanel { vertical-stretch: 0; }
+                DetailTabs { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Diagnose"; narrow: true; RunButton { } }
+            DevicePanel { }
+            StatePanel { }
+            DetailTabs { height: 440px; }
+        }
+    }
+}

@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Images: open a disc image (ISO, BIN/CUE, CCD, CHD, MDS, NRG, CDI and
+// containers), see its layout, map and files with what is damaged, and
+// run the image tools: extract files, convert, verify, hashes, a DAT
+// check and a redumper import. New files always get new names; the image
+// is never changed. Narrow: one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Images page.
+
+import { Theme, Tone } from "../theme.slint";
+import { PagePhase } from "../pagestate.slint";
+import { ImagesState } from "../pagestate2.slint";
+import { Button, ButtonKind, Toggle, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel, Overline } from "../components/controls.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { SectorMap } from "../components/sectormap.slint";
+import { ReportText } from "../components/checklist.slint";
+import { PageTitle, Banner, Segmented, Chooser, ListPane, PageTab } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component ImagePanel inherits Panel {
+    title: "IMAGE";
+    FilePicker {
+        label: "Disc image";
+        path: ImagesState.image;
+        button-text: "Open…";
+        enabled: !ImagesState.busy && !ImagesState.opening;
+        choose => { ImagesState.open-image(); }
+    }
+    if ImagesState.opening: HorizontalLayout {
+        spacing: Theme.s2;
+        Spinner { size: 14px; }
+        Small { text: "Reading the image…"; horizontal-stretch: 1; }
+    }
+    if ImagesState.has-image: StatGrid { stats: ImagesState.stats; columns: 2; }
+}
+
+component ToolsPanel inherits Panel {
+    title: "TOOLS";
+    FilePicker {
+        label: "New files go to";
+        path: ImagesState.out;
+        placeholder: "The image's folder";
+        enabled: ImagesState.tools-enabled;
+        choose => { ImagesState.choose-out(); }
+    }
+    Overline { text: "FILES"; }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "Extract intact";
+            horizontal-stretch: 1;
+            enabled: ImagesState.can-extract;
+            hint: "Copy the files that read completely into a new folder (Ctrl+Return)";
+            clicked => { ImagesState.run("extract"); }
+        }
+        Button {
+            text: "Extract all";
+            horizontal-stretch: 1;
+            enabled: ImagesState.can-extract;
+            hint: "Also the damaged files, with zeros where sectors are missing";
+            clicked => { ImagesState.run("extract-all"); }
+        }
+    }
+    Button {
+        text: "Salvage partial files…";
+        enabled: ImagesState.tools-enabled;
+        hint: "Open the image on the Salvage page to keep what can be used of damaged files";
+        clicked => { ImagesState.salvage(); }
+    }
+    Overline { text: "CONVERT"; }
+    Chooser {
+        label: "Convert to";
+        options: ImagesState.targets;
+        current <=> ImagesState.target;
+        enabled: ImagesState.tools-enabled;
+        chosen(i) => { ImagesState.set-target(i); }
+    }
+    Toggle {
+        label: "Repair sector headers";
+        description: "Rebuild the sync, header and error correction fields of the sectors that can be";
+        checked: ImagesState.repair;
+        enabled: ImagesState.tools-enabled;
+        toggled(v) => { ImagesState.set-repair(v); }
+    }
+    Button {
+        text: "Convert";
+        enabled: ImagesState.tools-enabled;
+        hint: "Write a new image in the chosen format next to the original";
+        clicked => { ImagesState.run("convert"); }
+    }
+    Overline { text: "CHECK"; }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "Verify";
+            horizontal-stretch: 1;
+            enabled: ImagesState.can-verify;
+            hint: "Check every sector's error detection and correction codes";
+            clicked => { ImagesState.run("verify"); }
+        }
+        Button {
+            text: "Hashes";
+            horizontal-stretch: 1;
+            enabled: ImagesState.tools-enabled;
+            hint: "CRC32, MD5 and SHA-1 of the image's tracks";
+            clicked => { ImagesState.run("hashes"); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "DAT check…";
+            horizontal-stretch: 1;
+            enabled: ImagesState.tools-enabled;
+            hint: "Compare the image with a Redump or No-Intro DAT file";
+            clicked => { ImagesState.choose-dat(); }
+        }
+        Button {
+            text: "Import dump…";
+            horizontal-stretch: 1;
+            enabled: !ImagesState.busy;
+            hint: "Make a BIN/CUE image from a redumper .scram dump";
+            clicked => { ImagesState.import-dump(); }
+        }
+    }
+}
+
+component StopButton {
+    HorizontalLayout {
+        if ImagesState.busy: Button {
+            text: ImagesState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: ImagesState.phase == PagePhase.working;
+            hint: "Stop the tool";
+            clicked => { ImagesState.stop(); }
+        }
+        if !ImagesState.busy: Button {
+            text: "Open image…";
+            kind: ButtonKind.primary;
+            hint: "Open a disc image";
+            clicked => { ImagesState.open-image(); }
+        }
+    }
+}
+
+component JobPanel inherits Panel {
+    title: "IMAGE TOOLS";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if ImagesState.busy || ImagesState.opening: Spinner { size: 14px; }
+            if !ImagesState.busy && !ImagesState.opening: StatusLight { tone: ImagesState.headline-tone; label: ImagesState.word; }
+        }
+        Text {
+            text: ImagesState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: ImagesState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(ImagesState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: ImagesState.word; tone: ImagesState.word-tone; } }
+    }
+    if ImagesState.busy: ProgressBar { progress: ImagesState.fraction; label: "Progress"; height: 8px; }
+    if ImagesState.has-extracted && !ImagesState.busy: HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Open folder";
+            hint: "Show the new files";
+            clicked => { ImagesState.open-folder(); }
+        }
+    }
+}
+
+component DetailTabs inherits Panel {
+    in property <bool> narrow;
+    inner-padding: Theme.s3;
+    HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        accessible-role: tab-list;
+        accessible-label: "Image details";
+        PageTab { text: "FILES"; count: ImagesState.file-total > 0 ? ImagesState.file-total + "" : ""; active: ImagesState.tab == 0; activate => { ImagesState.tab = 0; } }
+        PageTab { text: "MAP"; active: ImagesState.tab == 1; activate => { ImagesState.tab = 1; } }
+        PageTab { text: "LAYOUT"; active: ImagesState.tab == 2; activate => { ImagesState.tab = 2; } }
+        PageTab { text: "REPORT"; active: ImagesState.tab == 3; activate => { ImagesState.tab = 3; } }
+    }
+    if ImagesState.tab == 0: HorizontalLayout {
+        spacing: Theme.s3;
+        Segmented {
+            label: "Show files";
+            options: ["All", "Problems", "Intact"];
+            current <=> ImagesState.filter;
+            chosen(i) => { ImagesState.set-filter(i); }
+        }
+        if !root.narrow: Small { text: ImagesState.files-summary; horizontal-stretch: 1; vertical-alignment: center; }
+    }
+    if ImagesState.tab == 0: ListPane {
+        vertical-stretch: 1;
+        min-height: 200px;
+        label: "Files in the image";
+        rows: ImagesState.files;
+        total: ImagesState.file-total;
+        current <=> ImagesState.file-current;
+        row-h: 44px;
+        empty-text: ImagesState.has-image ? "The image has no file list (not a data disc with 2048-byte sectors, or no file system was found)." : "Open an image: its files show here with what is intact, damaged or lost.";
+        window(f, c) => { ImagesState.files-window(f, c); }
+        select(i) => { ImagesState.select-file(i); }
+    }
+    if ImagesState.tab == 1 && !ImagesState.has-map: Small {
+        vertical-stretch: 1;
+        min-height: 200px;
+        text: "The map shows which sectors of the image were read and which are missing, from the image's map file (made by a backup or a rescue).";
+        color: Theme.text-faint;
+    }
+    if ImagesState.tab == 1 && ImagesState.has-map: SectorMap {
+        vertical-stretch: 1;
+        min-height: 200px;
+        cells: ImagesState.map-cells;
+        legend: ImagesState.map-legend;
+        scale-text: ImagesState.map-scale;
+        summary: ImagesState.map-summary;
+        geometry(c, r) => { ImagesState.map-geometry(c, r); }
+        describe(i) => { return ImagesState.map-describe(i); }
+        zoom-in(i) => { ImagesState.map-zoom-in(i); }
+        zoom-out => { ImagesState.map-zoom-out(); }
+        zoom-reset => { ImagesState.map-zoom-reset(); }
+    }
+    if ImagesState.tab == 2: ReportText {
+        vertical-stretch: 1;
+        min-height: 200px;
+        label: "Image layout";
+        text: ImagesState.layout;
+        empty-text: "Open an image to see its sessions, tracks and notes.";
+    }
+    if ImagesState.tab == 3: ReportText {
+        vertical-stretch: 1;
+        min-height: 200px;
+        label: "Tool report";
+        text: ImagesState.report;
+        empty-text: "The report of the last tool shows here.";
+    }
+}
+
+export component ImagesPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Images";
+            subtitle: "Inspect a disc image, see what is damaged, and extract, convert, verify or hash it. New files get new names; the image is never changed.";
+            VerticalLayout { alignment: center; StopButton { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 360px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    ImagePanel { }
+                    ToolsPanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                JobPanel { vertical-stretch: 0; }
+                DetailTabs { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Images"; narrow: true; StopButton { } }
+            ImagePanel { }
+            JobPanel { }
+            DetailTabs { height: 440px; narrow: true; }
+            ToolsPanel { }
+        }
+    }
+}

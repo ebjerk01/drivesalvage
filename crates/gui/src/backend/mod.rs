@@ -17,6 +17,10 @@ pub mod demo_audio;
 pub mod demo_library;
 pub mod demo_pages;
 pub mod pages;
+// The pages of wave B (Disk rescue, Files, Images, Salvage, Diagnose).
+pub mod appcore_pages_b;
+pub mod demo_pages_b;
+pub mod pages_b;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -142,7 +146,7 @@ pub enum Event {
 
 /// The engine as the pages see it. Methods block; the app calls them on a
 /// worker thread.
-pub trait Backend: pages::Pages + Send + Sync {
+pub trait Backend: pages::Pages + pages_b::PagesB + Send + Sync {
     /// The optical drives (no device I/O).
     fn drives(&self) -> Vec<DriveInfo>;
     /// Ask the drive what disc it holds.

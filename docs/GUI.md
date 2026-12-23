@@ -2,7 +2,8 @@
 
 `crates/gui` builds `drivesalvage-gui`, a second desktop front end next to
 the GTK 4 app (`drivesalvage-ui`). It is a preview: Disc backup, Audio CD,
-Disc library, Drives and Work log are complete; every other page is listed
+Disc library, Disk rescue, Files, Diagnose, Images, Salvage, Drives and
+Work log are complete; every other page is listed
 in the sidebar with a "coming in the new UI" note. It is not part of the
 .deb package yet.
 
@@ -21,15 +22,27 @@ the Slint UI, the page state machines and a thin adapter.
 | Disc library | batch console: one card per drive (light, disc, step, progress) and the queue of discs (`appcore::library::BatchView`); batch settings (drives, preset, duplicates, copy protection, limits, name); the catalogue with search and each disc's last bit-rot check (`appcore::library_view`); batch reports; the library check (`appcore::library_check`); the background service's status when it runs (`appcore::service_client`) |
 | Drives | every optical drive and disk: model, firmware, capabilities, drive database match, health, the connection from the host controller to the device; read-only probes |
 | Work log | the job index with filters and search, each job's work log, its folder |
+| Disk rescue | a failing disk (or an image file) into a job folder with its map (`appcore::rescue`): the disk list with SMART for the selected disk (`appcore::disks`; ATA, NVMe, SCSI as appcore reads them), destination folder and name or an earlier rescue to continue, read options (extra passes, no scrape, reverse, direct, wait for a disk that drops out, read timeout), the safety checks re-run after every change (same disk, ZFS member, system disk, free space: appcore's dry run) with the allow switches, the live sector map, the events, the summary and "Browse files" |
+| Files | partitions and files with intact / damaged / deleted ratings, search, deleted files on demand, copy the selection or everything into a new or empty folder (`appcore::diskfiles`). Entry points (`appcore::sources`): disk images and rescued disks with their map, `.dsvol` RAID/LVM volumes, qcow2 / VMDK / VDI / E01 / VHD(X); a ZFS pool from its disks' images with the txg to read (rewind), the dataset or snapshot (encrypted datasets are reported, not read); Android images (super with slot A/B, sparse, EROFS, F2FS; FBE/FDE reported, not decrypted) |
+| Diagnose | a drive or disk, or saved identify / log / smartctl reports (`appcore::diagnose`): state, findings, what is still recoverable, next steps with their command lines, what not to do, firmware notes, the whole report as selectable text, and the next step's page with the device chosen |
+| Images | open a disc image (`appcore::images`): layout, map, files with intact / damaged / lost and a filter (`appcore::damage`); extract intact or all files, convert (with header repair), verify, hashes, a DAT check, a redumper import; new files always get new names; "Salvage partial files" hands the image to Salvage |
+| Salvage | partial-file salvage of an image with its map (`appcore::salvage`): every damaged file decoded as far as it goes, with previews and shortened copies, optionally the intact files and a PhotoRec carve |
 
 Each page has a toolkit-free state machine (`src/audio.rs`,
-`src/library.rs`, `src/drives.rs`, `src/worklog.rs`) and glue in
-`src/pages/` that fills its Slint global (`ui/pagestate.slint`). Engine work
-runs on worker threads behind the `backend::pages::Pages` trait (real:
-`appcore_pages.rs`; demo: `demo_pages.rs`, `demo_audio.rs`,
-`demo_library.rs`); results come back through a mailbox drained on the UI
-thread. Ctrl+Return starts and Ctrl+. stops the page's job (a running rip
-or batch asks first), F5 reads the page's data again.
+`src/library.rs`, `src/drives.rs`, `src/worklog.rs`, `src/rescue.rs`,
+`src/files.rs`, `src/diagnose.rs`, `src/images.rs`, `src/salvage.rs`) and
+glue in `src/pages/` that fills its Slint global (`ui/pagestate.slint`,
+`ui/pagestate2.slint`). Engine work runs on worker threads behind the
+`backend::pages::Pages` and `backend::pages_b::PagesB` traits (real:
+`appcore_pages.rs`, `appcore_pages_b.rs`; demo: `demo_pages.rs`,
+`demo_audio.rs`, `demo_library.rs`, `demo_pages_b.rs`); results come back
+through a mailbox drained on the UI thread, job events in batches of at
+most ~12 a second (`src/pages/kit_b.rs`). Ctrl+Return starts and Ctrl+.
+stops the page's job (a running job asks first), F5 reads the page's data
+again. File and folder choosers use the XDG portal; the pages' setters
+(`pages::rescue::set_folder`, `pages::files::open_image` and the like) are
+public for tests. Disk rescue lists only disks the device filter allows
+(below) and refuses a block device outside its list.
 
 ## Build and run
 
@@ -64,6 +77,7 @@ The backend refuses a probe, read or eject of any device outside that list.
 | `ui/pages/` | Disc backup, Audio CD, Disc library, Drives, Work log, the component gallery, placeholders |
 | `ui/state.slint` | the globals the Rust side fills (`AppState`, `BackupState`, `GalleryState`) |
 | `ui/pagestate.slint` | the other pages' globals (`AudioState`, `LibraryState`, `DrivesState`, `WorklogState`) |
+| `ui/pagestate2.slint` | Disk rescue, Files, Images, Salvage and Diagnose (`RescueState`, `FilesState`, `ImagesState`, `SalvageState`, `DiagnoseState`) |
 | `src/pages/` | the other pages' glue, the mailbox, their screenshot states |
 | `src/app.rs` | wires the window to the state machine and the worker |
 | `src/backup.rs` | the Disc backup state machine (no toolkit) |
@@ -137,8 +151,10 @@ states `backup-idle`, `backup-reading`, `backup-cancel-confirm`,
 `placeholder-settings`, and for each other page `-idle`, `-working`,
 `-problems` and `-error` (`worklog-*`, `drives-*`, `audio-*` plus
 `audio-map` and `audio-result`, `library-*` plus `library-catalogue`,
-`library-reports`, `library-check` and `library-checking`; `--only` takes a
-prefix) at 1280x800 and 420x800, scale 1 and 2, to
+`library-reports`, `library-check` and `library-checking`, `rescue-*` plus
+`rescue-summary`, `files-*` plus `files-zfs` and `files-android`,
+`images-*` plus `images-map` and `images-report`, `salvage-*`,
+`diagnose-*` plus `diagnose-steps`; `--only` takes a part of the name) at 1280x800 and 420x800, scale 1 and 2, to
 `DIR/NAME-WxH@Sx.png`. Demo data only: no device is opened and no file is
 written except the PNGs. `scripts/check.sh` renders one state as a smoke
 test.
@@ -153,11 +169,20 @@ test.
   the keyboard to its result; `tests/pages.rs` drives Work log, Drives,
   Audio CD (rip, sector map, problems, verify; stop asks first) and Disc
   library (batch, catalogue search, reports, library check; stop asks
-  first) from the keyboard with the demo backend.
+  first) from the keyboard with the demo backend; `tests/pages_b.rs` does
+  the same for Disk rescue (gates in order, the refusal, a run, stop asks
+  first), Files (image, ZFS pool with txg rewind and an encrypted dataset,
+  Android, `.dsvol`; tree, search, copy), Images (filter, extract, verify,
+  a missing image), Salvage (handed over from Images) and Diagnose (on to
+  Disk rescue with the disk chosen; a drive that does not answer).
 - `scripts/vtest/guitest.sh` (needs vhba and xorriso): a DSTEST virtual
   drive with replayed damage; backup, retry and re-export driven from the
   keyboard with the real backend, limited to that drive; then a two-track
-  virtual audio CD ripped and verified through the Audio CD page.
+  virtual audio CD ripped and verified through the Audio CD page; then
+  (needs mkfs.ext4) an ext4 image file made from a folder is rescued
+  through Disk rescue with the real backend (`tests/disk_e2e.rs`; an image
+  file, never a disk), opened with "Browse files", and every file copied
+  out through Files and compared with the folder.
 
 ## Licence
 

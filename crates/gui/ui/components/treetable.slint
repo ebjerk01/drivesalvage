@@ -152,8 +152,11 @@ export component TreeTable {
         }
     }
     if root.total == 0: Text {
+        x: Theme.s4;
         y: header.height;
+        width: parent.width - 2 * Theme.s4;
         height: parent.height - header.height;
+        wrap: word-wrap;
         text: root.empty-text;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -175,7 +178,7 @@ export component TreeTable {
             if e.text == Key.Home { root.move-to(0); return accept; }
             if e.text == Key.End { root.move-to(root.total - 1); return accept; }
             if e.text == Key.RightArrow || e.text == Key.LeftArrow { root.toggle(root.current); return accept; }
-            if e.text == Key.Return { root.activate(root.current); return accept; }
+            if e.text == Key.Return && !e.modifiers.control { root.activate(root.current); return accept; }
             return reject;
         }
     }

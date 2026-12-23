@@ -4,7 +4,8 @@
 # virtual drives, driven from the keyboard through Slint's testing backend
 # (no window): the Disc backup page on a disc with replayed damage (backup,
 # retry and re-export), then the Audio CD page on an audio CD (secure rip
-# and verify).
+# and verify), then Disk rescue of an image file and a Files copy from the
+# rescued image.
 #
 #   scripts/vtest/guitest.sh [WORKDIR]
 #
@@ -18,6 +19,7 @@ here=$repo/scripts/vtest
 
 cargo build -q -p drivesalvage || exit 2
 cargo test -q -p drivesalvage-gui --test vdrive --no-run || exit 2
+cargo test -q -p drivesalvage-gui --test disk_e2e --no-run || exit 2
 target=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 export DRIVESALVAGE=${DRIVESALVAGE:-$target/debug/drivesalvage}
 # shellcheck source=lib.sh
@@ -57,4 +59,27 @@ DS_GUI_E2E_AUDIO=$work/rips DRIVESALVAGE_GUI_VENDOR=DSTEST DRIVESALVAGE_GUI_DRIV
   cargo test -q -p drivesalvage-gui --test vdrive audio -- --nocapture
 astatus=$?
 if [[ $astatus -eq 0 ]]; then echo "PASS  gui audio CD rip and verify"; else echo "FAIL  gui audio CD"; fi
-[[ $status -eq 0 && $astatus -eq 0 ]]
+# Disk rescue of an image file (an ext4 file system made from a folder;
+# no disk and no loop device), then Files: read the rescued image and copy
+# everything out, compared with the folder.
+dstatus=0
+if command -v mkfs.ext4 >/dev/null; then
+  mkdir -p "$work/disktree/docs/2025" "$work/disktree/photos" "$work/rescues"
+  for i in $(seq 1 12); do head -c $((20000 + i * 977)) /dev/urandom >"$work/disktree/photos/img$i.jpg"; done
+  echo "minutes of the meeting" >"$work/disktree/docs/2025/notes.txt"
+  head -c 300000 /dev/urandom >"$work/disktree/docs/report.pdf"
+  rm -f "$work/disk.img"
+  truncate -s 32M "$work/disk.img"
+  mkfs.ext4 -q -F -d "$work/disktree" -L VTESTDISK "$work/disk.img" || dstatus=2
+  if [[ $dstatus -eq 0 ]]; then
+    # The rescue's work log goes to a state folder of its own.
+    DS_GUI_E2E_DISK=$work/disk.img DS_GUI_E2E_TREE=$work/disktree DS_GUI_E2E_RESCUE=$work/rescues \
+      DRIVESALVAGE_GUI_VENDOR=DSTEST XDG_STATE_HOME=$work/state \
+      cargo test -q -p drivesalvage-gui --test disk_e2e -- --nocapture
+    dstatus=$?
+  fi
+  if [[ $dstatus -eq 0 ]]; then echo "PASS  gui disk rescue and files copy"; else echo "FAIL  gui disk rescue"; fi
+else
+  echo "SKIP  gui disk rescue (mkfs.ext4 is needed)"
+fi
+[[ $status -eq 0 && $astatus -eq 0 && $dstatus -eq 0 ]]

@@ -151,7 +151,7 @@ export component Sidebar inherits Rectangle {
             if e.text == Key.UpArrow { root.cursor = Math.max(0, root.cursor - 1); return accept; }
             if e.text == Key.Home { root.cursor = 0; return accept; }
             if e.text == Key.End { root.cursor = root.items.length - 1; return accept; }
-            if (e.text == Key.Return || e.text == Key.Space) && root.cursor >= 0 && root.cursor < root.items.length {
+            if (e.text == Key.Return || e.text == Key.Space) && !e.modifiers.control && root.cursor >= 0 && root.cursor < root.items.length {
                 root.navigate(root.items[root.cursor].id);
                 return accept;
             }

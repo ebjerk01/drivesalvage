@@ -293,7 +293,7 @@ export component PageTab {
         focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
         focus-lost => { root.kb-focus = false; }
         key-pressed(e) => {
-            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat { root.activate(); return accept; }
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat && !e.modifiers.control { root.activate(); return accept; }
             return reject;
         }
     }
@@ -495,7 +495,7 @@ export component Chooser {
             if e.text == Key.UpArrow || e.text == Key.LeftArrow { root.pick(root.current - 1); return accept; }
             if e.text == Key.Home { root.pick(0); return accept; }
             if e.text == Key.End { root.pick(root.options.length - 1); return accept; }
-            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat { popup.show(); return accept; }
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat && !e.modifiers.control { popup.show(); return accept; }
             return reject;
         }
     }
@@ -657,7 +657,7 @@ export component ListPane {
             if e.text == Key.PageUp { root.move-to(root.current - page); return accept; }
             if e.text == Key.Home { root.move-to(0); return accept; }
             if e.text == Key.End { root.move-to(root.total - 1); return accept; }
-            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat && root.current >= 0 { root.activate(root.current); return accept; }
+            if (e.text == Key.Return || e.text == Key.Space) && !e.repeat && !e.modifiers.control && root.current >= 0 { root.activate(root.current); return accept; }
             return reject;
         }
     }

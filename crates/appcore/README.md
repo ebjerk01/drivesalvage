@@ -24,6 +24,7 @@ reached over D-Bus with `zbus` (blocking API), not gio.
 | `settings`, `alerts` | App settings (JSON under `XDG_CONFIG_HOME`), the Alerts form |
 | `sectormap`, `damage`, `xa` | Sector map model and deltas, damaged-file rows, unrecovered sectors of raw CD sessions |
 | `images`, `ecc`, `salvage`, `diskfiles` | Image, error-correction, salvage and file-system (Files page) jobs |
+| `sources` | The Files page's entry points beyond disk images: ZFS pools from member images (txgs, datasets, snapshots, rewind), Android images, and what an input file is |
 | `rescue`, `disks`, `diagnose` | Disk rescue jobs, the machine's disks and SMART verdicts, drive diagnosis |
 | `audio`, `burn`, `tape`, `vdrives` | Audio CD rip, burn and write-image, DV tape capture, virtual drives |
 | `library`, `library_check`, `service_client` | Disc library batches, the library check, the background service client |

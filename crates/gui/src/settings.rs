@@ -29,6 +29,8 @@ pub struct Settings {
     pub archive_library: Option<PathBuf>,
     pub archive_minutes: u32,
     pub archive_names: bool,
+    /// Disk rescue: where rescue job folders go (the GTK app's key).
+    pub rescue_folder: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -44,6 +46,7 @@ impl Default for Settings {
             archive_library: None,
             archive_minutes: 20,
             archive_names: false,
+            rescue_folder: None,
         }
     }
 }
@@ -100,6 +103,7 @@ impl Settings {
             extract: flag("extract", d.extract),
             auto_eject: flag("auto_eject", d.auto_eject),
             reduced_motion: flag("gui_reduced_motion", d.reduced_motion),
+            rescue_folder: folder("rescue_folder"),
         }
     }
 
@@ -116,6 +120,7 @@ impl Settings {
         m.insert("archive_library".into(), json!(self.archive_library));
         m.insert("archive_minutes".into(), json!(self.archive_minutes));
         m.insert("archive_names".into(), json!(self.archive_names));
+        m.insert("rescue_folder".into(), json!(self.rescue_folder));
         let dir = path.parent().ok_or("Invalid settings path")?;
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let tmp = path.with_extension("tmp");

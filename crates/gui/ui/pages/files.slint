@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Files: read the partitions and files of a disk image or rescued disk
+// (also qcow2, VMDK, VDI, E01, VHD and .dsvol RAID/LVM volumes), of a ZFS
+// pool from its disks' images (dataset, snapshot, txg rewind) or of an
+// Android image (super, sparse, EROFS, F2FS), with what is intact,
+// damaged or deleted, and copy them out into a new folder. On the left
+// where the files come from and where copies go; on the right the job and
+// the file tree. Narrow: one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Files page.
+
+import { Theme, Tone } from "../theme.slint";
+import { PagePhase } from "../pagestate.slint";
+import { FilesState } from "../pagestate2.slint";
+import { Button, ButtonKind, Toggle, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel, Overline } from "../components/controls.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { TreeTable } from "../components/treetable.slint";
+import { PageTitle, Banner, Segmented, Chooser, SearchField } from "../components/pagekit.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component SourcePanel inherits Panel {
+    title: "SOURCE";
+    Segmented {
+        label: "Where the files are";
+        options: ["Disk image", "ZFS pool", "Android"];
+        current <=> FilesState.mode;
+        enabled: FilesState.options-enabled;
+        chosen(i) => { FilesState.set-mode(i); }
+    }
+    if FilesState.mode == 0: FilePicker {
+        label: "Image, virtual disk or .dsvol volume";
+        path: FilesState.image;
+        enabled: FilesState.options-enabled;
+        choose => { FilesState.choose-image(); }
+    }
+    if FilesState.mode == 0: HorizontalLayout {
+        spacing: Theme.s2;
+        Small { text: FilesState.map; horizontal-stretch: 1; font-size: Theme.t-caption; vertical-alignment: center; }
+        Button {
+            text: "Map…";
+            compact: true;
+            enabled: FilesState.options-enabled && FilesState.image != "";
+            hint: "Choose the rescue map of the image, so damaged files are known";
+            clicked => { FilesState.choose-map(); }
+        }
+        if FilesState.has-map: Button {
+            text: "No map";
+            compact: true;
+            kind: ButtonKind.ghost;
+            enabled: FilesState.options-enabled;
+            hint: "Read the image without a map";
+            clicked => { FilesState.clear-map(); }
+        }
+    }
+    if FilesState.mode == 0: Toggle {
+        label: "Search for lost partitions";
+        description: "Scan the whole image for file systems the partition table does not list (slower)";
+        checked: FilesState.search;
+        enabled: FilesState.options-enabled;
+        toggled(v) => { FilesState.set-search(v); }
+    }
+    if FilesState.mode == 1: VerticalLayout {
+        spacing: Theme.s2;
+        Overline { text: "DISK IMAGES OF THE POOL"; }
+        if FilesState.members.length == 0: Small { text: "Add the images of every disk of the pool (one is enough for a mirror)."; color: Theme.text-faint; }
+        for m in FilesState.members: Text {
+            text: m;
+            overflow: elide;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-caption;
+            color: Theme.text;
+            accessible-role: AccessibleRole.text;
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Button {
+                text: "Add disk images…";
+                horizontal-stretch: 1;
+                enabled: FilesState.options-enabled;
+                hint: "Choose the images of the pool's disks";
+                clicked => { FilesState.add-members(); }
+            }
+            if FilesState.members.length > 0: Button {
+                text: "Clear";
+                enabled: FilesState.options-enabled;
+                hint: "Start over with other images";
+                clicked => { FilesState.clear-members(); }
+            }
+        }
+        if FilesState.pool-busy: HorizontalLayout {
+            spacing: Theme.s2;
+            Spinner { size: 14px; }
+            Small { text: "Reading the pool…"; horizontal-stretch: 1; }
+        }
+        if FilesState.txgs.length > 1: Chooser {
+            label: "Pool state (txg)";
+            options: FilesState.txgs;
+            current <=> FilesState.txg;
+            enabled: FilesState.options-enabled && !FilesState.pool-busy;
+            chosen(i) => { FilesState.set-txg(i); }
+        }
+        if FilesState.datasets.length > 0: Chooser {
+            label: "Dataset or snapshot";
+            options: FilesState.datasets;
+            current <=> FilesState.dataset;
+            enabled: FilesState.options-enabled && !FilesState.pool-busy;
+            chosen(i) => { FilesState.set-dataset(i); }
+        }
+    }
+    if FilesState.mode == 2: FilePicker {
+        label: "Android image (super, sparse, EROFS, F2FS)";
+        path: FilesState.image;
+        enabled: FilesState.options-enabled;
+        choose => { FilesState.choose-image(); }
+    }
+    if FilesState.mode == 2: Segmented {
+        label: "Metadata slot of a super image";
+        options: ["Slot A", "Slot B"];
+        current <=> FilesState.slot;
+        enabled: FilesState.options-enabled;
+        chosen(i) => { FilesState.set-slot(i); }
+    }
+    if FilesState.source-text != "": Small { text: FilesState.source-text; accessible-role: AccessibleRole.text; accessible-live-region: polite; }
+    if !FilesState.can-scan && FilesState.scan-hint != "" && !FilesState.busy: Text {
+        text: FilesState.scan-hint;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.warn;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+component CopyPanel inherits Panel {
+    in property <bool> narrow;
+    title: "COPY OUT";
+    FilePicker {
+        label: "Copies go to (a new or empty folder)";
+        path: FilesState.out;
+        placeholder: "Next to the image, after reading the files";
+        enabled: FilesState.options-enabled && FilesState.has-tree;
+        choose => { FilesState.choose-out(); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: "Copy selected";
+            horizontal-stretch: 1;
+            enabled: FilesState.can-copy;
+            hint: FilesState.can-copy ? "Copy the selected file or folder" : FilesState.copy-hint;
+            clicked => { FilesState.copy-selected(); }
+        }
+        Button {
+            text: "Copy everything";
+            horizontal-stretch: 1;
+            enabled: FilesState.can-copy;
+            hint: FilesState.can-copy ? "Copy every file that was found" : FilesState.copy-hint;
+            clicked => { FilesState.copy-all(); }
+        }
+    }
+    Small {
+        text: "Damaged files are copied with what could be read; the parts that could not are zeros. Nothing in the image is changed.";
+        font-size: Theme.t-caption;
+        color: Theme.text-faint;
+    }
+    if FilesState.has-copy: StatGrid { stats: FilesState.copy-stats; columns: 2; }
+    if FilesState.has-copy: Button {
+        text: "Open folder";
+        hint: "Show the copied files";
+        clicked => { FilesState.open-out(); }
+    }
+}
+
+component ScanButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !FilesState.busy: Button {
+            text: FilesState.has-tree ? "Read again" : "Read files";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: FilesState.can-scan;
+            hint: FilesState.can-scan ? "Read the partitions and files (Ctrl+Return)" : FilesState.scan-hint;
+            clicked => { FilesState.scan(); }
+        }
+        if FilesState.busy: Button {
+            text: FilesState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: FilesState.phase == PagePhase.working;
+            hint: "Stop the listing or the copy";
+            clicked => { FilesState.stop(); }
+        }
+    }
+}
+
+component JobPanel inherits Panel {
+    title: "FILES";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if FilesState.busy: Spinner { size: 14px; }
+            if !FilesState.busy: StatusLight { tone: FilesState.headline-tone; label: FilesState.word; }
+        }
+        Text {
+            text: FilesState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: FilesState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(FilesState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: FilesState.word; tone: FilesState.word-tone; } }
+    }
+    if FilesState.busy: ProgressBar { progress: FilesState.fraction; label: "Progress"; height: 8px; }
+    for n in FilesState.notes: Text {
+        text: n;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-caption;
+        color: Theme.text-dim;
+    }
+}
+
+component TreePanel inherits Panel {
+    in property <bool> narrow;
+    inner-padding: Theme.s3;
+    title: "PARTITIONS AND FILES";
+    if !root.narrow: HorizontalLayout {
+        spacing: Theme.s3;
+        SearchField {
+            horizontal-stretch: 1;
+            label: "Search the files";
+            placeholder: "Search by name or path";
+            text <=> FilesState.query;
+            edited(t) => { FilesState.set-query(t); }
+        }
+        Toggle {
+            width: 300px;
+            label: "Deleted";
+            description: "Also show deleted files that can still be read";
+            checked: FilesState.deleted;
+            toggled(v) => { FilesState.set-deleted(v); }
+        }
+    }
+    if root.narrow: SearchField {
+        label: "Search the files";
+        placeholder: "Search by name or path";
+        text <=> FilesState.query;
+        edited(t) => { FilesState.set-query(t); }
+    }
+    if root.narrow: Toggle {
+        label: "Deleted";
+        description: "Also show deleted files that can still be read";
+        checked: FilesState.deleted;
+        toggled(v) => { FilesState.set-deleted(v); }
+    }
+    tree := TreeTable {
+        vertical-stretch: 1;
+        min-height: 220px;
+        narrow: root.narrow;
+        label: "Partitions and files";
+        status-title: "State";
+        detail-title: "Modified · detail";
+        rows: FilesState.rows;
+        total: FilesState.total;
+        current <=> FilesState.current;
+        empty-text: FilesState.empty-text;
+        window(f, c) => { FilesState.rows-window(f, c); }
+        toggle(i) => { FilesState.toggle(i); }
+        activate(i) => { FilesState.toggle(i); }
+        changed current => { FilesState.select(self.current); }
+    }
+    if FilesState.selection != "": Text {
+        text: FilesState.selection;
+        overflow: elide;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-caption;
+        color: Theme.text-dim;
+        accessible-role: AccessibleRole.text;
+        accessible-live-region: polite;
+    }
+}
+
+export component FilesPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Files";
+            subtitle: "See the partitions and files of a disk image, a ZFS pool or an Android image, with what is intact, damaged or deleted, and copy them out. Images are only read.";
+            VerticalLayout { alignment: center; ScanButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 360px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    SourcePanel { }
+                    CopyPanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                JobPanel { vertical-stretch: 0; }
+                TreePanel { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Files"; narrow: true; ScanButtons { } }
+            SourcePanel { }
+            JobPanel { }
+            TreePanel { height: 460px; narrow: true; }
+            CopyPanel { narrow: true; }
+        }
+    }
+}

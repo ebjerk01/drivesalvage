@@ -1455,6 +1455,7 @@ dependencies = [
  "drivesalvage-appcore",
  "drivesalvage-archive",
  "drivesalvage-core",
+ "drivesalvage-diag",
  "drivesalvage-dsr",
  "drivesalvage-image",
  "drivesalvage-master",

@@ -22,9 +22,17 @@ import { WorklogPage } from "pages/worklog.slint";
 import { DrivesPage } from "pages/drives.slint";
 import { AudioPage } from "pages/audio.slint";
 import { LibraryPage } from "pages/library.slint";
+// Wave B: Disk rescue, Files, Images, Salvage, Diagnose.
+import { CheckView, StepView, RescueState, FilesState, ImagesState, SalvageState, DiagnoseState } from "pagestate2.slint";
+import { RescuePage } from "pages/rescue.slint";
+import { FilesPage } from "pages/files.slint";
+import { ImagesPage } from "pages/images.slint";
+import { SalvagePage } from "pages/salvage.slint";
+import { DiagnosePage } from "pages/diagnose.slint";
 
 export { Theme, Tone, CellState, FocusTrace, DriveView, Stat, LegendItem, TreeRow, LogLine, NavItem, AppState, BackupState, GalleryState, JobPhase }
 export { ListRow, LogRow, HopView, PagePhase, WorklogState, DrivesState, AudioState, TrackRow, LibraryState, DriveChoice, CardView }
+export { CheckView, StepView, RescueState, FilesState, ImagesState, SalvageState, DiagnoseState }
 
 component Content {
     in property <bool> narrow;
@@ -34,6 +42,11 @@ component Content {
     if AppState.page == "drives": DrivesPage { narrow: root.narrow; width: parent.width; height: parent.height; }
     if AppState.page == "audio": AudioPage { narrow: root.narrow; width: parent.width; height: parent.height; }
     if AppState.page == "library": LibraryPage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "rescue": RescuePage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "files": FilesPage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "images": ImagesPage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "salvage": SalvagePage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "diagnose": DiagnosePage { narrow: root.narrow; width: parent.width; height: parent.height; }
     for p in AppState.pages: PlaceholderPage {
         width: parent.width;
         height: parent.height;
