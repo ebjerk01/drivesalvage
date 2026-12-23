@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Release: the package file is named as GitHub serves it (`.rc` in place of
+  `~rc`), so `sha256sum -c SHA256SUMS` works on downloaded files, and the
+  install commands in README and HANDBOOK name the file people download.
+
 ## [1.0.0-rc3] - 2026-12-23
 
 ### Added

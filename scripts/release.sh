@@ -115,6 +115,12 @@ if (( checks )); then
   echo "release.sh: checks passed"
 fi
 
-# 5. Checksums.
+# 5. Checksums. GitHub turns the "~" of a release asset's name into ".", so
+# the file gets that name here and SHA256SUMS lists the name people download:
+# `sha256sum -c SHA256SUMS` then works on the downloaded files.
+if [[ "$deb" == *"~"* ]]; then
+  mv -- "$deb" "${deb//\~/.}"
+  deb=${deb//\~/.}
+fi
 (cd "$dist" && sha256sum -- drivesalvage_*.deb > SHA256SUMS && cat SHA256SUMS)
 echo "release.sh: done: $deb"

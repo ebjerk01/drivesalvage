@@ -88,8 +88,13 @@ capture, plus the drives, the work log and settings.
 On Ubuntu 26.04 or Debian 13, install the Debian package:
 
 ```sh
-sudo apt install ./drivesalvage_1.0.0~rc3-1_amd64.deb
+sudo apt install ./drivesalvage_1.0.0.rc3-1_amd64.deb
 ```
+
+To check the download first, put `SHA256SUMS` from the release next to it and run
+`sha256sum -c SHA256SUMS`. The rc3 `SHA256SUMS` lists the file as
+`drivesalvage_1.0.0~rc3-1_amd64.deb`; compare its hash by eye with the output of
+`sha256sum drivesalvage_1.0.0.rc3-1_amd64.deb`.
 
 It installs the command-line tool `drivesalvage`, the desktop app `drivesalvage-gui`
 with its desktop entry, a small drive-state helper started through polkit, man pages

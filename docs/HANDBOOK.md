@@ -77,8 +77,11 @@ What it does **not** do:
 One package, `drivesalvage`, for Ubuntu 26.04 and Debian 13 (amd64):
 
 ```sh
-sudo apt install ./drivesalvage_1.0.0~rc3-1_amd64.deb
+sudo apt install ./drivesalvage_1.0.0.rc3-1_amd64.deb
 ```
+
+`SHA256SUMS` on the release page holds the package's checksum (rc3 lists the file
+name with `~rc3` in place of `.rc3`).
 
 To remove it again:
 
