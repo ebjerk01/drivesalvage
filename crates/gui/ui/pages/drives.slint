@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Drives: every optical drive and disk on the left; the selected one's
+// identity, capabilities, drive database entry, health, connection and
+// firmware on the right. Reading a device sends only read-only identify
+// and log commands. Narrow: one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Drives page.
+
+import { Theme, Tone } from "../theme.slint";
+import { DrivesState } from "../pagestate.slint";
+import { Button, ButtonKind, Badge, StatusLight, Spinner, Panel, Overline } from "../components/controls.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { PageTitle, Banner, ListPane, PropList, HopChain } from "../components/pagekit.slint";
+
+component DevicesPanel inherits Panel {
+    title: "DEVICES";
+    note: DrivesState.counts;
+    ListPane {
+        vertical-stretch: 1;
+        min-height: 200px;
+        label: "Drives and disks";
+        rows: DrivesState.devices;
+        total: DrivesState.device-total;
+        current <=> DrivesState.device-current;
+        empty-text: DrivesState.devices-note;
+        window(f, c) => { DrivesState.devices-window(f, c); }
+        select(i) => { DrivesState.select-device(i); }
+        activate(i) => { DrivesState.select-device(i); }
+    }
+    Text {
+        text: "Only read-only identify and log commands are sent. Reading SMART data of a disk usually needs root.";
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-caption;
+        color: Theme.text-faint;
+    }
+}
+
+component HeadPanel inherits Panel {
+    in property <bool> narrow;
+    title: DrivesState.has-device ? DrivesState.kind-word : "DEVICE";
+    note: DrivesState.node;
+    if !DrivesState.has-device: Text {
+        text: "Select a drive or disk to see what it is, what it can do and how it is connected.";
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-body;
+        color: Theme.text-dim;
+    }
+    if DrivesState.has-device: HorizontalLayout {
+        spacing: Theme.s3;
+        Text {
+            text: DrivesState.title;
+            horizontal-stretch: 1;
+            overflow: elide;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-title;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        if DrivesState.has-health: VerticalLayout { alignment: center; Badge { text: DrivesState.health-word; tone: DrivesState.health-tone; } }
+        Button {
+            text: "Check again";
+            compact: true;
+            enabled: !DrivesState.busy;
+            hint: "Ask the device again (read-only identify and logs)";
+            clicked => { DrivesState.again(); }
+        }
+    }
+    if DrivesState.has-device: HorizontalLayout {
+        spacing: Theme.s2;
+        if DrivesState.busy: Spinner { size: 14px; y: (parent.height - 14px) / 2; }
+        if !DrivesState.busy: VerticalLayout { alignment: center; StatusLight { tone: DrivesState.headline-tone; label: DrivesState.headline; } }
+        Text {
+            text: DrivesState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: Theme.tone-color(DrivesState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+    }
+    if DrivesState.has-details: StatGrid { stats: DrivesState.identity; columns: root.narrow ? 2 : 3; }
+}
+
+component CapsPanel inherits Panel {
+    title: "CAPABILITIES";
+    PropList { items: DrivesState.capabilities; key-width: 170px; }
+    if DrivesState.profiles != "": Overline { text: "MEDIA PROFILES"; }
+    if DrivesState.profiles != "": Text {
+        text: DrivesState.profiles;
+        wrap: word-wrap;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-small;
+        color: Theme.text;
+    }
+    if DrivesState.writes != "": Text {
+        text: "Writes: " + DrivesState.writes;
+        wrap: word-wrap;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+    }
+}
+
+component DbPanel inherits Panel {
+    title: "DRIVE DATABASE";
+    if DrivesState.db.length > 0: PropList { items: DrivesState.db; key-width: 170px; }
+    if DrivesState.db.length == 0: Text {
+        text: DrivesState.db-note;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+    }
+}
+
+component HealthPanel inherits Panel {
+    title: "HEALTH (SMART)";
+    note: DrivesState.health-word;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout { alignment: start; padding-top: 3px; StatusLight { tone: DrivesState.health-tone; label: DrivesState.health-word; } }
+        Text {
+            horizontal-stretch: 1;
+            text: DrivesState.health-text;
+            wrap: word-wrap;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-small;
+            color: Theme.tone-color(DrivesState.health-tone);
+        }
+    }
+}
+
+component WirePanel inherits Panel {
+    title: "CONNECTION";
+    HopChain { hops: DrivesState.hops; }
+    if DrivesState.hops.length == 0: Text {
+        text: "sysfs shows no connection for this device.";
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+    }
+}
+
+component FirmwarePanel inherits Panel {
+    title: "FIRMWARE";
+    Text {
+        text: DrivesState.firmware;
+        wrap: word-wrap;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-small;
+        color: Theme.text;
+    }
+    if DrivesState.errors != "": Banner { text: DrivesState.errors; tone: Tone.warn; }
+}
+
+component DetailColumn {
+    in property <bool> narrow;
+    VerticalLayout {
+        spacing: Theme.s3;
+        HeadPanel { narrow: root.narrow; }
+        if DrivesState.has-details && DrivesState.has-health: HealthPanel { }
+        if DrivesState.has-details && DrivesState.optical: DbPanel { }
+        if DrivesState.has-details && DrivesState.optical: CapsPanel { }
+        if DrivesState.has-details: WirePanel { }
+        if DrivesState.has-details: FirmwarePanel { }
+    }
+}
+
+export component DrivesPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Drives";
+            subtitle: "What each drive and disk is, what it can do, what the drive database knows about it, its health and how it is connected.";
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Refresh";
+                    compact: true;
+                    kind: ButtonKind.ghost;
+                    hint: "Look for drives again (F5)";
+                    clicked => { DrivesState.refresh(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            DevicesPanel { width: 380px; }
+            Flickable {
+                horizontal-stretch: 1;
+                content-width: self.width;
+                content-height: Math.max(self.height, col.preferred-height);
+                col := DetailColumn { x: 0; y: 0; width: parent.width; height: self.preferred-height; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Drives"; narrow: true; }
+            DevicesPanel { height: 330px; }
+            DetailColumn { narrow: true; }
+        }
+    }
+}

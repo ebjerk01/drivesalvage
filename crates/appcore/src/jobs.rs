@@ -26,9 +26,21 @@ pub fn state_job_folder(kind: &str) -> Result<PathBuf> {
     };
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
     let name = format!("{kind}-{}", crate::clock::stamp_ms(&crate::clock::now()));
-    let p = base.join(name);
-    std::fs::create_dir(&p).map_err(|e| e.to_string())?;
-    Ok(p)
+    // Two jobs of one kind can start in the same millisecond (a batch on
+    // several drives, parallel tests): the later ones get -2, -3, ...
+    for n in 1u32.. {
+        let p = if n == 1 {
+            base.join(&name)
+        } else {
+            base.join(format!("{name}-{n}"))
+        };
+        match std::fs::create_dir(&p) {
+            Ok(()) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    unreachable!("the loop returns")
 }
 
 /// Test runs keep their job folders in `TMP/ds-ui-test-jobs-PID`; remove the
@@ -171,6 +183,21 @@ pub fn run<T>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn jobs_of_one_kind_in_the_same_millisecond_get_their_own_folders() {
+        let kind = "same-ms-test";
+        let folders: Vec<_> = (0..20)
+            .map(|_| super::state_job_folder(kind).unwrap())
+            .collect();
+        let mut unique = folders.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), folders.len(), "{folders:?}");
+        for f in &folders {
+            std::fs::remove_dir(f).unwrap();
+        }
+    }
+
     use super::*;
 
     #[test]

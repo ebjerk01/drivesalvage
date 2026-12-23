@@ -1,0 +1,574 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Disc library: an ARM-style multi-drive console. The library folder and
+// the batch settings on the left; on the right the batch (state, one card
+// per drive with its status light and current disc, the queue of discs)
+// and, in tabs, the catalogue with search and each disc's bit-rot check
+// status, the batch reports, and the library check. Below
+// Theme.narrow-below everything stacks in one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Disc library page and docs/ARCHIVE.md.
+
+import { Theme, Tone } from "../theme.slint";
+import { LibraryState, PagePhase, CardView, DriveChoice } from "../pagestate.slint";
+import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Overline, Panel } from "../components/controls.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { PageTitle, Banner, Segmented, Chooser, PageTab, ListPane, SearchField, PropList } from "../components/pagekit.slint";
+
+component FolderPanel inherits Panel {
+    title: "LIBRARY";
+    FilePicker {
+        label: "Library folder";
+        path: LibraryState.folder;
+        enabled: LibraryState.options-enabled && !LibraryState.checking;
+        choose => { LibraryState.choose-folder(); }
+    }
+    if LibraryState.summary != "": Text {
+        text: LibraryState.summary;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+    }
+    if LibraryState.error != "": Banner { text: LibraryState.error; tone: Tone.bad; }
+    if LibraryState.service != "": Banner { text: LibraryState.service; tone: Tone.accent; }
+}
+
+component BatchPanel inherits Panel {
+    title: "BATCH";
+    Overline { text: "DRIVES"; }
+    if LibraryState.drives.length == 0: Text {
+        text: "No optical drive found.";
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-faint;
+    }
+    for d[i] in LibraryState.drives: Toggle {
+        label: d.title;
+        checked: d.on;
+        enabled: LibraryState.options-enabled;
+        toggled(v) => { LibraryState.toggle-drive(i, v); }
+    }
+    Chooser {
+        label: "Preset";
+        options: LibraryState.presets;
+        current <=> LibraryState.preset;
+        enabled: LibraryState.options-enabled && LibraryState.presets.length > 1;
+        chosen(i) => { LibraryState.set-preset(i); }
+    }
+    Text {
+        text: LibraryState.preset-text;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+    }
+    Overline { text: "A DISC ALREADY IN THE LIBRARY"; }
+    Segmented {
+        label: "A disc already in the library";
+        options: ["Auto", "Skip", "Copy"];
+        current <=> LibraryState.duplicate;
+        enabled: LibraryState.options-enabled;
+        chosen(i) => { LibraryState.set-duplicate(i); }
+    }
+    Text {
+        text: LibraryState.duplicate == 0 ? "Read a copy that needs another pass again; skip a complete one."
+            : LibraryState.duplicate == 1 ? "Always skip it." : "Archive it again as a separate copy.";
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+    }
+    Toggle {
+        label: "Refuse copy-protected discs";
+        description: "Recorded in the batch report and ejected; off copies them as they read";
+        checked: LibraryState.refuse-protected;
+        enabled: LibraryState.options-enabled;
+        toggled(v) => { LibraryState.set-refuse(v); }
+    }
+    Stepper {
+        label: "Stop after discs";
+        description: "All drives together; 0 for no limit";
+        value: LibraryState.max-discs;
+        minimum: 0;
+        maximum: 999;
+        enabled: LibraryState.options-enabled;
+        edited(v) => { LibraryState.set-max-discs(v); }
+    }
+    Stepper {
+        label: "Failures before a drive stops";
+        description: "Failed loads or reads in a row; the other drives go on";
+        value: LibraryState.max-failures;
+        minimum: 1;
+        maximum: 20;
+        enabled: LibraryState.options-enabled;
+        edited(v) => { LibraryState.set-max-failures(v); }
+    }
+    Field {
+        label: "Batch name";
+        placeholder: "Box 3";
+        text <=> LibraryState.name;
+        enabled: LibraryState.options-enabled;
+        edited(t) => { LibraryState.set-name(t); }
+    }
+    if !LibraryState.can-start && LibraryState.start-hint != "" && !LibraryState.busy: Text {
+        text: LibraryState.start-hint;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.warn;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+component BatchButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !LibraryState.busy: Button {
+            text: "Start batch";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: LibraryState.can-start;
+            hint: LibraryState.can-start ? "Start the batch: each drive takes discs until no new disc arrives (Ctrl+Return)" : LibraryState.start-hint;
+            clicked => { LibraryState.start(); }
+        }
+        if LibraryState.busy: Button {
+            text: LibraryState.phase == PagePhase.stopping ? "Stopping…" : "Stop batch";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: LibraryState.phase == PagePhase.working;
+            hint: "Stop after the current step; finished discs stay in the library";
+            clicked => { LibraryState.stop(); }
+        }
+    }
+}
+
+component StatusPanel inherits Panel {
+    title: "BATCH CONSOLE";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if LibraryState.busy: Spinner { size: 14px; }
+            if !LibraryState.busy: StatusLight { tone: LibraryState.headline-tone; label: LibraryState.word; }
+        }
+        Text {
+            text: LibraryState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: LibraryState.headline-tone == Tone.neutral || LibraryState.headline-tone == Tone.unknown ? Theme.text : Theme.tone-color(LibraryState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: LibraryState.word; tone: LibraryState.word-tone; } }
+    }
+}
+
+/// One drive of the batch.
+component DriveCardRow inherits Rectangle {
+    in property <CardView> c;
+    vertical-stretch: 0;
+    background: Theme.sunken;
+    border-radius: Theme.r-md;
+    border-width: 1px;
+    border-color: c.tone == Tone.bad ? Theme.bad.with-alpha(0.6) : Theme.line;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: c.title + ": " + c.status;
+    accessible-description: c.detail;
+    VerticalLayout {
+        padding: Theme.s3;
+        spacing: Theme.s2;
+        HorizontalLayout {
+            spacing: Theme.s3;
+            VerticalLayout { alignment: center; StatusLight { tone: c.tone; active: c.active; label: c.status; } }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: c.title;
+                    overflow: elide;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.t-caption;
+                    color: Theme.text-dim;
+                }
+                Text {
+                    text: c.status;
+                    overflow: elide;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-body;
+                    font-weight: 600;
+                    color: c.tone == Tone.bad ? Theme.bad : Theme.text;
+                }
+                if c.detail != "": Text {
+                    text: c.detail;
+                    wrap: word-wrap;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-small;
+                    color: c.tone == Tone.bad ? Theme.bad : Theme.text-dim;
+                    accessible-live-region: polite;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: c.discs;
+                    horizontal-alignment: right;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.t-caption;
+                    color: Theme.text-dim;
+                }
+            }
+        }
+        if c.progress >= 0: ProgressBar { progress: c.progress; label: c.title + " progress"; }
+    }
+}
+
+component ConsoleView {
+    VerticalLayout {
+        spacing: Theme.s3;
+        if LibraryState.cards.length == 0: Text {
+            text: "Start a batch: one card per drive shows its light, its disc and what it is doing. Feed discs as the trays open; each disc is identified, read, checked and catalogued.";
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            color: Theme.text-faint;
+        }
+        for c in LibraryState.cards: DriveCardRow { c: c; }
+        Overline { text: "QUEUE · " + LibraryState.queue-total + (LibraryState.queue-total == 1 ? " DISC" : " DISCS"); }
+        ListPane {
+            vertical-stretch: 1;
+            min-height: 120px;
+            label: "Discs of this batch";
+            rows: LibraryState.queue;
+            total: LibraryState.queue-total;
+            empty-text: "The discs of this batch, as they finish.";
+            window(f, c) => { LibraryState.queue-window(f, c); }
+        }
+    }
+}
+
+component EntryDetails {
+    in property <bool> narrow;
+    VerticalLayout {
+        spacing: Theme.s2;
+        if !LibraryState.has-entry: Text {
+            text: "Select a disc to see its record and its last bit-rot check.";
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            color: Theme.text-faint;
+        }
+        if LibraryState.has-entry: Text {
+            text: LibraryState.entry-title;
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-title;
+            font-weight: 600;
+            color: Theme.text;
+            accessible-role: AccessibleRole.text;
+        }
+        if LibraryState.has-entry: HorizontalLayout {
+            spacing: Theme.s2;
+            VerticalLayout { alignment: start; padding-top: 3px; StatusLight { tone: LibraryState.entry-check-tone; label: LibraryState.entry-check; } }
+            Text {
+                text: LibraryState.entry-check;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                color: Theme.tone-color(LibraryState.entry-check-tone);
+                accessible-role: AccessibleRole.text;
+            }
+        }
+        if LibraryState.has-entry: PropList { items: LibraryState.entry-props; key-width: 90px; }
+        if LibraryState.has-entry: HorizontalLayout {
+            alignment: start;
+            Button {
+                text: "Open folder";
+                hint: "Show the disc's folder: the image, the map, the files and the work log";
+                clicked => { LibraryState.open-entry(); }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component CatalogueView {
+    in property <bool> narrow;
+    VerticalLayout {
+        spacing: Theme.s3;
+        SearchField {
+            label: "Search the catalogue";
+            placeholder: "Search: titles, labels, notes, file names";
+            text <=> LibraryState.search;
+            edited(t) => { LibraryState.set-search(t); }
+        }
+        if !root.narrow: HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            ListPane {
+                horizontal-stretch: 1;
+                label: "Discs";
+                rows: LibraryState.entries;
+                total: LibraryState.entry-total;
+                current <=> LibraryState.entry-current;
+                empty-text: LibraryState.entries-note;
+                window(f, c) => { LibraryState.entries-window(f, c); }
+                select(i) => { LibraryState.select-entry(i); }
+                activate(i) => { LibraryState.open-entry(); }
+            }
+            EntryDetails { width: 300px; }
+        }
+        if root.narrow: ListPane {
+            height: 260px;
+            label: "Discs";
+            rows: LibraryState.entries;
+            total: LibraryState.entry-total;
+            current <=> LibraryState.entry-current;
+            empty-text: LibraryState.entries-note;
+            window(f, c) => { LibraryState.entries-window(f, c); }
+            select(i) => { LibraryState.select-entry(i); }
+            activate(i) => { LibraryState.open-entry(); }
+        }
+        if root.narrow: EntryDetails { narrow: true; }
+    }
+}
+
+component ReportsView {
+    in property <bool> narrow;
+    VerticalLayout {
+        spacing: Theme.s3;
+        ListPane {
+            height: root.narrow ? 200px : 170px;
+            label: "Batch reports";
+            rows: LibraryState.reports;
+            total: LibraryState.report-total;
+            current <=> LibraryState.report-current;
+            empty-text: "No batch has run in this library yet.";
+            window(f, c) => { LibraryState.reports-window(f, c); }
+            select(i) => { LibraryState.select-report(i); }
+            activate(i) => { LibraryState.open-report(); }
+        }
+        if LibraryState.report-note != "": Text {
+            text: LibraryState.report-note;
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            color: Theme.text-faint;
+        }
+        if LibraryState.has-report: Flickable {
+            vertical-stretch: 1;
+            min-height: 160px;
+            content-width: self.width;
+            content-height: rep.preferred-height;
+            rep := VerticalLayout {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                spacing: Theme.s2;
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    Text {
+                        text: LibraryState.report-title;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        font-family: Theme.font-sans;
+                        font-size: Theme.t-title;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Button {
+                        text: "Open report";
+                        compact: true;
+                        hint: "Open the readable report page in the browser";
+                        clicked => { LibraryState.open-report(); }
+                    }
+                }
+                Text {
+                    text: LibraryState.report-headline;
+                    wrap: word-wrap;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-body;
+                    color: Theme.text-dim;
+                }
+                PropList { items: LibraryState.report-props; key-width: 140px; }
+                Overline { text: "DRIVES"; }
+                for d in LibraryState.report-drives: Text {
+                    text: d.title + " — " + d.subtitle;
+                    wrap: word-wrap;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-small;
+                    color: d.tone == Tone.bad ? Theme.bad : Theme.text;
+                }
+                Overline { text: "DISCS"; }
+                for d in LibraryState.report-discs: HorizontalLayout {
+                    spacing: Theme.s2;
+                    VerticalLayout { alignment: start; Badge { text: d.badge; tone: d.badge-tone; } }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: d.title + " · " + d.subtitle;
+                        wrap: word-wrap;
+                        font-family: Theme.font-sans;
+                        font-size: Theme.t-small;
+                        color: Theme.text;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component CheckView {
+    VerticalLayout {
+        spacing: Theme.s3;
+        Text {
+            text: LibraryState.check-summary;
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: Theme.text;
+            accessible-role: AccessibleRole.text;
+        }
+        Text {
+            text: "The check reads every archived file again and compares it with its checksum: bit rot, changed or missing files show up here before the last copy goes bad.";
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            color: Theme.text-dim;
+        }
+        if LibraryState.check-note != "": Banner { text: LibraryState.check-note; tone: Tone.warn; }
+        Toggle {
+            label: "Only discs due for a check";
+            description: "Not checked in the last 30 days";
+            checked: LibraryState.only-due;
+            enabled: !LibraryState.checking;
+            toggled(v) => { LibraryState.set-only-due(v); }
+        }
+        Toggle {
+            label: "Repair damaged images into a copy";
+            description: "Images with error-correction data; the original stays as it is";
+            checked: LibraryState.repair-copies;
+            enabled: !LibraryState.checking;
+            toggled(v) => { LibraryState.set-repair(v); }
+        }
+        Toggle {
+            label: "Create error-correction data";
+            description: "For images that have none (takes space and time)";
+            checked: LibraryState.create-ecc;
+            enabled: !LibraryState.checking;
+            toggled(v) => { LibraryState.set-create-ecc(v); }
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            if !LibraryState.checking: Button {
+                text: "Check library";
+                enabled: LibraryState.folder != "" && !LibraryState.busy;
+                hint: "Read the archived files again and compare them with their checksums";
+                clicked => { LibraryState.start-check(); }
+            }
+            if LibraryState.checking: Button {
+                text: "Stop check";
+                kind: ButtonKind.danger;
+                hint: "Stop the check; what was checked is kept and the next check goes on from there";
+                clicked => { LibraryState.stop-check(); }
+            }
+        }
+        if LibraryState.checking: ProgressBar { progress: LibraryState.check-fraction; label: "Library check progress"; height: 8px; }
+        if LibraryState.checking: Text {
+            text: LibraryState.check-step;
+            overflow: elide;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-small;
+            color: Theme.text-dim;
+            accessible-live-region: polite;
+        }
+        if LibraryState.check-verdict != "": Banner { text: LibraryState.check-verdict; tone: LibraryState.check-tone; }
+        if LibraryState.check-details != "": Text {
+            text: LibraryState.check-details;
+            wrap: word-wrap;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-small;
+            color: Theme.text-dim;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component LibraryTabs inherits Panel {
+    in property <bool> narrow;
+    inner-padding: Theme.s3;
+    HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        accessible-role: tab-list;
+        accessible-label: "Disc library";
+        PageTab { text: "CONSOLE"; count: LibraryState.cards.length > 0 ? LibraryState.cards.length + "" : ""; active: LibraryState.tab == 0; activate => { LibraryState.tab = 0; } }
+        PageTab { text: root.narrow ? "DISCS" : "CATALOGUE"; count: LibraryState.entry-total > 0 ? LibraryState.entry-total + "" : ""; active: LibraryState.tab == 1; activate => { LibraryState.tab = 1; } }
+        PageTab { text: "REPORTS"; count: LibraryState.report-total > 0 ? LibraryState.report-total + "" : ""; active: LibraryState.tab == 2; activate => { LibraryState.tab = 2; } }
+        PageTab { text: root.narrow ? "CHECK" : "BIT-ROT CHECK"; active: LibraryState.tab == 3; activate => { LibraryState.tab = 3; } }
+    }
+    if LibraryState.tab == 0: ConsoleView { vertical-stretch: 1; min-height: 240px; }
+    if LibraryState.tab == 1: CatalogueView { vertical-stretch: 1; min-height: 240px; narrow: root.narrow; }
+    if LibraryState.tab == 2: ReportsView { vertical-stretch: 1; min-height: 240px; narrow: root.narrow; }
+    if LibraryState.tab == 3: CheckView { vertical-stretch: 1; min-height: 240px; }
+}
+
+export component LibraryPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Disc library";
+            subtitle: "Archive a stack of discs with one drive or several: each disc is identified, read, checked and catalogued; the library is checked for bit rot.";
+            VerticalLayout { alignment: center; BatchButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 340px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    FolderPanel { }
+                    BatchPanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                StatusPanel { vertical-stretch: 0; }
+                LibraryTabs { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Disc library"; narrow: true; BatchButtons { } }
+            FolderPanel { }
+            StatusPanel { }
+            LibraryTabs { height: 560px; narrow: true; }
+            BatchPanel { }
+        }
+    }
+}

@@ -361,7 +361,7 @@ Besides the crates, the source contains small pieces of third-party data:
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 |
 | rustls-webpki | 0.103.17 | ISC |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 |
-| ruzstd | 0.8.3 | MIT |
+| ruzstd | 0.9.1 | MIT |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 |
 | scoped-tls | 1.0.1 | MIT OR Apache-2.0 |
 | scoped-tls-hkt | 0.1.5 | MIT OR Apache-2.0 |
@@ -513,6 +513,9 @@ Besides the crates, the source contains small pieces of third-party data:
 | zvariant_utils | 4.2.0 | MIT |
 
 ## Licence texts
+
+<!-- The texts below quote the crates' own SPDX tags; REUSE skips them. -->
+<!-- REUSE-IgnoreStart -->
 
 ### BSD Zero Clause License
 
@@ -11227,7 +11230,7 @@ SOFTWARE.
 
 Used by:
 
-- ruzstd 0.8.3 (https://github.com/KillingSpark/zstd-rs)
+- ruzstd 0.9.1 (https://github.com/KillingSpark/zstd-rs)
 
 ```text
 MIT License
@@ -12469,3 +12472,5 @@ bzip2/libbzip2 version 1.1.0 of 6 September 2010
 --------------------------------------------------------------------------
 
 ```
+
+<!-- REUSE-IgnoreEnd -->

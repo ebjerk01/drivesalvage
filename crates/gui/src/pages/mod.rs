@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The pages beyond Disc backup: Disc library, Audio CD, Drives and Work
+//! log. Each page has a toolkit-free state machine (`crate::library`,
+//! `crate::audio`, `crate::drives`, `crate::worklog`) and glue here that
+//! wires it to its Slint global and renders it.
+//!
+//! Work runs on worker threads; results come back through the app's
+//! [`Mailbox`]: a worker posts a closure, the UI thread runs it with the
+//! app (scheduled with `slint::invoke_from_event_loop`, or drained by
+//! [`crate::app::pump`] in tests).
+//!
+//! Provenance: original code over the Slint Rust API.
+#![forbid(unsafe_code)]
+
+pub mod audio;
+pub mod drives;
+pub mod library;
+pub mod shots;
+pub mod worklog;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use crate::app::App;
+use crate::backup::Tone;
+use crate::ui::{AppState, ListRow, LogRow, Stat};
+
+/// Work for the UI thread, posted by a worker.
+pub type Post = Box<dyn FnOnce(&App) + Send>;
+
+/// The queue of work posted to the UI thread of one app.
+#[derive(Clone, Default)]
+pub struct Mailbox {
+    queue: Arc<Mutex<Vec<Post>>>,
+    scheduled: Arc<AtomicBool>,
+}
+
+impl Mailbox {
+    /// Queue `f` for the UI thread and wake it.
+    pub fn post(&self, f: impl FnOnce(&App) + Send + 'static) {
+        if let Ok(mut q) = self.queue.lock() {
+            q.push(Box::new(f));
+        }
+        if !self.scheduled.swap(true, Ordering::AcqRel) {
+            let s = self.scheduled.clone();
+            if slint::invoke_from_event_loop(move || {
+                s.store(false, Ordering::Release);
+                crate::app::pump();
+            })
+            .is_err()
+            {
+                // No event loop (tests, screenshots): drained by pump().
+                self.scheduled.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    /// Run everything queued (also what that queues). Returns whether
+    /// anything ran.
+    pub fn drain(&self, app: &App) -> bool {
+        let mut any = false;
+        loop {
+            let jobs = match self.queue.lock() {
+                Ok(mut q) => std::mem::take(&mut *q),
+                Err(_) => return any,
+            };
+            if jobs.is_empty() {
+                return any;
+            }
+            any = true;
+            for j in jobs {
+                j(app);
+            }
+        }
+    }
+}
+
+/// The views of the pages, kept by the app.
+#[derive(Default)]
+pub struct Pages {
+    pub audio: audio::View,
+    pub drives: drives::View,
+    pub library: library::View,
+    pub worklog: worklog::View,
+    timer: slint::Timer,
+}
+
+pub(crate) fn ss(s: impl AsRef<str>) -> SharedString {
+    SharedString::from(s.as_ref())
+}
+
+pub(crate) fn tone(t: Tone) -> crate::ui::Tone {
+    crate::app::ui_tone(t)
+}
+
+pub(crate) fn stats(v: Vec<(String, String, Tone)>) -> ModelRc<Stat> {
+    ModelRc::new(VecModel::from(
+        v.into_iter()
+            .map(|(label, value, t)| Stat {
+                label: ss(label),
+                value: ss(value),
+                tone: tone(t),
+            })
+            .collect::<Vec<_>>(),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn list_row(
+    index: usize,
+    title: &str,
+    subtitle: &str,
+    meta: &str,
+    t: Tone,
+    badge: &str,
+    badge_tone: Tone,
+    active: bool,
+) -> ListRow {
+    ListRow {
+        index: index as i32,
+        title: ss(title),
+        subtitle: ss(subtitle),
+        meta: ss(meta),
+        tone: tone(t),
+        badge: ss(badge),
+        badge_tone: tone(badge_tone),
+        active,
+    }
+}
+
+pub(crate) fn log_row(index: usize, time: &str, tag: &str, text: &str, t: Tone) -> LogRow {
+    LogRow {
+        index: index as i32,
+        time: ss(time),
+        tag: ss(tag),
+        text: ss(text),
+        tone: tone(t),
+    }
+}
+
+/// A list window `(first, count)` from the window's callback.
+pub(crate) fn window(first: i32, count: i32) -> (usize, usize) {
+    (first.max(0) as usize, count.clamp(0, 500) as usize)
+}
+
+/// Rows `first .. first + count` of a list of `total` rows.
+pub(crate) fn rows_in<T>(
+    (first, count): (usize, usize),
+    total: usize,
+    mut row: impl FnMut(usize) -> Option<T>,
+) -> Vec<T> {
+    (first.min(total)..(first.saturating_add(count)).min(total))
+        .filter_map(&mut row)
+        .collect()
+}
+
+/// Set up every page on `ui`.
+pub fn install(app: &std::rc::Rc<App>, ui: &crate::ui::AppWindow) {
+    audio::install(app, ui);
+    drives::install(app, ui);
+    library::install(app, ui);
+    worklog::install(app, ui);
+    if app.opts.probe {
+        let weak = std::rc::Rc::downgrade(app);
+        app.pages.timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(2),
+            move || {
+                if let Some(app) = weak.upgrade() {
+                    tick(&app);
+                }
+            },
+        );
+    }
+}
+
+/// The page shown now.
+pub fn current(app: &App) -> String {
+    let mut p = String::new();
+    app.with_ui(|ui| p = ui.global::<AppState>().get_page().to_string());
+    p
+}
+
+/// A page was opened.
+pub fn shown(app: &App, id: &str) {
+    match id {
+        "worklog" => worklog::load(app),
+        "drives" if !app.pages.drives.state.borrow().loaded => drives::load(app),
+        "audio" if !app.pages.audio.state.borrow().loaded => audio::load(app),
+        "library" => library::shown(app),
+        _ => {}
+    }
+}
+
+/// Every two seconds (the real app): keep a page with live data current.
+fn tick(app: &App) {
+    match current(app).as_str() {
+        "worklog" => worklog::tick(app),
+        "library" => library::tick(app),
+        _ => {}
+    }
+}
+
+/// Ctrl+Return on a page of this module: start its job. Returns whether
+/// the current page is one of these pages.
+pub fn start_job(app: &App) -> bool {
+    match current(app).as_str() {
+        "audio" => audio::start(app),
+        "library" => library::start(app),
+        "worklog" | "drives" => {}
+        _ => return false,
+    }
+    true
+}
+
+/// Ctrl+. on a page of this module: stop its job.
+pub fn cancel_job(app: &App) -> bool {
+    match current(app).as_str() {
+        "audio" => audio::ask_stop(app),
+        "library" => library::ask_stop(app),
+        "worklog" | "drives" => {}
+        _ => return false,
+    }
+    true
+}
+
+/// F5 on a page of this module: read its data again.
+pub fn refresh(app: &App) -> bool {
+    match current(app).as_str() {
+        "audio" => audio::again(app),
+        "library" => library::shown(app),
+        "worklog" => worklog::load(app),
+        "drives" => drives::load(app),
+        _ => return false,
+    }
+    true
+}
+
+/// Ask a page's question in the app's dialog; the answer comes back in
+/// [`dialog_answer`] with the same `id`.
+pub fn ask(app: &App, id: u32, title: &str, body: &str, confirm: &str, destructive: bool) {
+    app.show_dialog(
+        crate::app::DialogAction::Page(id),
+        title,
+        body,
+        Tone::Warn,
+        confirm,
+        "Keep going",
+        destructive,
+    );
+}
+
+/// A dialog of a page was answered.
+pub fn dialog_answer(app: &App, id: u32, confirmed: bool) {
+    match id {
+        _ if !confirmed => {}
+        audio::ASK_STOP => audio::stop(app),
+        library::ASK_STOP => library::stop(app),
+        _ => {}
+    }
+}
+
+/// Show `path` in the desktop's file manager.
+pub fn open_path(app: &App, path: &Path) {
+    if !app.opts.desktop {
+        return;
+    }
+    if let Err(e) = std::process::Command::new("xdg-open").arg(path).spawn() {
+        app.error_dialog(
+            "Cannot open the folder",
+            &format!("{}: {e}", path.display()),
+        );
+    }
+}
+
+/// Run `work` on a worker thread named `name`, then `done` with its value
+/// on the UI thread.
+pub fn background<T: Send + 'static>(
+    app: &App,
+    name: &str,
+    work: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(&App, T) + Send + 'static,
+) {
+    let mail = app.mail.clone();
+    let spawned = std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            let v = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+            if let Ok(v) = v {
+                mail.post(move |app| done(app, v));
+            }
+        });
+    if let Err(e) = spawned {
+        app.error_dialog("Cannot start a worker thread", &e.to_string());
+    }
+}

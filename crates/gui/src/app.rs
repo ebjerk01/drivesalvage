@@ -32,8 +32,8 @@ use crate::ui::{
 /// One sidebar entry: id, title, section heading, live in this app.
 pub const PAGES: &[(&str, &str, &str, bool)] = &[
     ("backup", "Disc backup", "BACKUP", true),
-    ("audio", "Audio CD", "", false),
-    ("library", "Disc library", "", false),
+    ("audio", "Audio CD", "", true),
+    ("library", "Disc library", "", true),
     ("rescue", "Disk rescue", "RESCUE", false),
     ("files", "Files", "", false),
     ("diagnose", "Diagnose", "", false),
@@ -43,8 +43,8 @@ pub const PAGES: &[(&str, &str, &str, bool)] = &[
     ("burn", "Burn", "", false),
     ("ecc", "Error correction", "", false),
     ("vdrives", "Virtual drives", "", false),
-    ("drives", "Drives", "SYSTEM", false),
-    ("worklog", "Work log", "", false),
+    ("drives", "Drives", "SYSTEM", true),
+    ("worklog", "Work log", "", true),
     ("tape", "Tape capture", "", false),
     ("settings", "Settings", "", false),
 ];
@@ -75,9 +75,11 @@ impl Default for Options {
 
 /// What the open dialog's confirm button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DialogAction {
+pub(crate) enum DialogAction {
     Close,
     CancelJob,
+    /// A question of another page (`crate::pages::dialog_answer`).
+    Page(u32),
 }
 
 thread_local! {
@@ -99,8 +101,13 @@ pub struct App {
     gallery: RefCell<(SectorMap, MapView, FileTree)>,
     worker: Worker,
     rx: Receiver<Msg>,
-    settings: RefCell<Settings>,
-    opts: Options,
+    pub(crate) settings: RefCell<Settings>,
+    pub(crate) opts: Options,
+    /// The engine, for the pages beyond Disc backup.
+    pub backend: Arc<dyn Backend>,
+    /// Work their worker threads post to the UI thread.
+    pub mail: crate::pages::Mailbox,
+    pub pages: crate::pages::Pages,
     cells: Rc<VecModel<CellState>>,
     gallery_cells: Rc<VecModel<CellState>>,
     file_rows: Rc<VecModel<TreeRow>>,
@@ -129,7 +136,7 @@ pub fn ui_tone(t: Tone) -> crate::ui::Tone {
     }
 }
 
-fn cell_state(c: Cell) -> CellState {
+pub(crate) fn cell_state(c: Cell) -> CellState {
     match c {
         Cell::Good => CellState::Good,
         Cell::Recovered => CellState::Recovered,
@@ -152,7 +159,7 @@ fn stats(v: Vec<(String, String, Tone)>) -> ModelRc<Stat> {
     ))
 }
 
-fn legend(map: &SectorMap) -> ModelRc<LegendItem> {
+pub(crate) fn legend(map: &SectorMap) -> ModelRc<LegendItem> {
     ModelRc::new(VecModel::from(
         MapView::legend(map)
             .into_iter()
@@ -166,7 +173,7 @@ fn legend(map: &SectorMap) -> ModelRc<LegendItem> {
 }
 
 /// Replace a model's rows, touching only those that changed.
-fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+pub(crate) fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
     use slint::Model;
     if model.row_count() != rows.len() {
         model.set_vec(rows);
@@ -221,7 +228,7 @@ impl App {
                 }
             }
         };
-        let (worker, rx) = Worker::spawn(backend, notify);
+        let (worker, rx) = Worker::spawn(backend.clone(), notify);
         let backup = Backup::new(
             settings.backup_folder.clone(),
             settings.passes,
@@ -238,6 +245,9 @@ impl App {
             rx,
             settings: RefCell::new(settings),
             opts,
+            backend,
+            mail: crate::pages::Mailbox::default(),
+            pages: crate::pages::Pages::default(),
             cells: Rc::new(VecModel::default()),
             gallery_cells: Rc::new(VecModel::default()),
             file_rows: Rc::new(VecModel::default()),
@@ -251,6 +261,7 @@ impl App {
         });
         APP.with(|a| *a.borrow_mut() = Some(app.clone()));
         app.setup(ui);
+        crate::pages::install(&app, ui);
         if app.opts.probe {
             app.worker.send(Command::Probe(None));
             let weak = Rc::downgrade(&app);
@@ -268,10 +279,15 @@ impl App {
         app
     }
 
-    fn with_ui(&self, f: impl FnOnce(&AppWindow)) {
+    pub(crate) fn with_ui(&self, f: impl FnOnce(&AppWindow)) {
         if let Some(ui) = self.ui.upgrade() {
             f(&ui);
         }
+    }
+
+    /// The window, while it exists.
+    pub fn ui(&self) -> Option<AppWindow> {
+        self.ui.upgrade()
     }
 
     fn setup(self: &Rc<Self>, ui: &AppWindow) {
@@ -321,6 +337,7 @@ impl App {
         state.on_navigate(move |id| {
             if let Some(app) = w.upgrade() {
                 app.with_ui(|ui| ui.global::<AppState>().set_page(id.clone()));
+                crate::pages::shown(&app, &id);
             }
         });
         state.on_toast_dismissed(on(|app| {
@@ -336,9 +353,22 @@ impl App {
                 app.save_settings();
             }
         });
-        state.on_start_job(on(|app| app.start(JobKind::New)));
-        state.on_cancel_job(on(|app| app.ask_cancel()));
-        state.on_refresh(on(|app| app.probe()));
+        // The page shortcuts act on the page shown.
+        state.on_start_job(on(|app| {
+            if !crate::pages::start_job(app) {
+                app.start(JobKind::New)
+            }
+        }));
+        state.on_cancel_job(on(|app| {
+            if !crate::pages::cancel_job(app) {
+                app.ask_cancel()
+            }
+        }));
+        state.on_refresh(on(|app| {
+            if !crate::pages::refresh(app) {
+                app.probe()
+            }
+        }));
 
         let b = ui.global::<BackupState>();
         b.set_map_cells(ModelRc::from(self.cells.clone()));
@@ -693,6 +723,7 @@ impl App {
         if any {
             self.render();
         }
+        self.mail.drain(self);
     }
 
     /// Handle one worker message (the screenshot harness feeds them too).
@@ -768,7 +799,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn show_dialog(
+    pub(crate) fn show_dialog(
         &self,
         action: DialogAction,
         title: &str,
@@ -812,6 +843,9 @@ impl App {
         });
         if confirmed && action == Some(DialogAction::CancelJob) {
             self.cancel();
+        }
+        if let Some(DialogAction::Page(id)) = action {
+            crate::pages::dialog_answer(self, id, confirmed);
         }
     }
 
@@ -874,7 +908,7 @@ impl App {
         self.render();
     }
 
-    fn save_settings(&self) {
+    pub(crate) fn save_settings(&self) {
         if let Some(p) = &self.opts.settings {
             if let Err(e) = self.settings.borrow().save(p) {
                 self.toast(&Notice {
@@ -887,7 +921,7 @@ impl App {
 
     /// The desktop's folder chooser (XDG portal) on a helper thread; `done`
     /// runs on the UI thread with the choice.
-    fn pick_folder(&self, title: &str, done: fn(&App, PathBuf)) {
+    pub(crate) fn pick_folder(&self, title: &str, done: fn(&App, PathBuf)) {
         if !self.opts.desktop {
             return;
         }

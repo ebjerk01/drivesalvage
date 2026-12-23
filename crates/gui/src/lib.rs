@@ -14,13 +14,18 @@ pub mod ui {
 }
 
 pub mod app;
+pub mod audio;
 pub mod backend;
 pub mod backup;
+pub mod drives;
 pub mod human;
+pub mod library;
 pub mod map;
 pub mod mapview;
+pub mod pages;
 pub mod runner;
 pub mod settings;
 pub mod shots;
 pub mod theme;
 pub mod tree;
+pub mod worklog;

@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Work log: every job the app ran (the job index) on the left, with search
+// and filters; the selected job, its figures and its work log on the right.
+// Below Theme.narrow-below everything stacks in one scrolling column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Work log page.
+
+import { Theme, Tone } from "../theme.slint";
+import { WorklogState } from "../pagestate.slint";
+import { Button, ButtonKind, Toggle, Badge, StatusLight, Panel } from "../components/controls.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { PageTitle, Banner, Segmented, Chooser, SearchField, ListPane, LogTable } from "../components/pagekit.slint";
+
+component JobsPanel inherits Panel {
+    in property <bool> narrow;
+    title: "JOBS";
+    note: WorklogState.counts;
+    SearchField {
+        label: "Search jobs";
+        placeholder: "Search jobs: kind, name, folder, result";
+        text <=> WorklogState.search;
+        edited(t) => { WorklogState.set-search(t); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Segmented {
+            horizontal-stretch: 3;
+            label: "Show jobs";
+            options: ["All", "Problems", "Running"];
+            current <=> WorklogState.filter;
+            chosen(i) => { WorklogState.set-filter(i); }
+        }
+        Chooser {
+            horizontal-stretch: 2;
+            label: "Kind";
+            options: WorklogState.kinds;
+            current <=> WorklogState.kind;
+            enabled: WorklogState.kinds.length > 2;
+            chosen(i) => { WorklogState.set-kind(i); }
+        }
+    }
+    if WorklogState.error != "": Banner { text: WorklogState.error; tone: Tone.bad; }
+    ListPane {
+        vertical-stretch: 1;
+        min-height: 160px;
+        label: "Jobs";
+        rows: WorklogState.jobs;
+        total: WorklogState.job-total;
+        current <=> WorklogState.job-current;
+        empty-text: WorklogState.jobs-note;
+        window(f, c) => { WorklogState.jobs-window(f, c); }
+        select(i) => { WorklogState.select-job(i); }
+        activate(i) => { WorklogState.select-job(i); }
+    }
+}
+
+component JobHead inherits Panel {
+    in property <bool> narrow;
+    title: "JOB";
+    note: WorklogState.job-kind;
+    if !WorklogState.has-job: Text {
+        text: "Select a job on the left to see what it ran, how it ended and its work log.";
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-body;
+        color: Theme.text-dim;
+    }
+    if WorklogState.has-job: HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            StatusLight { tone: WorklogState.job-tone; active: WorklogState.job-open; label: WorklogState.job-word; }
+        }
+        Text {
+            text: WorklogState.job-title;
+            horizontal-stretch: 1;
+            overflow: elide;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-title;
+            font-weight: 600;
+            color: Theme.text;
+            accessible-role: AccessibleRole.text;
+        }
+        VerticalLayout { alignment: center; Badge { text: WorklogState.job-word; tone: WorklogState.job-tone; } }
+    }
+    if WorklogState.has-job: Text {
+        text: WorklogState.job-end;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-body;
+        color: Theme.tone-color(WorklogState.job-tone);
+        accessible-role: AccessibleRole.text;
+        accessible-live-region: polite;
+    }
+    if WorklogState.has-job: StatGrid { stats: WorklogState.job-stats; columns: root.narrow ? 2 : 3; }
+    if WorklogState.has-job: HorizontalLayout {
+        spacing: Theme.s2;
+        Rectangle {
+            horizontal-stretch: 1;
+            min-height: Theme.control-height;
+            border-radius: Theme.r-md;
+            background: Theme.sunken;
+            border-width: 1px;
+            border-color: Theme.line;
+            Text {
+                x: Theme.s3;
+                width: parent.width - 2 * Theme.s3;
+                text: WorklogState.job-folder;
+                overflow: elide;
+                vertical-alignment: center;
+                font-family: Theme.font-mono;
+                font-size: Theme.t-small;
+                color: Theme.text;
+                accessible-role: AccessibleRole.text;
+                accessible-label: "Job folder: " + WorklogState.job-folder;
+            }
+        }
+        Button {
+            text: "Open folder";
+            hint: "Show the job folder (work log, image, reports) in the file manager";
+            clicked => { WorklogState.open-folder(); }
+        }
+    }
+}
+
+component LinesPanel inherits Panel {
+    in property <bool> narrow;
+    title: "WORK LOG";
+    note: WorklogState.line-total + (WorklogState.line-total == 1 ? " line" : " lines");
+    HorizontalLayout {
+        spacing: Theme.s3;
+        SearchField {
+            horizontal-stretch: 1;
+            label: "Search the work log";
+            placeholder: "Search the work log";
+            mono: true;
+            text <=> WorklogState.line-search;
+            edited(t) => { WorklogState.set-line-search(t); }
+        }
+        if !root.narrow: Toggle {
+            width: 220px;
+            label: "Only problems";
+            checked <=> WorklogState.only-problems;
+            toggled(v) => { WorklogState.set-only-problems(v); }
+        }
+    }
+    if root.narrow: Toggle {
+        label: "Only problems";
+        description: "Errors, failed reads and refusals";
+        checked <=> WorklogState.only-problems;
+        toggled(v) => { WorklogState.set-only-problems(v); }
+    }
+    LogTable {
+        vertical-stretch: 1;
+        min-height: 140px;
+        label: "Work log lines";
+        rows: WorklogState.lines;
+        total: WorklogState.line-total;
+        empty-text: WorklogState.lines-note;
+        tag-width: root.narrow ? 72px : 110px;
+        window(f, c) => { WorklogState.lines-window(f, c); }
+    }
+}
+
+export component WorklogPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Work log";
+            subtitle: "Every job keeps a work log in its folder: what was run, with which options, what failed and how it ended.";
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Refresh";
+                    compact: true;
+                    kind: ButtonKind.ghost;
+                    shortcut: "F5";
+                    hint: "Read the job index again (F5)";
+                    clicked => { WorklogState.refresh(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            JobsPanel { width: 400px; }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                JobHead { vertical-stretch: 0; }
+                LinesPanel { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Work log"; narrow: true; }
+            JobsPanel { height: 380px; narrow: true; }
+            JobHead { narrow: true; }
+            LinesPanel { height: 380px; narrow: true; }
+        }
+    }
+}

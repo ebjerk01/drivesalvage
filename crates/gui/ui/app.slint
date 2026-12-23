@@ -15,13 +15,25 @@ import { Toast, Dialog } from "components/overlays.slint";
 import { BackupPage, PhaseChip } from "pages/backup.slint";
 import { GalleryPage } from "pages/gallery.slint";
 import { PlaceholderPage } from "pages/placeholder.slint";
+// The pages beyond Disc backup (src/pages/).
+import { ListRow, LogRow, HopView } from "components/pagekit.slint";
+import { PagePhase, WorklogState, DrivesState, AudioState, TrackRow, LibraryState, DriveChoice, CardView } from "pagestate.slint";
+import { WorklogPage } from "pages/worklog.slint";
+import { DrivesPage } from "pages/drives.slint";
+import { AudioPage } from "pages/audio.slint";
+import { LibraryPage } from "pages/library.slint";
 
 export { Theme, Tone, CellState, FocusTrace, DriveView, Stat, LegendItem, TreeRow, LogLine, NavItem, AppState, BackupState, GalleryState, JobPhase }
+export { ListRow, LogRow, HopView, PagePhase, WorklogState, DrivesState, AudioState, TrackRow, LibraryState, DriveChoice, CardView }
 
 component Content {
     in property <bool> narrow;
     if AppState.page == "backup": BackupPage { narrow: root.narrow; width: parent.width; height: parent.height; }
     if AppState.page == "gallery": GalleryPage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "worklog": WorklogPage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "drives": DrivesPage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "audio": AudioPage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "library": LibraryPage { narrow: root.narrow; width: parent.width; height: parent.height; }
     for p in AppState.pages: PlaceholderPage {
         width: parent.width;
         height: parent.height;

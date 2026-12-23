@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 drivesalvage = { path = "../cli" }
 drivesalvage-appcore = { path = "../appcore" }
+drivesalvage-archive = { path = "../archive" }
 drivesalvage-core = { path = "../core" }
 drivesalvage-dsr = { path = "../dsr" }
 drivesalvage-image = { path = "../image" }

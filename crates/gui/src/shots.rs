@@ -46,12 +46,35 @@ pub const STATES: &[(&str, Setup)] = &[
     ("backup-error-dialog", error_dialog),
     ("gallery", gallery),
     ("placeholder-settings", placeholder),
+    // The pages beyond Disc backup (src/pages/).
+    ("worklog-idle", crate::pages::shots::worklog_idle),
+    ("worklog-working", crate::pages::shots::worklog_working),
+    ("worklog-problems", crate::pages::shots::worklog_problems),
+    ("worklog-error", crate::pages::shots::worklog_error),
+    ("drives-idle", crate::pages::shots::drives_idle),
+    ("drives-working", crate::pages::shots::drives_working),
+    ("drives-problems", crate::pages::shots::drives_problems),
+    ("drives-error", crate::pages::shots::drives_error),
+    ("audio-idle", crate::pages::shots::audio_idle),
+    ("audio-working", crate::pages::shots::audio_working),
+    ("audio-map", crate::pages::shots::audio_map),
+    ("audio-problems", crate::pages::shots::audio_problems),
+    ("audio-result", crate::pages::shots::audio_result),
+    ("audio-error", crate::pages::shots::audio_error),
+    ("library-idle", crate::pages::shots::library_idle),
+    ("library-working", crate::pages::shots::library_working),
+    ("library-problems", crate::pages::shots::library_problems),
+    ("library-error", crate::pages::shots::library_error),
+    ("library-catalogue", crate::pages::shots::library_catalogue),
+    ("library-reports", crate::pages::shots::library_reports),
+    ("library-check", crate::pages::shots::library_check),
+    ("library-checking", crate::pages::shots::library_checking),
 ];
 
 /// A demo folder name (no real path of anyone's machine).
 const DEMO_FOLDER: &str = "/home/user/Backups";
 
-fn idle(app: &App, _ui: &AppWindow) {
+pub(crate) fn idle(app: &App, _ui: &AppWindow) {
     app.handle(Msg::Drives(
         demo_drives(),
         Some(("/dev/sr1".into(), Ok(demo_disc()))),

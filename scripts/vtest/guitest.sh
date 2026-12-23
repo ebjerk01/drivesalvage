@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# End-to-end test of the Slint Disc backup page (drivesalvage-gui) against a
-# DSTEST virtual drive with replayed damage: backup, retry and re-export,
-# driven from the keyboard through Slint's testing backend (no window).
+# End-to-end tests of the Slint app (drivesalvage-gui) against DSTEST
+# virtual drives, driven from the keyboard through Slint's testing backend
+# (no window): the Disc backup page on a disc with replayed damage (backup,
+# retry and re-export), then the Audio CD page on an audio CD (secure rip
+# and verify).
 #
 #   scripts/vtest/guitest.sh [WORKDIR]
 #
@@ -43,4 +45,16 @@ DS_GUI_E2E_FOLDER=$work/backups DRIVESALVAGE_GUI_VENDOR=DSTEST DRIVESALVAGE_GUI_
   cargo test -q -p drivesalvage-gui --test vdrive -- --nocapture
 status=$?
 if [[ $status -eq 0 ]]; then echo "PASS  gui backup, retry and re-export"; else echo "FAIL  gui e2e"; fi
-exit $status
+vtest_stop
+
+# An audio CD of two tracks (random samples: every read agrees).
+head -c $((2352 * 1500)) /dev/urandom >"$work/audio.bin"
+printf 'FILE "audio.bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 01 00:10:00\n' >"$work/audio.cue"
+vtest_start "$work/audio.cue" || exit 1
+echo "virtual drive: $VTEST_SR ($VTEST_ADDR), audio CD"
+mkdir -p "$work/rips"
+DS_GUI_E2E_AUDIO=$work/rips DRIVESALVAGE_GUI_VENDOR=DSTEST DRIVESALVAGE_GUI_DRIVES=$VTEST_SR \
+  cargo test -q -p drivesalvage-gui --test vdrive audio -- --nocapture
+astatus=$?
+if [[ $astatus -eq 0 ]]; then echo "PASS  gui audio CD rip and verify"; else echo "FAIL  gui audio CD"; fi
+[[ $status -eq 0 && $astatus -eq 0 ]]

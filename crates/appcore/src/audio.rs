@@ -251,6 +251,34 @@ pub struct Live {
     pub tracks: Vec<TrackLive>,
     pub read_errors: u64,
     pub notes: Vec<String>,
+    /// For a sector map: the sector of the last progress line (the read
+    /// head), sectors that failed to read and sectors read again in a
+    /// re-read round (each at most [`MAP_MARKS`], in order), and the
+    /// suspicious sector ranges `[from, to)` of the finished result. The
+    /// engine reports C2 errors as counts, not per sector, so they show
+    /// as the re-reads they cause.
+    pub at: Option<i64>,
+    pub failed: Vec<i64>,
+    pub reread: Vec<i64>,
+    pub suspect: Vec<(i64, i64)>,
+}
+
+/// A track's status after `pass` read it.
+fn pass_done(pass: &str) -> String {
+    match pass {
+        "test" => "tested".into(),
+        "copy" => "copied".into(),
+        p => format!("{p} done"),
+    }
+}
+
+/// The most failed and re-read sectors a [`Live`] keeps.
+pub const MAP_MARKS: usize = 20_000;
+
+fn mark(v: &mut Vec<i64>, lba: i64) {
+    if v.len() < MAP_MARKS && v.last() != Some(&lba) {
+        v.push(lba);
+    }
 }
 
 impl Live {
@@ -289,11 +317,21 @@ impl Live {
         let pass = ev["pass"].as_str().unwrap_or_default();
         match ev["kind"].as_str() {
             Some("pass-start") => {
-                self.pass = pass.to_owned();
+                // The last track read in the pass before is done with it.
+                let before = std::mem::replace(&mut self.pass, pass.to_owned());
+                if !before.is_empty() && !before.starts_with("re-read") {
+                    for t in self.tracks.iter_mut().filter(|t| t.status == "reading") {
+                        t.status = pass_done(&before);
+                    }
+                }
                 None
             }
             Some("progress") => {
                 let lba = ev["lba"].as_i64().unwrap_or_default();
+                self.at = Some(lba);
+                if pass.starts_with("re-read") {
+                    mark(&mut self.reread, lba);
+                }
                 let reading = if pass.starts_with("re-read") {
                     "re-reading"
                 } else {
@@ -304,11 +342,7 @@ impl Live {
                         continue;
                     }
                     if t.end <= lba && !pass.starts_with("re-read") {
-                        t.status = match pass {
-                            "test" => "tested".into(),
-                            "copy" => "copied".into(),
-                            p => format!("{p} done"),
-                        };
+                        t.status = pass_done(pass);
                     } else if lba >= t.start && lba < t.end {
                         t.status = reading.into();
                     }
@@ -319,6 +353,7 @@ impl Live {
             Some("read-failed") => {
                 self.read_errors += 1;
                 let lba = ev["lba"].as_i64().unwrap_or_default();
+                mark(&mut self.failed, lba);
                 if let Some(t) = self.track_at(lba) {
                     t.status = "read errors".into();
                 }
@@ -336,6 +371,19 @@ impl Live {
 
     /// Final statuses from the result.
     pub fn finish(&mut self, result: &Value) {
+        self.at = None;
+        self.suspect = result["read"]["suspects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| {
+                let (a, b) = (s["start"].as_i64()?, s["end"].as_i64()?);
+                // True sample positions to sectors (588 samples a sector).
+                let from = a.div_euclid(588);
+                Some((from, b.saturating_add(587).div_euclid(588).max(from + 1)))
+            })
+            .take(MAP_MARKS)
+            .collect();
         for t in result["tracks"].as_array().into_iter().flatten() {
             let n = t["number"].as_u64().unwrap_or_default() as u8;
             let Some(l) = self.tracks.iter_mut().find(|l| l.number == n) else {
@@ -795,5 +843,37 @@ mod tests {
             )
         );
         assert!(track_subtitle(&d.tracks[1]).ends_with("data track (not ripped)"));
+    }
+
+    #[test]
+    fn live_marks_for_the_sector_map() {
+        let spec = AudioCdSpec::simple(2, 100, 3);
+        let disc = info_on(&mut drive(&spec)).unwrap();
+        let mut l = Live::new(&disc);
+        let ev = |kind: &str, pass: &str, lba: i64| {
+            json!({"type": "event", "event": {"kind": kind, "pass": pass, "lba": lba,
+                "done": 1, "total": 2}})
+        };
+        l.apply(&ev("progress", "test", 40));
+        assert_eq!(l.at, Some(40));
+        l.apply(&ev("read-failed", "test", 41));
+        l.apply(&ev("read-failed", "test", 41));
+        assert_eq!(l.failed, [41]);
+        assert_eq!(l.read_errors, 2);
+        l.apply(&ev("progress", "re-read 1", 41));
+        l.apply(&ev("progress", "re-read 1", 42));
+        assert_eq!(l.reread, [41, 42]);
+        // A new pass ends the last track of the pass before.
+        let mut m = Live::new(&disc);
+        m.apply(&ev("pass-start", "test", 0));
+        m.apply(&ev("progress", "test", disc.tracks[1].end - 1));
+        assert_eq!(m.tracks[1].status, "reading");
+        m.apply(&ev("pass-start", "copy", 0));
+        assert_eq!(m.tracks[1].status, "tested");
+        l.finish(&json!({"read": {"suspects": [
+            {"start": 588 * 41 + 10, "end": 588 * 41 + 20, "reason": "x"},
+            {"start": "bad", "end": 1}]}}));
+        assert_eq!(l.at, None);
+        assert_eq!(l.suspect, [(41, 42)]);
     }
 }

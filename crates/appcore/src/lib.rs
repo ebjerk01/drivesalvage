@@ -10,10 +10,12 @@
 
 pub mod alerts;
 pub mod audio;
+pub mod audio_names;
 pub mod backup;
 pub mod burn;
 pub mod clock;
 pub mod damage;
+pub mod devices;
 pub mod diagnose;
 pub mod diskfiles;
 pub mod disks;
@@ -23,6 +25,7 @@ pub mod images;
 pub mod jobs;
 pub mod library;
 pub mod library_check;
+pub mod library_view;
 pub mod rescue;
 pub mod salvage;
 pub mod sectormap;

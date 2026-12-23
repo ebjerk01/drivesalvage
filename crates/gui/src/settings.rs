@@ -21,6 +21,14 @@ pub struct Settings {
     pub auto_eject: bool,
     /// This app only: no spinner, pulse or animated map.
     pub reduced_motion: bool,
+    /// Audio CD: where rips go, and FLAC (else WAV).
+    pub audio_folder: Option<PathBuf>,
+    pub audio_flac: bool,
+    /// Disc library: the library folder, the time budget per disc in
+    /// minutes (0: none) and MusicBrainz names after archiving (online).
+    pub archive_library: Option<PathBuf>,
+    pub archive_minutes: u32,
+    pub archive_names: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +39,11 @@ impl Default for Settings {
             extract: true,
             auto_eject: true,
             reduced_motion: false,
+            audio_folder: None,
+            audio_flac: true,
+            archive_library: None,
+            archive_minutes: 20,
+            archive_names: false,
         }
     }
 }
@@ -64,12 +77,22 @@ impl Settings {
         let m = read(path);
         let d = Settings::default();
         let flag = |k: &str, def: bool| m.get(k).and_then(Value::as_bool).unwrap_or(def);
-        Settings {
-            backup_folder: m
-                .get("backup_folder")
+        let folder = |k: &str| {
+            m.get(k)
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                .map(PathBuf::from),
+                .map(PathBuf::from)
+        };
+        Settings {
+            backup_folder: folder("backup_folder"),
+            audio_folder: folder("audio_folder"),
+            audio_flac: flag("audio_flac", d.audio_flac),
+            archive_library: folder("archive_library"),
+            archive_minutes: m
+                .get("archive_minutes")
+                .and_then(Value::as_u64)
+                .map_or(d.archive_minutes, |v| v.min(24 * 60) as u32),
+            archive_names: flag("archive_names", d.archive_names),
             passes: m
                 .get("passes")
                 .and_then(Value::as_u64)
@@ -88,6 +111,11 @@ impl Settings {
         m.insert("extract".into(), json!(self.extract));
         m.insert("auto_eject".into(), json!(self.auto_eject));
         m.insert("gui_reduced_motion".into(), json!(self.reduced_motion));
+        m.insert("audio_folder".into(), json!(self.audio_folder));
+        m.insert("audio_flac".into(), json!(self.audio_flac));
+        m.insert("archive_library".into(), json!(self.archive_library));
+        m.insert("archive_minutes".into(), json!(self.archive_minutes));
+        m.insert("archive_names".into(), json!(self.archive_names));
         let dir = path.parent().ok_or("Invalid settings path")?;
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let tmp = path.with_extension("tmp");
@@ -117,6 +145,8 @@ mod tests {
         assert!(!s.extract);
         s.backup_folder = Some("/backups".into());
         s.reduced_motion = true;
+        s.audio_folder = Some("/rips".into());
+        s.audio_flac = false;
         s.save(&p).unwrap();
         let v: Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
         assert_eq!(v["scheme"], "dark");

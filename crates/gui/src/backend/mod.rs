@@ -11,6 +11,12 @@
 pub mod appcore;
 pub mod demo;
 pub mod sysfs;
+// The pages beyond Disc backup (Disc library, Audio CD, Drives, Work log).
+pub mod appcore_pages;
+pub mod demo_audio;
+pub mod demo_library;
+pub mod demo_pages;
+pub mod pages;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -136,7 +142,7 @@ pub enum Event {
 
 /// The engine as the pages see it. Methods block; the app calls them on a
 /// worker thread.
-pub trait Backend: Send + Sync {
+pub trait Backend: pages::Pages + Send + Sync {
     /// The optical drives (no device I/O).
     fn drives(&self) -> Vec<DriveInfo>;
     /// Ask the drive what disc it holds.

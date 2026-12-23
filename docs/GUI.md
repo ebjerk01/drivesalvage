@@ -1,15 +1,35 @@
 # drivesalvage-gui: the Slint desktop app (preview)
 
 `crates/gui` builds `drivesalvage-gui`, a second desktop front end next to
-the GTK 4 app (`drivesalvage-ui`). It is a preview: Disc backup is complete,
-every other page is listed in the sidebar with a "coming in the new UI"
-note. It is not part of the .deb package yet.
+the GTK 4 app (`drivesalvage-ui`). It is a preview: Disc backup, Audio CD,
+Disc library, Drives and Work log are complete; every other page is listed
+in the sidebar with a "coming in the new UI" note. It is not part of the
+.deb package yet.
 
 The app logic is shared with the GTK app through `crates/appcore`: the
 Disc backup page drives appcore's drive worker (`appcore::backup`), so a
 backup made here is the same job, with the same job folder, work log, job
 index entry, image, map, checksum and file report. `crates/gui` holds only
-the Slint UI, the page state machine and a thin adapter.
+the Slint UI, the page state machines and a thin adapter.
+
+## Pages
+
+| Page | What it does (all through appcore) |
+| --- | --- |
+| Disc backup | one disc to an image with map, checksum and file report |
+| Audio CD | secure rip (`appcore::audio`): drive, read offset from the drive database or manual, mode burst / test & copy / paranoid, FLAC or WAV, AccurateRip; track list with CD-TEXT and, only when turned on, MusicBrainz names (`appcore::audio_names`); live per-track progress, a sector map (re-read sectors show as retried, failed reads and suspicious ranges as unreadable; C2 errors show up as the re-reads they cause), per-track results with test/copy CRCs, a problems view with "Verify files" |
+| Disc library | batch console: one card per drive (light, disc, step, progress) and the queue of discs (`appcore::library::BatchView`); batch settings (drives, preset, duplicates, copy protection, limits, name); the catalogue with search and each disc's last bit-rot check (`appcore::library_view`); batch reports; the library check (`appcore::library_check`); the background service's status when it runs (`appcore::service_client`) |
+| Drives | every optical drive and disk: model, firmware, capabilities, drive database match, health, the connection from the host controller to the device; read-only probes |
+| Work log | the job index with filters and search, each job's work log, its folder |
+
+Each page has a toolkit-free state machine (`src/audio.rs`,
+`src/library.rs`, `src/drives.rs`, `src/worklog.rs`) and glue in
+`src/pages/` that fills its Slint global (`ui/pagestate.slint`). Engine work
+runs on worker threads behind the `backend::pages::Pages` trait (real:
+`appcore_pages.rs`; demo: `demo_pages.rs`, `demo_audio.rs`,
+`demo_library.rs`); results come back through a mailbox drained on the UI
+thread. Ctrl+Return starts and Ctrl+. stops the page's job (a running rip
+or batch asks first), F5 reads the page's data again.
 
 ## Build and run
 
@@ -41,8 +61,10 @@ The backend refuses a probe, read or eject of any device outside that list.
 | --- | --- |
 | `ui/theme.slint` | the design tokens (global `Theme`) |
 | `ui/components/` | the components (below) |
-| `ui/pages/` | Disc backup, the component gallery, placeholders |
+| `ui/pages/` | Disc backup, Audio CD, Disc library, Drives, Work log, the component gallery, placeholders |
 | `ui/state.slint` | the globals the Rust side fills (`AppState`, `BackupState`, `GalleryState`) |
+| `ui/pagestate.slint` | the other pages' globals (`AudioState`, `LibraryState`, `DrivesState`, `WorklogState`) |
+| `src/pages/` | the other pages' glue, the mailbox, their screenshot states |
 | `src/app.rs` | wires the window to the state machine and the worker |
 | `src/backup.rs` | the Disc backup state machine (no toolkit) |
 | `src/backend/` | `appcore.rs` (real), `demo.rs` (made up), `sysfs.rs` (drive list) |
@@ -91,7 +113,10 @@ keys move a cursor, hover/cursor describes the cell); `StatGrid`;
 `LogConsole` (follows the end until scrolled); `Toast`; `Dialog` (modal,
 keeps Tab inside, Escape cancels, the safe button has the focus in a
 destructive question); `Sidebar`. The gallery page (`--demo`, or
-`--gallery`) shows them all.
+`--gallery`) shows them all. The pages beyond Disc backup add
+(`components/pagekit.slint`): `PageTitle`, `PageTab`, `Segmented`,
+`Chooser`, `SearchField`, `Banner`, `PropList`, `HopChain`, `ListPane`
+(virtualised two-line rows; Up/Down/PgUp/PgDn/Home/End) and `LogTable`.
 
 Behaviour: every control is reachable with Tab in reading order and shows
 a focus ring only for keyboard focus; Return/Space activate; Ctrl+1…9 open
@@ -108,8 +133,12 @@ results are live regions.
 
 renders, with Slint's software renderer and no window or display, the
 states `backup-idle`, `backup-reading`, `backup-cancel-confirm`,
-`backup-finished-damage`, `backup-error-dialog`, `gallery` and
-`placeholder-settings` at 1280x800 and 420x800, scale 1 and 2, to
+`backup-finished-damage`, `backup-error-dialog`, `gallery`,
+`placeholder-settings`, and for each other page `-idle`, `-working`,
+`-problems` and `-error` (`worklog-*`, `drives-*`, `audio-*` plus
+`audio-map` and `audio-result`, `library-*` plus `library-catalogue`,
+`library-reports`, `library-check` and `library-checking`; `--only` takes a
+prefix) at 1280x800 and 420x800, scale 1 and 2, to
 `DIR/NAME-WxH@Sx.png`. Demo data only: no device is opened and no file is
 written except the PNGs. `scripts/check.sh` renders one state as a smoke
 test.
@@ -121,10 +150,14 @@ test.
   virtual disc backed up, then re-exported through appcore's worker), plus
   `tests/ui.rs` with Slint's testing backend: token contrast, focus order,
   keyboard activation, the dialog focus trap and a demo backup run from
-  the keyboard to its result.
+  the keyboard to its result; `tests/pages.rs` drives Work log, Drives,
+  Audio CD (rip, sector map, problems, verify; stop asks first) and Disc
+  library (batch, catalogue search, reports, library check; stop asks
+  first) from the keyboard with the demo backend.
 - `scripts/vtest/guitest.sh` (needs vhba and xorriso): a DSTEST virtual
   drive with replayed damage; backup, retry and re-export driven from the
-  keyboard with the real backend, limited to that drive.
+  keyboard with the real backend, limited to that drive; then a two-track
+  virtual audio CD ripped and verified through the Audio CD page.
 
 ## Licence
 

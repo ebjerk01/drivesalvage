@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The state the Rust side fills for the pages beyond Disc backup (Disc
+// library, Audio CD, Drives, Work log; src/pages/) and the actions they
+// answer. The pages hold no logic of their own beyond layout.
+// Provenance: original code.
+
+import { CellState, Tone } from "theme.slint";
+import { DriveView, Stat, LegendItem, LogLine } from "data.slint";
+import { ListRow, LogRow, HopView } from "components/pagekit.slint";
+
+/// The phase of a page's job.
+export enum PagePhase { idle, working, stopping, done, problems, failed }
+
+export global WorklogState {
+    // The job list.
+    in-out property <[ListRow]> jobs;
+    in-out property <int> job-total;
+    in-out property <int> job-current: -1;
+    in-out property <string> jobs-note;
+    in-out property <string> counts;
+    in-out property <string> error;
+    in-out property <string> search;
+    in-out property <int> filter;
+    in-out property <[string]> kinds;
+    in-out property <int> kind;
+    // The selected job.
+    in-out property <bool> has-job;
+    in-out property <string> job-title;
+    in-out property <string> job-kind;
+    in-out property <string> job-word;
+    in-out property <Tone> job-tone;
+    in-out property <bool> job-open;
+    in-out property <string> job-end;
+    in-out property <string> job-folder;
+    in-out property <[Stat]> job-stats;
+    // Its work log.
+    in-out property <[LogRow]> lines;
+    in-out property <int> line-total;
+    in-out property <string> lines-note;
+    in-out property <bool> only-problems;
+    in-out property <string> line-search;
+    callback jobs-window(int, int);
+    callback select-job(int);
+    callback set-search(string);
+    callback set-filter(int);
+    callback set-kind(int);
+    callback lines-window(int, int);
+    callback set-only-problems(bool);
+    callback set-line-search(string);
+    callback open-folder();
+    callback refresh();
+}
+
+export global DrivesState {
+    in-out property <[ListRow]> devices;
+    in-out property <int> device-total;
+    in-out property <int> device-current: -1;
+    in-out property <string> devices-note;
+    in-out property <string> counts;
+    // The selected device.
+    in-out property <bool> has-device;
+    in-out property <bool> optical;
+    in-out property <string> title;
+    in-out property <string> node;
+    in-out property <string> kind-word;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <bool> busy;
+    in-out property <bool> has-details;
+    in-out property <[Stat]> identity;
+    in-out property <[Stat]> capabilities;
+    in-out property <string> profiles;
+    in-out property <string> writes;
+    in-out property <[Stat]> db;
+    in-out property <string> db-note;
+    in-out property <bool> has-health;
+    in-out property <string> health-word;
+    in-out property <Tone> health-tone;
+    in-out property <string> health-text;
+    in-out property <[HopView]> hops;
+    in-out property <string> firmware;
+    in-out property <string> errors;
+    callback devices-window(int, int);
+    callback select-device(int);
+    callback again();
+    callback refresh();
+}
+
+/// One track of the Audio CD page.
+export struct TrackRow {
+    index: int,
+    number: string,
+    title: string,
+    // The artist, the track's state in words, suspicious positions.
+    line2: string,
+    length: string,
+    // One word (OK, READING, SUSPICIOUS...) and its tone.
+    badge: string,
+    tone: Tone,
+    // 0..1; negative: no rip yet.
+    progress: float,
+    crc: string,
+    audio: bool,
+}
+
+export global AudioState {
+    // Drive and disc.
+    in-out property <[string]> drives;
+    in-out property <int> drive: -1;
+    in-out property <bool> reading;
+    in-out property <bool> has-disc;
+    in-out property <string> album;
+    in-out property <string> artist;
+    in-out property <[Stat]> disc-stats;
+    in-out property <string> names-text;
+    // The job.
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <float> fraction: -1;
+    in-out property <[Stat]> rip-stats;
+    // Settings.
+    in-out property <bool> options-enabled: true;
+    in-out property <int> mode;
+    in-out property <string> mode-text;
+    in-out property <bool> has-db;
+    in-out property <bool> use-db;
+    in-out property <int> manual;
+    in-out property <string> offset-text;
+    in-out property <int> format;
+    in-out property <bool> accuraterip;
+    in-out property <bool> musicbrainz;
+    in-out property <bool> naming;
+    in-out property <string> folder;
+    in-out property <string> name;
+    in-out property <bool> can-start;
+    in-out property <string> start-hint;
+    // Tracks.
+    in-out property <[TrackRow]> tracks;
+    in-out property <int> track: -1;
+    in-out property <int> tab;
+    // The sector map.
+    in-out property <[CellState]> map-cells;
+    in-out property <[LegendItem]> map-legend;
+    in-out property <int> map-reading: -1;
+    in-out property <string> map-scale;
+    in-out property <string> map-summary;
+    in-out property <bool> map-live;
+    in-out property <bool> has-map;
+    // The result.
+    in-out property <bool> has-result;
+    in-out property <[string]> suspicious;
+    in-out property <bool> can-verify;
+    in-out property <bool> verifying;
+    in-out property <string> verified;
+    in-out property <Tone> verified-tone;
+    callback select-drive(int);
+    callback read-disc();
+    callback set-mode(int);
+    callback set-use-db(bool);
+    callback set-manual(int);
+    callback set-format(int);
+    callback set-accuraterip(bool);
+    callback set-musicbrainz(bool);
+    callback lookup-names();
+    callback choose-folder();
+    callback set-name(string);
+    callback start();
+    callback stop();
+    callback select-track(int);
+    callback open-folder();
+    callback verify();
+    callback map-geometry(int, int);
+    pure callback map-describe(int) -> string;
+    callback map-zoom-in(int);
+    callback map-zoom-out();
+    callback map-zoom-reset();
+}
+
+/// A drive the batch may use.
+export struct DriveChoice {
+    title: string,
+    on: bool,
+}
+
+/// One drive's card in the batch console.
+export struct CardView {
+    title: string,
+    status: string,
+    detail: string,
+    tone: Tone,
+    active: bool,
+    // 0..1; negative: no read now.
+    progress: float,
+    discs: string,
+}
+
+export global LibraryState {
+    // The library.
+    in-out property <string> folder;
+    in-out property <bool> loading;
+    in-out property <string> error;
+    in-out property <string> summary;
+    in-out property <string> service;
+    // The batch settings.
+    in-out property <[DriveChoice]> drives;
+    in-out property <[string]> presets;
+    in-out property <int> preset;
+    in-out property <string> preset-text;
+    in-out property <int> duplicate;
+    in-out property <bool> refuse-protected;
+    in-out property <int> max-discs;
+    in-out property <int> max-failures: 3;
+    in-out property <string> name;
+    in-out property <bool> options-enabled: true;
+    in-out property <bool> can-start;
+    in-out property <string> start-hint;
+    // The batch.
+    in-out property <PagePhase> phase;
+    in-out property <bool> busy;
+    in-out property <string> word;
+    in-out property <Tone> word-tone;
+    in-out property <string> headline;
+    in-out property <Tone> headline-tone;
+    in-out property <[CardView]> cards;
+    in-out property <[ListRow]> queue;
+    in-out property <int> queue-total;
+    in-out property <int> tab;
+    // The catalogue.
+    in-out property <string> search;
+    in-out property <[ListRow]> entries;
+    in-out property <int> entry-total;
+    in-out property <int> entry-current: -1;
+    in-out property <string> entries-note;
+    in-out property <bool> has-entry;
+    in-out property <string> entry-title;
+    in-out property <[Stat]> entry-props;
+    in-out property <string> entry-check;
+    in-out property <Tone> entry-check-tone;
+    // The batch reports.
+    in-out property <[ListRow]> reports;
+    in-out property <int> report-total;
+    in-out property <int> report-current: -1;
+    in-out property <bool> has-report;
+    in-out property <string> report-title;
+    in-out property <string> report-headline;
+    in-out property <[Stat]> report-props;
+    in-out property <[ListRow]> report-drives;
+    in-out property <[ListRow]> report-discs;
+    in-out property <string> report-note;
+    // The library check.
+    in-out property <string> check-summary;
+    in-out property <string> check-note;
+    in-out property <bool> only-due: true;
+    in-out property <bool> repair-copies;
+    in-out property <bool> create-ecc;
+    in-out property <bool> checking;
+    in-out property <float> check-fraction: -1;
+    in-out property <string> check-step;
+    in-out property <string> check-verdict;
+    in-out property <Tone> check-tone;
+    in-out property <string> check-details;
+    callback choose-folder();
+    callback reload();
+    callback toggle-drive(int, bool);
+    callback set-preset(int);
+    callback set-duplicate(int);
+    callback set-refuse(bool);
+    callback set-max-discs(int);
+    callback set-max-failures(int);
+    callback set-name(string);
+    callback start();
+    callback stop();
+    callback set-search(string);
+    callback entries-window(int, int);
+    callback select-entry(int);
+    callback open-entry();
+    callback queue-window(int, int);
+    callback reports-window(int, int);
+    callback select-report(int);
+    callback open-report();
+    callback set-only-due(bool);
+    callback set-repair(bool);
+    callback set-create-ecc(bool);
+    callback start-check();
+    callback stop-check();
+}

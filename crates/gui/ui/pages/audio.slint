@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Audio CD: a secure rip. The drive, the disc and the rip settings on the
+// left; on the right the job (state, progress, figures) and, in tabs, the
+// tracks with live per-track progress and checksums, the sector map of
+// what was read and re-read, and the positions that could not be
+// confirmed. Below Theme.narrow-below everything stacks in one scrolling
+// column.
+// Provenance: original design and code; the feature set follows the GTK
+// app's Audio CD page and docs/AUDIO.md.
+
+import { Theme, Tone, FocusTrace } from "../theme.slint";
+import { AudioState, PagePhase, TrackRow } from "../pagestate.slint";
+import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Overline, Panel, FocusRing } from "../components/controls.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { SectorMap } from "../components/sectormap.slint";
+import { PageTitle, Banner, Segmented, Chooser, PageTab } from "../components/pagekit.slint";
+
+component DiscPanel inherits Panel {
+    in property <bool> narrow;
+    title: "DRIVE AND DISC";
+    Chooser {
+        label: "Drive";
+        options: AudioState.drives;
+        current <=> AudioState.drive;
+        enabled: AudioState.options-enabled && AudioState.drives.length > 1;
+        chosen(i) => { AudioState.select-drive(i); }
+    }
+    if AudioState.has-disc: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: AudioState.album;
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-title;
+            font-weight: 600;
+            color: Theme.text;
+            accessible-role: AccessibleRole.text;
+        }
+        if AudioState.artist != "": Text {
+            text: AudioState.artist;
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: Theme.text-dim;
+        }
+    }
+    if AudioState.has-disc: StatGrid { stats: AudioState.disc-stats; columns: 2; }
+    if AudioState.names-text != "": Text {
+        text: AudioState.names-text;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+        accessible-role: AccessibleRole.text;
+        accessible-live-region: polite;
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Button {
+            text: AudioState.reading ? "Reading…" : "Read disc";
+            horizontal-stretch: 1;
+            enabled: AudioState.options-enabled && !AudioState.reading && AudioState.drive >= 0;
+            hint: "Read the table of contents and CD-TEXT again, after changing the disc (F5)";
+            clicked => { AudioState.read-disc(); }
+        }
+        if AudioState.musicbrainz: Button {
+            text: AudioState.naming ? "Asking…" : "Look up names";
+            horizontal-stretch: 1;
+            enabled: AudioState.has-disc && !AudioState.naming;
+            hint: "Ask MusicBrainz for the album and track names (sends the disc ID and track offsets)";
+            clicked => { AudioState.lookup-names(); }
+        }
+    }
+}
+
+component SetupPanel inherits Panel {
+    in property <bool> narrow;
+    title: "RIP";
+    Segmented {
+        label: "Rip mode";
+        options: ["Secure", "Test & copy", "Burst"];
+        current <=> AudioState.mode;
+        enabled: AudioState.options-enabled;
+        chosen(i) => { AudioState.set-mode(i); }
+    }
+    Text {
+        text: AudioState.mode-text;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+    }
+    Toggle {
+        label: "Drive database offset";
+        description: AudioState.offset-text;
+        checked <=> AudioState.use-db;
+        enabled: AudioState.options-enabled && AudioState.has-db;
+        toggled(v) => { AudioState.set-use-db(v); }
+    }
+    if !AudioState.use-db: Stepper {
+        label: "Read offset (samples)";
+        description: "The drive's read offset correction";
+        value: AudioState.manual;
+        minimum: -44100;
+        maximum: 44100;
+        enabled: AudioState.options-enabled;
+        edited(v) => { AudioState.set-manual(v); }
+    }
+    Segmented {
+        label: "File format";
+        options: ["FLAC", "WAV"];
+        current <=> AudioState.format;
+        enabled: AudioState.options-enabled;
+        chosen(i) => { AudioState.set-format(i); }
+    }
+    Toggle {
+        label: "Check with AccurateRip";
+        description: "Online: sends the disc ID";
+        checked <=> AudioState.accuraterip;
+        enabled: AudioState.options-enabled;
+        toggled(v) => { AudioState.set-accuraterip(v); }
+    }
+    Toggle {
+        label: "Names from MusicBrainz";
+        description: "Online: sends the disc ID and track offsets";
+        checked <=> AudioState.musicbrainz;
+        enabled: AudioState.options-enabled;
+        toggled(v) => { AudioState.set-musicbrainz(v); }
+    }
+    FilePicker {
+        label: "Folder (one folder per rip)";
+        path: AudioState.folder;
+        enabled: AudioState.options-enabled;
+        choose => { AudioState.choose-folder(); }
+    }
+    Field {
+        label: "Name";
+        placeholder: "Artist - Album";
+        text <=> AudioState.name;
+        enabled: AudioState.options-enabled;
+        edited(t) => { AudioState.set-name(t); }
+    }
+    if !AudioState.can-start && AudioState.start-hint != "" && !AudioState.busy: Text {
+        text: AudioState.start-hint;
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.warn;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+/// Start and stop.
+component RipButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !AudioState.busy: Button {
+            text: "Start rip";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: AudioState.can-start;
+            hint: AudioState.can-start ? "Rip every audio track (Ctrl+Return)" : AudioState.start-hint;
+            clicked => { AudioState.start(); }
+        }
+        if AudioState.busy: Button {
+            text: AudioState.phase == PagePhase.stopping ? "Stopping…" : "Stop rip";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: AudioState.phase == PagePhase.working;
+            hint: "Stop the rip; nothing is kept";
+            clicked => { AudioState.stop(); }
+        }
+    }
+}
+
+component JobPanel inherits Panel {
+    in property <bool> narrow;
+    title: "SECURE RIP";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if AudioState.busy || AudioState.reading: Spinner { size: 14px; }
+            if !AudioState.busy && !AudioState.reading: StatusLight { tone: AudioState.headline-tone; label: AudioState.word; }
+        }
+        Text {
+            text: AudioState.headline;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: AudioState.headline-tone == Tone.neutral ? Theme.text : Theme.tone-color(AudioState.headline-tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: AudioState.word; tone: AudioState.word-tone; } }
+    }
+    if AudioState.busy: ProgressBar { progress: AudioState.fraction; label: "Rip progress"; height: 8px; }
+    if AudioState.rip-stats.length > 0: StatGrid {
+        stats: AudioState.rip-stats;
+        columns: root.narrow ? 2 : 4;
+    }
+}
+
+/// The track list: one Tab stop, Up/Down/Home/End select.
+component TrackList {
+    in property <[TrackRow]> rows;
+    in property <bool> narrow;
+    in-out property <int> current: -1;
+    callback select(int);
+    property <length> row-h: 50px;
+    property <bool> kb-focus;
+    forward-focus: fs;
+    accessible-role: list;
+    accessible-label: "Tracks";
+    accessible-item-count: root.rows.length;
+
+    function move-to(i: int) {
+        let n = Math.clamp(i, 0, Math.max(0, root.rows.length - 1));
+        if n != root.current { root.current = n; root.select(n); }
+        let top = n * root.row-h;
+        if top < -flick.content-y { flick.content-y = -top; }
+        if top + root.row-h > -flick.content-y + flick.height { flick.content-y = -(top + root.row-h - flick.height); }
+    }
+
+    Rectangle {
+        background: Theme.sunken;
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+    flick := Flickable {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        content-height: root.rows.length * root.row-h;
+        content-width: self.width;
+        for r in root.rows: Rectangle {
+            y: r.index * root.row-h;
+            height: root.row-h;
+            width: flick.width;
+            background: r.index == root.current ? (fs.has-focus ? Theme.accent-tint : Theme.raised) : transparent;
+            accessible-role: list-item;
+            accessible-label: "Track " + r.number + ": " + r.title + (r.badge != "" ? ", " + r.badge : "");
+            accessible-description: r.line2 + ", " + r.length + (r.crc != "" ? ", CRC " + r.crc : "");
+            accessible-item-selectable: true;
+            accessible-item-selected: r.index == root.current;
+            accessible-item-index: r.index;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line.with-alpha(0.6); }
+            if r.index == root.current: Rectangle { x: 0; width: 2px; background: Theme.accent; }
+            HorizontalLayout {
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                spacing: Theme.s3;
+                Text {
+                    width: 22px;
+                    text: r.number;
+                    vertical-alignment: center;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.t-small;
+                    color: Theme.text-faint;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: r.title;
+                        overflow: elide;
+                        font-family: Theme.font-sans;
+                        font-size: Theme.t-body;
+                        font-weight: 600;
+                        color: r.audio ? Theme.text : Theme.text-dim;
+                    }
+                    Text {
+                        text: r.line2;
+                        overflow: elide;
+                        font-family: Theme.font-sans;
+                        font-size: Theme.t-caption;
+                        color: r.tone == Tone.bad || r.tone == Tone.warn ? Theme.tone-color(r.tone) : Theme.text-dim;
+                    }
+                }
+                if !root.narrow && r.crc != "": Text {
+                    width: 190px;
+                    text: r.crc;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.t-caption;
+                    color: r.tone == Tone.bad ? Theme.tone-color(r.tone) : Theme.text-dim;
+                }
+                VerticalLayout {
+                    width: root.narrow ? 104px : 150px;
+                    alignment: center;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        Text {
+                            text: r.length;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.t-caption;
+                            color: Theme.text-dim;
+                        }
+                        if r.badge != "": Badge { text: r.badge; tone: r.tone; }
+                    }
+                    if r.progress >= 0 && r.audio: ProgressBar {
+                        height: 4px;
+                        progress: r.progress;
+                        tone: r.tone == Tone.neutral ? Tone.accent : r.tone;
+                        label: "Track " + r.number;
+                    }
+                }
+            }
+            TouchArea {
+                clicked => {
+                    fs.focus();
+                    if root.current != r.index { root.current = r.index; root.select(r.index); }
+                }
+            }
+        }
+    }
+    if root.rows.length == 0: Text {
+        x: Theme.s4;
+        width: parent.width - 2 * Theme.s4;
+        text: "Insert an audio CD: its tracks, CD-TEXT names and, during a rip, each track's progress and checksums show here.";
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-faint;
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; FocusTrace.current = root.accessible-label; }
+        focus-lost => { root.kb-focus = false; }
+        key-pressed(e) => {
+            if root.rows.length == 0 { return reject; }
+            if e.text == Key.DownArrow { root.move-to(root.current + 1); return accept; }
+            if e.text == Key.UpArrow { root.move-to(root.current - 1); return accept; }
+            if e.text == Key.PageDown { root.move-to(root.current + 5); return accept; }
+            if e.text == Key.PageUp { root.move-to(root.current - 5); return accept; }
+            if e.text == Key.Home { root.move-to(0); return accept; }
+            if e.text == Key.End { root.move-to(root.rows.length - 1); return accept; }
+            return reject;
+        }
+    }
+    FocusRing { width: parent.width + 6px; height: parent.height + 6px; shown: fs.has-focus && root.kb-focus; }
+}
+
+component ProblemsView {
+    VerticalLayout {
+        spacing: Theme.s2;
+        if !AudioState.has-result: Text {
+            text: "After a rip, the positions that could not be confirmed are listed here with their time in the track.";
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            color: Theme.text-faint;
+        }
+        if AudioState.has-result && AudioState.suspicious.length == 0: Banner {
+            text: "Every position of every track was confirmed.";
+            tone: Tone.good;
+        }
+        for s in AudioState.suspicious: Text {
+            text: s;
+            wrap: word-wrap;
+            font-family: Theme.font-mono;
+            font-size: Theme.t-small;
+            color: Theme.bad;
+            accessible-role: AccessibleRole.text;
+        }
+        if AudioState.verified != "": Banner { text: AudioState.verified; tone: AudioState.verified-tone; }
+        if AudioState.has-result: HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            Button {
+                text: AudioState.verifying ? "Verifying…" : "Verify files";
+                enabled: AudioState.can-verify && !AudioState.verifying;
+                hint: "Read the ripped files again and compare them with the checksums in the rip's report";
+                clicked => { AudioState.verify(); }
+            }
+            Button {
+                text: "Open folder";
+                hint: "Show the rip's folder: the tracks, the cue sheet, the log and the report";
+                clicked => { AudioState.open-folder(); }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component ResultTabs inherits Panel {
+    in property <bool> narrow;
+    inner-padding: Theme.s3;
+    HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        accessible-role: tab-list;
+        accessible-label: "Rip details";
+        PageTab { text: "TRACKS"; count: AudioState.tracks.length > 0 ? AudioState.tracks.length + "" : ""; active: AudioState.tab == 0; activate => { AudioState.tab = 0; } }
+        PageTab { text: "SECTOR MAP"; active: AudioState.tab == 1; activate => { AudioState.tab = 1; } }
+        PageTab { text: "PROBLEMS"; count: AudioState.has-result ? AudioState.suspicious.length + "" : ""; active: AudioState.tab == 2; activate => { AudioState.tab = 2; } }
+    }
+    if AudioState.tab == 0: TrackList {
+        vertical-stretch: 1;
+        min-height: 200px;
+        narrow: root.narrow;
+        rows: AudioState.tracks;
+        current <=> AudioState.track;
+        select(i) => { AudioState.select-track(i); }
+    }
+    if AudioState.tab == 1 && !AudioState.has-map: Text {
+        vertical-stretch: 1;
+        min-height: 200px;
+        text: "The map shows each sector of the audio tracks during and after a rip: read, re-read (doubtful sectors read again until the reads agreed: C2 errors, failed reads, test and copy differing) and positions that stayed unconfirmed. The drive reports C2 errors as counts, so they show as the re-reads they cause.";
+        wrap: word-wrap;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-faint;
+    }
+    if AudioState.tab == 1 && AudioState.has-map: SectorMap {
+        vertical-stretch: 1;
+        min-height: 200px;
+        cells: AudioState.map-cells;
+        legend: AudioState.map-legend;
+        reading: AudioState.map-reading;
+        scale-text: AudioState.map-scale;
+        summary: AudioState.map-summary;
+        live: AudioState.map-live;
+        geometry(c, r) => { AudioState.map-geometry(c, r); }
+        describe(i) => { return AudioState.map-describe(i); }
+        zoom-in(i) => { AudioState.map-zoom-in(i); }
+        zoom-out => { AudioState.map-zoom-out(); }
+        zoom-reset => { AudioState.map-zoom-reset(); }
+    }
+    if AudioState.tab == 2: ProblemsView { vertical-stretch: 1; min-height: 200px; }
+}
+
+export component AudioPage {
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        padding: Theme.s5;
+        padding-top: Theme.s4;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Audio CD";
+            subtitle: "A secure rip: every sector read at least twice and compared, doubtful ones read again until the reads agree, each track checked against AccurateRip when you allow it.";
+            VerticalLayout { alignment: center; RipButtons { } }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            vertical-stretch: 1;
+            Flickable {
+                width: 360px;
+                content-width: self.width;
+                content-height: Math.max(self.height, left.preferred-height);
+                left := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    spacing: Theme.s3;
+                    DiscPanel { }
+                    SetupPanel { }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                JobPanel { vertical-stretch: 0; }
+                ResultTabs { vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.narrow: Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: stack.preferred-height;
+        stack := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: Theme.s3;
+            spacing: Theme.s3;
+            PageTitle { title: "Audio CD"; narrow: true; RipButtons { } }
+            DiscPanel { narrow: true; }
+            JobPanel { narrow: true; }
+            ResultTabs { height: 420px; narrow: true; }
+            SetupPanel { narrow: true; }
+        }
+    }
+}
