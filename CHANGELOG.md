@@ -106,7 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the source tree (built and tested) for one more release candidate as
   a fallback, and removed after 1.0.0-rc3. Its `--help` and About say so.
   Both apps share settings, the job index and work logs.
-- The Slint app needs Rust 1.95; the rest of the workspace keeps 1.93. CI
+- The Slint app needs Rust 1.96; the rest of the workspace keeps 1.93. CI
   checks both.
 - Release packages are built in a pinned Debian 13 container
   (`scripts/release-in-container.sh`), so the package needs only glibc 2.41

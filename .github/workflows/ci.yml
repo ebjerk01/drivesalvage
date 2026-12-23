@@ -39,7 +39,8 @@ jobs:
     # The minimum supported Rust version is workspace.package.rust-version in
     # Cargo.toml (1.93, set by the locked dependencies). Raise both together.
     # The desktop app (crates/gui, Slint) has its own, higher rust-version
-    # (Slint needs 1.95): checked on its own with that toolchain.
+    # (1.96: Slint 1.19 needs 1.95, its locked dependency parlance 0.1.2
+    # needs 1.96): checked on its own with that toolchain.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -51,8 +52,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.93
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --locked --workspace --all-targets --exclude drivesalvage-gui
-      - uses: dtolnay/rust-toolchain@1.95
-      - run: cargo +1.95 check --locked -p drivesalvage-gui --all-targets
+      - uses: dtolnay/rust-toolchain@1.96
+      - run: cargo +1.96 check --locked -p drivesalvage-gui --all-targets
 
   advisories:
     # RustSec advisories change independently of the code: report, don't block.

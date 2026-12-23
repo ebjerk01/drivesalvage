@@ -166,7 +166,7 @@ cargo build --release
 scripts/release.sh        # builds the .deb and SHA256SUMS into dist/
 ```
 
-The desktop app (`drivesalvage-gui`) needs Rust 1.95 or later and the
+The desktop app (`drivesalvage-gui`) needs Rust 1.96 or later and the
 fontconfig development files (`libfontconfig-dev`, `pkg-config`). The deprecated GTK app still in the source tree needs
 the GTK 4 and libadwaita development files (`libgtk-4-dev`,
 `libadwaita-1-dev`, `pkg-config`) for a plain `cargo build`; leave it out

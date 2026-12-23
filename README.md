@@ -149,7 +149,7 @@ cargo build --release
 Minimum versions:
 
 - **Rust 1.93** or later (the workspace's `rust-version`; CI checks it); **Rust
-  1.95** for the desktop app `drivesalvage-gui` (Slint needs it).
+  1.96** for the desktop app `drivesalvage-gui` (Slint and its dependencies need it).
 - The desktop app needs the fontconfig development files (`libfontconfig-dev`,
   `pkg-config`); at run time it also loads the
   Wayland or X11 client libraries, xkbcommon, fontconfig and OpenGL (or falls

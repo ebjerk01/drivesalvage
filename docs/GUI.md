@@ -65,7 +65,7 @@ public for tests. Disk rescue lists only disks the device filter allows
 
 ## Build and run
 
-    cargo build -p drivesalvage-gui          # Rust 1.95 or later
+    cargo build -p drivesalvage-gui          # Rust 1.96 or later
     target/debug/drivesalvage-gui            # the app
     target/debug/drivesalvage-gui --demo     # made-up drives and disc, no device I/O
     target/debug/drivesalvage-gui --help
