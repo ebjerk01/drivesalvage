@@ -47,6 +47,7 @@ pub mod quality;
 pub mod raid;
 mod render;
 pub mod salvage;
+pub mod salvage_file;
 pub mod scsidisk;
 pub mod scsitape;
 #[cfg(unix)]
@@ -73,7 +74,8 @@ pub struct Done {
     pub out: String,
     /// Printed on standard error.
     pub err: String,
-    /// Exit code: 0 success, 1 failure or refusal, 2 usage error.
+    /// Exit code: 0 success, 1 failure or refusal, 2 usage error; 74 when
+    /// the report itself could not be written ([`Done::write_to`]).
     pub code: u8,
 }
 
@@ -95,18 +97,33 @@ impl Done {
     }
 
     fn emit(self) -> ExitCode {
+        ExitCode::from(self.write_to(&mut std::io::stdout(), &mut std::io::stderr()))
+    }
+
+    /// Writes the output and the error text and returns the exit code. A
+    /// failed write (a full disk under a redirected stdout, a closed pipe) is
+    /// not a panic: the work is done and its files are kept, only the report
+    /// is lost, so the code becomes 74 (EX_IOERR) unless it already says
+    /// failure.
+    fn write_to(&self, out: &mut dyn std::io::Write, err: &mut dyn std::io::Write) -> u8 {
+        let mut ok = true;
         for (text, to_stderr) in [(&self.out, false), (&self.err, true)] {
             if text.is_empty() {
                 continue;
             }
             let nl = if text.ends_with('\n') { "" } else { "\n" };
-            if to_stderr {
-                eprint!("drivesalvage: {text}{nl}");
+            let r = if to_stderr {
+                write!(err, "drivesalvage: {text}{nl}").and_then(|()| err.flush())
             } else {
-                print!("{text}{nl}");
-            }
+                write!(out, "{text}{nl}").and_then(|()| out.flush())
+            };
+            ok &= r.is_ok();
         }
-        ExitCode::from(self.code)
+        match (ok, self.code) {
+            (true, c) => c,
+            (false, 0) => 74,
+            (false, c) => c,
+        }
     }
 }
 
@@ -196,6 +213,7 @@ pub fn main() -> ExitCode {
         Ok(Command::Vdrive(a)) => vdrive::run(&a).emit(),
         Ok(Command::Audio(a)) => audio::run(&a).emit(),
         Ok(Command::Dv(a)) => dv::run(&a).emit(),
+        Ok(Command::SalvageFile(a)) => salvage_file::run(&a).emit(),
         Ok(Command::Tape(a)) => scsitape::run(&a).emit(),
         Ok(Command::Archive(a)) => archive::run(&a).emit(),
         Ok(Command::ArchiveCheck(a)) => archive_check::run(&a).emit(),
@@ -401,6 +419,28 @@ pub(crate) mod testutil {
 
 #[cfg(test)]
 mod tests {
+    /// A writer on a full disk.
+    struct Full;
+    impl std::io::Write for Full {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from_raw_os_error(28)) // ENOSPC
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_report_that_cannot_be_written_is_an_exit_code_not_a_panic() {
+        let ok = super::Done::ok("{}".to_owned());
+        assert_eq!(ok.write_to(&mut Full, &mut Vec::new()), 74);
+        let failed = super::Done::fail("no space left");
+        assert_eq!(failed.write_to(&mut Vec::new(), &mut Full), 1);
+        let mut out = Vec::new();
+        assert_eq!(ok.write_to(&mut out, &mut Vec::new()), 0);
+        assert_eq!(out, b"{}\n");
+    }
+
     use super::*;
     use crate::args::Op;
     use crate::collect::tests::ata_identify_data;

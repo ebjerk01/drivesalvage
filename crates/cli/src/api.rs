@@ -68,6 +68,21 @@ pub fn run(argv: &[String]) -> Done {
             Done::fail("dv capture/recover/convert: use api::dv")
         }
         Ok(Command::Dv(a)) => crate::dv::run_with(&a, &|| false, &mut std::io::sink()),
+        // No signal handlers in the caller's process: no cancel, no progress.
+        Ok(Command::SalvageFile(a)) => match crate::salvage_file::parse(&a) {
+            Ok(Some((o, json, _))) => crate::salvage_file::run_with(
+                &o,
+                json,
+                crate::salvage_file::ProgressMode::None,
+                &AtomicBool::new(false),
+            ),
+            Ok(None) => Done::ok(crate::salvage_file::HELP.to_owned()),
+            Err(e) => Done {
+                out: String::new(),
+                err: e,
+                code: 2,
+            },
+        },
         Ok(Command::Tape(a)) if a.first().map(String::as_str) == Some("read") => {
             Done::fail("tape read: run it from the command line")
         }

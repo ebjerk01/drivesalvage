@@ -41,6 +41,10 @@ USAGE:
                        [--photorec | --no-photorec] [--photorec-timeout S]
                        [--max-file-size BYTES] [--force] [--json]
                        [--progress text|jsonl|none]
+    drivesalvage salvage <FILE> (-o <OUT> | --check) [--map MAPFILE]
+                       [--reference GOOD] [--no-verify] [--force] [--json]
+                       (repair one MP4/MOV, WAV, AIFF, TS, AVI or photo file;
+                       see drivesalvage salvage --help)
     drivesalvage disk parts <IMAGE> [--map MAPFILE] [--search] [--json]
     drivesalvage disk files <IMAGE> [--map MAPFILE] [--partition N | --offset BYTES]
                        [--search] [--deleted] [--json]
@@ -358,6 +362,11 @@ COMMANDS:
                test & copy or paranoid (C2 re-reads and voting) modes,
                AccurateRip v1/v2 (lookup opt-in), CD-TEXT, MCN, ISRC,
                pregaps, HTOA, WAV/FLAC per track or image + cue, rip log.
+    salvage    Repair one damaged or cut-off media file: MP4/MOV sample maps
+               and rebuilt sample tables, a lost moov rebuilt from the media
+               data with a reference recording, fragmented MP4, WAV/AIFF
+               header sizes, MPEG-TS packet resync, AVI index rebuild; the
+               copy is decoded with FFmpeg when installed. See docs/SALVAGE.md.
     dv         Capture DV/Digital8/HDV tapes from a camcorder over FireWire:
                camera control (never RECORD), scene split by recording date,
                multi-pass dropout recovery, DV-AVI, MP4 via ffmpeg.
@@ -979,6 +988,8 @@ pub enum Command {
     Audio(Vec<String>),
     /// `dv ...`: arguments after `dv`, parsed by `dv::parse`.
     Dv(Vec<String>),
+    /// `salvage ...`: one file, parsed by `salvage_file::parse`.
+    SalvageFile(Vec<String>),
     /// `tape ...`: SCSI tape drives, parsed by `scsitape::run_with`.
     Tape(Vec<String>),
     /// `archive ...`: arguments after `archive`, parsed by `archive::parse`.
@@ -1051,6 +1062,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("vdrive") => return Ok(Command::Vdrive(args[1..].to_vec())),
         Some("audio") => return Ok(Command::Audio(args[1..].to_vec())),
         Some("dv") => return Ok(Command::Dv(args[1..].to_vec())),
+        Some("salvage") => return Ok(Command::SalvageFile(args[1..].to_vec())),
         Some("tape") => return Ok(Command::Tape(args[1..].to_vec())),
         Some("archive") if args.get(1).map(String::as_str) == Some("check") => {
             return Ok(Command::ArchiveCheck(args[2..].to_vec()))

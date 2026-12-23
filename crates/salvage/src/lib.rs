@@ -19,6 +19,19 @@
 //! - MPEG audio ([`mpa`], MP1/MP2/MP3): frames intact before the damage.
 //! - MPEG program streams ([`mpegps`], `.mpg`, `.vob`, `.dat`): packs intact
 //!   before the damage.
+//! - MP4 / QuickTime ([`bmff`], `.mp4 .mov .m4v .m4a .3gp`): every sample
+//!   mapped against the damage, keyframes and playable time ranges, and a
+//!   copy with rebuilt sample tables; a lost `moov` rebuilt from the `mdat`
+//!   with a reference recording; fragmented files joined.
+//! - WAV / RF64 ([`wav`]) and AIFF ([`aiff`]): header sizes of cut-off
+//!   recordings fixed, holes as silence.
+//! - MPEG transport streams ([`mpegts`], `.ts .mts .m2ts`): packet resync,
+//!   continuity, PCR time line, a copy of the intact packets.
+//! - AVI ([`avi`]): `movi` walked, a new `idx1` index.
+//!
+//! [`repair`] does the same for a file of any size read through
+//! [`source::ReadAt`], with an optional reference file, and returns the
+//! repaired copy as a [`source::Plan`] to stream to disk.
 //!
 //! [`photorec`] runs the external PhotoRec carver over a whole image.
 //!
@@ -28,9 +41,13 @@
 //! F and G), JFIF 1.02, Adobe Technical Note 5116 (the APP14 colour transform
 //! flag), the W3C PNG specification (second edition), CompuServe GIF89a,
 //! ISO/IEC 11172-3 and 13818-3 (MPEG audio frame header) and ISO/IEC 11172-1
-//! and 13818-1 (pack headers), as each module cites. No source code of any
-//! decoder or carver (libjpeg, libpng, giflib, image-rs, PhotoRec, ...) was
-//! read. PhotoRec is only run as an external program.
+//! and 13818-1 (pack headers, transport packets), ISO/IEC 14496-12, -14,
+//! -15 and -3, Apple's QuickTime File Format Specification, ITU-T H.264 /
+//! H.265 NAL syntax, Microsoft RIFF (WAVE, AVI) and OpenDML, EBU Tech 3306
+//! and Apple AIFF 1.3, as each module cites. No source code of any decoder,
+//! demuxer, repair tool or carver (libjpeg, libpng, giflib, image-rs, FFmpeg,
+//! GPAC, Bento4, mp4v2, VLC, untrunc, PhotoRec, ...) was read. PhotoRec is
+//! only run as an external program; FFmpeg only as a black-box test oracle.
 //!
 //! # Safety
 //!
@@ -40,14 +57,24 @@
 //! are decoded so their memory is bounded, and every loop advances. The fuzz
 //! tests feed truncated, bit-flipped and random inputs to every parser.
 
+pub mod aiff;
+pub mod avi;
+pub mod bmff;
 pub mod canvas;
 pub mod gif;
 pub mod jpeg;
 pub mod mpa;
 pub mod mpegps;
+pub mod mpegts;
 pub mod photorec;
 pub mod png;
+pub mod source;
 pub mod testkit;
+pub mod testmedia;
+pub mod wav;
+
+use std::io;
+use std::sync::atomic::AtomicBool;
 
 use serde::Serialize;
 
@@ -175,6 +202,16 @@ pub enum Format {
     MpegAudio,
     /// MPEG-1 or MPEG-2 program stream (also Video CD and DVD video).
     MpegPs,
+    /// ISO base media file (MP4, M4A, 3GP) or QuickTime movie.
+    Mp4,
+    /// RIFF WAVE (also RF64 / BW64).
+    Wav,
+    /// AIFF or AIFF-C.
+    Aiff,
+    /// MPEG transport stream (188, 192 or 204-byte packets).
+    MpegTs,
+    /// AVI (RIFF AVI, OpenDML).
+    Avi,
     /// Not recognised.
     Unknown,
 }
@@ -188,6 +225,11 @@ impl Format {
             Format::Gif => "GIF",
             Format::MpegAudio => "MPEG audio",
             Format::MpegPs => "MPEG program stream",
+            Format::Mp4 => "MP4 / QuickTime",
+            Format::Wav => "WAV",
+            Format::Aiff => "AIFF",
+            Format::MpegTs => "MPEG transport stream",
+            Format::Avi => "AVI",
             Format::Unknown => "unknown format",
         }
     }
@@ -200,6 +242,11 @@ impl Format {
             Format::Gif => Some("gif"),
             Format::MpegAudio => Some("mp3"),
             Format::MpegPs => Some("mpg"),
+            Format::Mp4 => Some("mp4"),
+            Format::Wav => Some("wav"),
+            Format::Aiff => Some("aif"),
+            Format::MpegTs => Some("ts"),
+            Format::Avi => Some("avi"),
             Format::Unknown => None,
         }
     }
@@ -317,6 +364,16 @@ pub enum Details {
     MpegAudio(mpa::MpaInfo),
     /// MPEG program stream.
     MpegPs(mpegps::PsInfo),
+    /// MP4 / QuickTime.
+    Mp4(bmff::Mp4Info),
+    /// WAV.
+    Wav(wav::WavInfo),
+    /// AIFF.
+    Aiff(aiff::AiffInfo),
+    /// MPEG transport stream.
+    MpegTs(mpegts::TsInfo),
+    /// AVI.
+    Avi(avi::AviInfo),
     /// Nothing format-specific.
     None,
 }
@@ -421,6 +478,34 @@ impl Outcome {
     }
 }
 
+/// What a media repair returns: like [`Outcome`], with the repaired copy as
+/// a [`source::Plan`] over the input.
+pub(crate) struct MediaOutcome {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub usable: Option<Usable>,
+    pub seconds: Option<f64>,
+    pub summary: String,
+    pub notes: Vec<String>,
+    pub details: Details,
+    pub plan: Option<(source::Plan, String)>,
+}
+
+impl MediaOutcome {
+    pub(crate) fn new(details: Details) -> Self {
+        MediaOutcome {
+            width: None,
+            height: None,
+            usable: None,
+            seconds: None,
+            summary: String::new(),
+            notes: Vec::new(),
+            details,
+            plan: None,
+        }
+    }
+}
+
 /// Whether the file name's extension is one of the formats analysed (used to
 /// pick intact files worth previewing).
 pub fn known_extension(name: &str) -> bool {
@@ -442,6 +527,21 @@ pub fn known_extension(name: &str) -> bool {
             | "dat"
             | "m2p"
             | "mpe"
+            | "mp4"
+            | "mov"
+            | "m4v"
+            | "m4a"
+            | "3gp"
+            | "3g2"
+            | "wav"
+            | "aif"
+            | "aiff"
+            | "aifc"
+            | "ts"
+            | "mts"
+            | "m2ts"
+            | "m2t"
+            | "avi"
     )
 }
 
@@ -470,6 +570,24 @@ pub fn detect(name: &str, data: &[u8], holes: &Holes) -> (Format, &'static str) 
     if head_ok(10) && &data[..3] == b"ID3" {
         return (Format::MpegAudio, "magic");
     }
+    if head_ok(12) && wav::sniff(&data[..12]) {
+        return (Format::Wav, "magic");
+    }
+    if head_ok(12) && &data[..4] == b"RIFF" && &data[8..12] == b"AVI " {
+        return (Format::Avi, "magic");
+    }
+    if head_ok(12) && aiff::sniff(&data[..12]) {
+        return (Format::Aiff, "magic");
+    }
+    if head_ok(8) && bmff::sniff(&data[..8]) {
+        return (Format::Mp4, "magic");
+    }
+    if data.len() >= 188 * 4 && !holes.overlaps(0, 4 * 204) {
+        let h = &data[..data.len().min(4096)];
+        if mpegts::sniff(h).is_some_and(|(_, off)| off < 8) {
+            return (Format::MpegTs, "magic");
+        }
+    }
     if head_ok(4) && mpa::Header::parse(&data[..4]).is_some() {
         // A frame header at 0 confirmed by the next one.
         if mpa::confirmed_at(data, holes, 0) {
@@ -482,10 +600,18 @@ pub fn detect(name: &str, data: &[u8], holes: &Holes) -> (Format, &'static str) 
         "gif" => Format::Gif,
         "mp3" | "mp2" | "mp1" | "mpa" => Format::MpegAudio,
         "mpg" | "mpeg" | "vob" | "dat" | "m2p" | "mpe" => Format::MpegPs,
+        "mp4" | "mov" | "m4v" | "m4a" | "3gp" | "3g2" => Format::Mp4,
+        "wav" => Format::Wav,
+        "aif" | "aiff" | "aifc" => Format::Aiff,
+        "ts" | "mts" | "m2ts" | "m2t" => Format::MpegTs,
+        "avi" => Format::Avi,
         _ => Format::Unknown,
     };
     if by_ext != Format::Unknown && !data.is_empty() && holes.overlaps(0, 16) {
         return (by_ext, "extension");
+    }
+    if by_ext == Format::MpegTs && mpegts::sniff(&data[..data.len().min(4096)]).is_some() {
+        return (Format::MpegTs, "extension");
     }
     if by_ext == Format::MpegPs && mpegps::find_pack(data, holes, 0).is_some() {
         // Video CD .dat files read through ISO 9660 start with a RIFF header.
@@ -502,12 +628,31 @@ pub fn detect(name: &str, data: &[u8], holes: &Holes) -> (Format, &'static str) 
 pub fn analyze(name: &str, data: &[u8], damaged: &[Span], opts: &AnalyzeOptions) -> Salvage {
     let holes = Holes::new(damaged, data.len());
     let (format, by) = detect(name, data, &holes);
+    if is_media(format) {
+        let r = repair_media(format, by, &data, &holes, None, opts.partial, None);
+        let (analysis, plan) = match r {
+            Ok(x) => x,
+            Err(e) => (
+                failed_analysis(format, by, data.len() as u64, &holes, &e),
+                None,
+            ),
+        };
+        let partial = plan.and_then(|p| p.to_vec(&data).ok());
+        return Salvage {
+            analysis,
+            preview: None,
+            partial,
+        };
+    }
     let o = match format {
         Format::Jpeg => jpeg::analyze(data, &holes, opts),
         Format::Png => png::analyze(data, &holes, opts),
         Format::Gif => gif::analyze(data, &holes, opts),
         Format::MpegAudio => mpa::analyze(data, &holes, opts),
         Format::MpegPs => mpegps::analyze(data, &holes, opts),
+        Format::Mp4 | Format::Wav | Format::Aiff | Format::MpegTs | Format::Avi => {
+            Outcome::failed("", Details::None)
+        }
         Format::Unknown => {
             let mut o = Outcome::failed(
                 match holes.first() {
@@ -565,6 +710,197 @@ pub fn analyze(name: &str, data: &[u8], damaged: &[Span], opts: &AnalyzeOptions)
             None
         },
     }
+}
+
+fn is_media(f: Format) -> bool {
+    matches!(
+        f,
+        Format::Mp4 | Format::Wav | Format::Aiff | Format::MpegTs | Format::Avi
+    )
+}
+
+fn failed_analysis(
+    format: Format,
+    by: &'static str,
+    size: u64,
+    holes: &Holes,
+    e: &io::Error,
+) -> Analysis {
+    Analysis {
+        format,
+        detected_by: by,
+        size,
+        damaged_bytes: holes.total(),
+        first_damaged_offset: holes.first().map(|f| f as u64),
+        width: None,
+        height: None,
+        usable: None,
+        seconds_before_damage: None,
+        summary: format!("{}: cannot read the file: {e}", format.name()),
+        partial: None,
+        notes: Vec::new(),
+        details: Details::None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn repair_media(
+    format: Format,
+    by: &'static str,
+    src: &dyn source::ReadAt,
+    holes: &Holes,
+    reference: Option<&dyn source::ReadAt>,
+    want: bool,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<(Analysis, Option<source::Plan>)> {
+    let o = match format {
+        Format::Mp4 => bmff::repair(src, holes, reference, want, cancel)?,
+        Format::Wav => wav::repair(src, holes, reference, want)?,
+        Format::Aiff => aiff::repair(src, holes, reference, want)?,
+        Format::MpegTs => mpegts::repair(src, holes, want, cancel)?,
+        _ => avi::repair(src, holes, want, cancel)?,
+    };
+    let mut notes = o.notes;
+    if by == "extension" {
+        notes.insert(
+            0,
+            "the start of the file is damaged; format taken from the file name".into(),
+        );
+    }
+    let (plan, info) = match o.plan {
+        Some((p, m)) => {
+            let i = PartialInfo {
+                bytes: p.len(),
+                method: m,
+            };
+            (Some(p), Some(i))
+        }
+        None => (None, None),
+    };
+    Ok((
+        Analysis {
+            format,
+            detected_by: by,
+            size: src.size(),
+            damaged_bytes: holes.total(),
+            first_damaged_offset: holes.first().map(|f| f as u64),
+            width: o.width,
+            height: o.height,
+            usable: o.usable,
+            seconds_before_damage: o.seconds,
+            summary: o.summary,
+            partial: info,
+            notes,
+            details: o.details,
+        },
+        plan,
+    ))
+}
+
+/// Options of [`repair`].
+#[derive(Default)]
+pub struct RepairOptions<'a> {
+    /// A healthy file from the same camera or recorder (MP4 / QuickTime
+    /// without `moov`, WAV / AIFF with a damaged header).
+    pub reference: Option<&'a dyn source::ReadAt>,
+    /// Make the repaired copy.
+    pub output: bool,
+    /// Make a preview (images).
+    pub preview: bool,
+    /// Files of the image formats larger than this are not read into
+    /// memory (they are reported as not analysed).
+    pub max_in_memory: u64,
+    /// Checked between steps of long scans.
+    pub cancel: Option<&'a AtomicBool>,
+}
+
+/// The result of [`repair`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Repair {
+    /// The report.
+    pub analysis: Analysis,
+    /// The repaired copy, over the input (see [`source::Plan::write_to`]).
+    pub output: Option<source::Plan>,
+    /// Preview PNG bytes (images).
+    pub preview: Option<Vec<u8>>,
+}
+
+/// Analyse one file of any size read through `src` and plan its repaired
+/// copy. Media containers are read piecewise; images (JPEG, PNG, GIF) and
+/// MPEG audio / program streams are read into memory up to
+/// [`RepairOptions::max_in_memory`].
+pub fn repair(
+    name: &str,
+    src: &dyn source::ReadAt,
+    damaged: &[Span],
+    opts: &RepairOptions<'_>,
+) -> io::Result<Repair> {
+    let len = usize::try_from(src.size()).unwrap_or(usize::MAX);
+    let holes = Holes::new(damaged, len);
+    let head = source::read_vec(src, 0, 4096)?;
+    let (format, by) = detect(name, &head, &holes);
+    if is_media(format) {
+        let (analysis, output) = repair_media(
+            format,
+            by,
+            src,
+            &holes,
+            opts.reference,
+            opts.output,
+            opts.cancel,
+        )?;
+        return Ok(Repair {
+            analysis,
+            output,
+            preview: None,
+        });
+    }
+    if src.size() > opts.max_in_memory {
+        return Ok(Repair {
+            analysis: Analysis {
+                format,
+                detected_by: by,
+                size: src.size(),
+                damaged_bytes: holes.total(),
+                first_damaged_offset: holes.first().map(|f| f as u64),
+                width: None,
+                height: None,
+                usable: None,
+                seconds_before_damage: None,
+                summary: format!(
+                    "{}: larger than {} bytes; not read into memory",
+                    format.name(),
+                    opts.max_in_memory
+                ),
+                partial: None,
+                notes: Vec::new(),
+                details: Details::None,
+            },
+            output: None,
+            preview: None,
+        });
+    }
+    let data = source::read_vec(src, 0, len)?;
+    let s = analyze(
+        name,
+        &data,
+        damaged,
+        &AnalyzeOptions {
+            preview: opts.preview,
+            preview_side: PREVIEW_SIDE,
+            partial: opts.output,
+        },
+    );
+    let output = s.partial.map(|p| {
+        let mut pl = source::Plan::default();
+        pl.bytes(p);
+        pl
+    });
+    Ok(Repair {
+        analysis: s.analysis,
+        output,
+        preview: s.preview,
+    })
 }
 
 #[cfg(test)]

@@ -309,6 +309,34 @@ pub fn run(o: &Options, stop: &AtomicBool, update: &mut dyn FnMut(Update)) -> Re
     )
 }
 
+/// Repair one damaged or cut-off media file (`drivesalvage salvage FILE`):
+/// MP4/MOV (with an optional reference recording), WAV, AIFF, MPEG-TS, AVI
+/// or a photo. Writes the repaired copy to `o.out` and returns the report
+/// (docs/SALVAGE.md, "One file").
+pub fn repair_file(
+    o: &drivesalvage::salvage_file::FileOptions,
+    stop: &AtomicBool,
+    update: &mut dyn FnMut(Update),
+) -> Result<drivesalvage::salvage_file::FileReport> {
+    use drivesalvage::salvage_file::{salvage_file, Progress as P};
+    let mut on = |p: P| {
+        update(match p {
+            P::Analysing { bytes } => {
+                Update::Fraction(None, format!("Reading the file ({})", human::bytes(bytes)))
+            }
+            P::Writing { done, total } => Update::Fraction(
+                Some(done as f64 / total.max(1) as f64),
+                format!("Writing the repaired copy ({})", human::bytes(total)),
+            ),
+            P::Verifying { elapsed_s } => Update::Fraction(
+                None,
+                format!("Checking the copy with FFmpeg… {elapsed_s:.0} s"),
+            ),
+        })
+    };
+    salvage_file(o, &mut on, stop)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

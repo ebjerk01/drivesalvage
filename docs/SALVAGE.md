@@ -32,6 +32,10 @@ bytes count as damaged even where they happen to hold zeros.
 | GIF | gif | Frames in all and frames before the damage. Rows of the first frame decoded (interlaced row order handled). |
 | MPEG audio (MP1, MP2, MP3) | mp3, mp2, mp1, mpa | Frames intact before the damage, frames found again after it, the frames estimated lost, and the seconds playable before the damage. A leading ID3v2 tag is skipped. |
 | MPEG program stream (MPEG-1 / MPEG-2) | mpg, mpeg, vob, dat, m2p | Packs intact before the damage, packs found after it, and the packs estimated lost. |
+| MP4 / QuickTime (ISO BMFF; H.264, H.265, AAC, PCM, ...) | mp4, mov, m4v, m4a, 3gp, 3g2 | Every sample of every track checked; keyframes intact; playable time ranges; a copy with the decodable samples and new sample tables. Fragmented files: every fragment. See [One file](#one-file-salvage). |
+| WAV (RIFF, RF64, BW64), AIFF / AIFF-C | wav, aif, aiff, aifc | Sample frames present, holes as silence (seconds), header sizes fixed in the copy. |
+| MPEG transport stream (188, 192 and 204-byte packets) | ts, mts, m2ts, m2t | Packets intact, resyncs, continuity errors per stream, PCR duration and the damaged time ranges; a copy of the intact packets of complete PES packets. |
+| AVI (RIFF AVI 1.0; OpenDML read) | avi | Chunks per stream, intact and kept; a copy with a new `idx1` index. |
 | Anything else | | "unknown format" and the offset of the first damaged byte. |
 
 How decoding works:
@@ -215,12 +219,212 @@ analysis of a single file in memory is
   - PhotoRec 7.2 ran with the command line above and carved the JPEG, PNG,
     GIF, MP3 and MPEG files from the image.
 
+# One file: `salvage`
+
+`drivesalvage salvage` repairs a single damaged or cut-off media file: the
+phone, camera or drone video that no player opens because the recording
+stopped (dead battery, pulled card) or the copy has holes. It reports what
+survives and writes a repaired copy that ordinary players open, then decodes
+that copy with FFmpeg (when installed) to check it.
+
+```
+drivesalvage salvage <FILE> -o <OUT> [--map MAPFILE] [--reference GOOD]
+                   [--no-verify | --verify] [--verify-timeout S]
+                   [--max-file-size BYTES] [--force] [--json]
+                   [--progress text|jsonl|none]
+drivesalvage salvage <FILE> --check [--map MAPFILE] [--reference GOOD] [--json]
+```
+
+- `--map MAPFILE`: a GNU ddrescue mapfile of the file itself (positions are
+  file offsets). Blocks not marked `+` are holes; their bytes read as zeros.
+  Without a mapfile, damage is found from the data (impossible headers,
+  zeroed NAL length prefixes, lost sync).
+- `--reference GOOD`: a healthy recording from the **same camera and
+  settings**. It supplies what a cut-off file lacks: the codec
+  configuration (`avcC`/`hvcC`, `esds`), the track layout, sample durations
+  and what audio frames look like. For WAV/AIFF it supplies a damaged header.
+- The input, the reference and the mapfile are only read. The copy is
+  created new; an existing `OUT` is replaced only with `--force`. `--check`
+  writes nothing.
+- Exit status 0: a copy was written (or the file is intact); 1: nothing
+  could be recovered, or `--verify` was given and FFmpeg reported errors.
+
+## MP4 and QuickTime
+
+The box structure is walked with damage awareness: a box header in a hole
+or with an impossible size makes the walk search for the next known
+top-level box (`moov`, `moof`, `mdat`, `free`, ...; `moof` must start with
+`mfhd`). An `mdat` whose size was never written (0 or a placeholder) runs to
+the end of the file. Then one of three paths:
+
+1. **Sample map** (the `moov` is intact). The sample tables (`stsz`/`stz2`,
+   `stco`/`co64`, `stsc`, `stts`, `ctts`, `stss`) are expanded into one entry
+   per sample. A sample is intact when all its bytes are present and rescued,
+   and, for H.264 / H.265, when its length-prefixed NAL units exactly fill it
+   with valid headers (this finds zeroed areas the mapfile does not mark). A
+   video sample is playable from an intact keyframe until the next damaged
+   sample; audio and other samples are playable when intact. The report gives
+   per track: samples, intact, playable, keyframes intact, duration and the
+   playable time ranges.
+2. **Fragments** (`moof` + `mdat`, as many cameras record). Every movie
+   fragment whose header survived is read (`tfhd`, `tfdt`, `trun`, `trex`
+   defaults, default-base-is-moof); its samples are checked as above. The
+   copy joins all fragments into one plain (unfragmented) movie. When the
+   `moov` at the start is lost, the reference supplies the tracks.
+3. **Rebuild from the `mdat`** (the `moov` is missing, cut off or too
+   damaged; needs `--reference`). The idea of the "untrunc" tool, written
+   anew from the specifications: the `mdat` is walked from the start. Where
+   a valid length-prefixed NAL unit that starts an access unit sits, the
+   access unit is collected (H.264: AUD/SPS/PPS/SEI or a slice with
+   `first_mb_in_slice` 0 starts a new picture; H.265: VPS/SPS/PPS/AUD/prefix
+   SEI or `first_slice_segment_in_pic_flag`). Only the NAL unit types the
+   reference's pictures contain are accepted, and a second coded slice only
+   when the reference has pictures with several slices, so audio bytes that
+   happen to look like a NAL unit do not extend a picture. IDR / IRAP
+   pictures are keyframes. The bytes between pictures are audio chunks. They are split
+   into AAC frames by what the reference's own frames show: the first bytes
+   of a raw data block (`id_syn_ele`, `element_instance_tag`), the `ID_END`
+   and zero padding that ends one, the frame sizes and, when every reference
+   frame passes it, the first element's `ics_info` (reserved bit clear,
+   `max_sfb` in range, no prediction data, `ms_mask_present` not 3); a dynamic program
+   picks the split whose frame count fits the chunk size or the reference's
+   frames per chunk, then the one with sizes nearest the reference's and
+   fewest frames starting with a first byte the reference rarely shows. PCM audio is cut at the frame size. A file without video
+   (an `.m4a` voice memo) is split frame by frame the same way. After a hole
+   the walk resynchronises at the next confirmed picture and the time it hid
+   is estimated from the data rate, so later pictures keep about the right
+   time.
+
+The copy (`ftyp`, a new `moov`, one `mdat`) keeps the playable samples in
+their original order. Gaps keep their time: the sample before a gap lasts
+over it, and a gap at the start becomes an empty edit (`elst` with
+`media_time` -1), so audio and video stay in sync. Large copies get `co64`
+and a 64-bit `mdat` size. The `ftyp` is the file's own, else the
+reference's.
+
+What is not done: no video or audio is decoded (only container, NAL and
+frame headers are read), so a picture whose bytes are present but corrupt
+is kept. For rebuilt H.264 video with B-frames, composition offsets
+(`ctts`) come from each picture's `pic_order_cnt_lsb` (slice header, picture
+order count type 0, ITU-T H.264 8.2.1.1), and the edit list delays the
+video so the first picture shows at the start. H.265 and H.264 with other
+picture order count types get no composition offsets; players decode such a
+copy, but frame time stamps are in decode order (the report notes this). Tracks other than H.264/H.265
+video and AAC/PCM audio (time code, GPS or other metadata tracks) are not
+rebuilt from the `mdat`; their bytes count as unclassified. The reference
+must match the camera's settings; a note warns when the stream's parameter
+sets (SPS/PPS) differ from the reference's.
+
+## WAV and AIFF
+
+Recorders that stop without closing the file leave header sizes of 0, of
+`0xFFFFFFFF`, or of the planned length. The copy gets the sizes of the audio
+actually present (whole sample frames): the RIFF and `data` sizes (`RF64`
+with `ds64` above 4 GiB) or the FORM and `SSND` sizes and the `COMM` frame
+count. Holes become silence (0, or 0x80 for 8-bit WAV) and are listed in
+seconds. Chunks before the audio (`LIST`, `bext`, ...) are kept when intact.
+A damaged header is taken from `--reference`. Compressed WAV formats (ADPCM,
+MP3 in WAV) get their sizes fixed, but zeroed holes in them are not silence.
+
+## MPEG transport streams
+
+The packet size (188, 192 with the 4-byte time code of AVCHD/BDAV `.mts`
+and `.m2ts`, or 204) comes from sync bytes 0x47 at a constant spacing.
+Packets in holes, with a lost sync byte or with the transport error
+indicator are dropped; the walk resynchronises at the next position with
+three syncs in a row. The PAT and PMT give the streams (H.264, H.265, AAC,
+AC-3, LPCM, PGS, ...); continuity counters are checked per stream (the
+duplicate-packet rule and discontinuity flag honoured); the PCR gives the
+duration and the damaged time ranges. The copy holds the intact packets of
+complete PES packets: a PES packet that lost a packet (damage, sync loss,
+a continuity error) is left out whole, because its end cannot be trusted
+unless it states its length (audio usually does, video usually does not).
+After damage, a video stream that marks random access points (the
+adaptation field's `random_access_indicator`) is copied again from the
+next one, so pictures that refer to lost pictures are left out. Packets
+wait in a bounded queue until the next start of their stream decides.
+
+## AVI
+
+The `hdrl` header and every `movi` list (also in OpenDML `RIFF AVIX` parts)
+are read; chunks (`##dc`, `##db`, `##wb`, `##tx`) are walked, resynchronising
+on the next valid chunk id after damage. Keyframes are found from start
+codes (MPEG-4 part 2 VOP type, H.264 IDR, JPEG) when there is no index. The
+copy is a plain AVI 1.0 file: header (`avih` frame count updated, OpenDML
+super indexes removed), the kept chunks, and a new `idx1`. Video frames lost
+or undecodable after damage become empty "drop" frames so the time line
+holds. Copies stop at 4 GiB.
+
+## Report and app use
+
+`--json` prints `{tool, version, command: "salvage", report}`. The report
+holds the analysis (format, `usable` in video or audio frames, packets or
+sample frames, `seconds_before_damage`, `details` with the per-track or
+per-stream data above and `recovered`: duration and per track the frames
+written and first and last time stamps), the output path and size, and
+`verify`: `clean` (with FFprobe's duration), `errors` (the first lines
+FFmpeg printed), `timed_out` or `not_run`. `--progress jsonl` prints events
+`analysing`, `writing` and `verifying` on standard output.
+
+Library: `drivesalvage::salvage_file::salvage_file(&FileOptions, &mut dyn
+FnMut(Progress), &AtomicBool)`; the app layer calls it through
+`drivesalvage_appcore::salvage::repair_file`. The format code is
+`drivesalvage_salvage::repair(name, &dyn ReadAt, damaged, &RepairOptions)`;
+it reads through positioned reads, keeps at most a bounded sample table in
+memory (8 million samples) and returns the copy as a plan of new bytes and
+input ranges, written in one pass. `disc salvage` uses the same analysis for
+media files on discs.
+
+## Media validation
+
+- Unit tests build their own files: MP4s with fake H.264 / H.265 access
+  units and AAC frames (valid boxes and NAL / frame headers, random
+  payload; `moov` last, faststart, fragmented), PCM WAV and AIFF, transport
+  streams with PAT/PMT/PCR, AVIs. They cut, punch holes and zero areas and
+  check exact sample counts, playable ranges, keyframe recovery and that the
+  copies analyse as intact. Fuzz loops feed truncated, bit-flipped and random
+  data to every parser (with and without a reference).
+- `scripts/media-oracle.sh` makes clips with FFmpeg (test patterns, libx264
+  with and without B-frames, libx265 in MOV, AAC, PCM; plain, faststart and
+  fragmented MP4, TS, M2TS, AVI, WAV, AIFF), damages them and checks the
+  copies by decoding them with FFmpeg as a black box.
+
+Oracle results (2026-12-23, FFmpeg 8.0.1 on Ubuntu, 320x240 clips of 4 s
+references and 8 s recordings): 18 of 18 cases decode without a single
+FFmpeg error line.
+
+| Case | Result |
+| --- | --- |
+| H.264 (no B-frames), H.264 with B-frames, H.265 in MOV, AAC `.m4a`: cut off at 60 %, `moov` rebuilt with a reference | 4.9 s each; every rebuilt video and audio sample has the original's exact size and time stamp (B-frames: 121 of 123 presentation times equal) |
+| Same without `--reference` | exit 1, asks for a reference |
+| 20 kB hole in the `mdat` (H.264, H.264 B-frames, H.265, faststart), mapfile | 8.0 s, 167-171 of 200 frames (the frames until the next keyframe are left out) |
+| Faststart file cut off at 70 % | 5.65 s, 141 frames |
+| Fragmented MP4 cut at 80 % plus a hole | 6.6 s, 140 frames |
+| Fragmented MP4 with `ftyp`/`moov` zeroed, reference | 7.0 s, 175 frames (the first fragment is lost with the `moov`) |
+| WAV (sizes zeroed by a dead recorder) and AIFF cut at 50 % with a hole | 5.0 s each, hole as silence |
+| TS and M2TS with a 30 kB hole | 8.0 s, 175 / 176 of 200 frames |
+| AVI (MPEG-4 Part 2 + PCM) with a hole / cut at 70 % | 8.0 s, 172 frames / 5.56 s, 139 frames |
+
+Fixes the oracle forced: audio bytes taken for an H.265 NAL unit (now only
+the reference's NAL unit types and slice count are accepted), ambiguous AAC
+splits (now `ics_info` checks and a cost for rare first bytes), and partial
+PES packets in transport streams (now left out whole).
+
 ## Provenance
 
 The code was written only from public specifications: ITU-T T.81, JFIF 1.02,
 Adobe Technical Note 5116, the W3C PNG specification (2nd edition), GIF89a,
 ISO/IEC 11172-3 / 13818-3 (audio frame header), ISO/IEC 11172-1 / 13818-1
-(pack header), and PhotoRec's public documentation for its command line. No
-source code of any decoder or carver was read. One question was settled by
+(pack header, transport packets and PSI), ISO/IEC 14496-12 (ISO base media
+file format), 14496-15 (AVC/HEVC file format), 14496-3 (AAC raw data block
+syntax), Apple's QuickTime File Format Specification, ITU-T H.264 / H.265
+(NAL unit syntax; for H.264 also the parameter set and slice header fields
+up to `pic_order_cnt_lsb`), Microsoft's RIFF, WAVE and AVI references, OpenDML
+1.02, EBU Tech 3306 (RF64), Apple AIFF 1.3 / AIFF-C, and PhotoRec's public
+documentation for its command line. The moov rebuild follows the idea that
+the untrunc tool's README describes; its source was not read. No source
+code of any decoder, demuxer, repair tool or carver (FFmpeg/libav, GPAC,
+Bento4, mp4v2, VLC, untrunc, ...) was read; FFmpeg and FFprobe were run only
+as black-box oracles on our outputs. One question was settled by
 observation instead: when GIF's LZW code width grows. Code widths were
 compared against GIFs that ImageMagick wrote.
