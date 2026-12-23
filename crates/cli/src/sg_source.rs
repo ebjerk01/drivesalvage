@@ -63,6 +63,8 @@ pub struct SgSource<T: Transport> {
     pub medium_errors: u64,
     /// The explanation of the most recent sense data.
     pub last_sense: Option<String>,
+    /// Where stall reports go (kept for a reopen).
+    stall_sink: crate::stall::Sink,
 }
 
 fn err(kind: io::ErrorKind, msg: String) -> io::Error {
@@ -104,6 +106,7 @@ impl<T: Transport> SgSource<T> {
             recovered: 0,
             medium_errors: 0,
             last_sense: None,
+            stall_sink: crate::stall::Sink::Stderr,
         })
     }
 
@@ -274,7 +277,9 @@ pub fn open(
     path: &std::path::Path,
     sector: u32,
     timeout_ms: u32,
-) -> io::Result<SgSource<drivesalvage_transport::linux::LinuxDevice>> {
+    stall: crate::stall::Sink,
+) -> io::Result<SgSource<drivesalvage_transport::Watched<drivesalvage_transport::linux::LinuxDevice>>>
+{
     use std::io::{Seek, SeekFrom};
     use std::os::unix::fs::FileTypeExt;
 
@@ -303,7 +308,33 @@ pub fn open(
     let size = f.seek(SeekFrom::End(0))?;
     let dev = LinuxDevice::open(path, DeviceKind::AtaSat)?;
     let max = dev.max_transfer_bytes();
-    SgSource::new(dev, size, sector, timeout_ms, max)
+    // READ (16) runs on an I/O thread with a stall watchdog (crate::stall);
+    // the first Ctrl-C (SIGINT, SIGTERM, SIGHUP) ends a wait for a command
+    // the kernel does not return.
+    let dev = crate::stall::watch(
+        dev,
+        std::time::Duration::from_millis(u64::from(timeout_ms)),
+        None,
+        || drivesalvage_image::signal::stop_flag().load(std::sync::atomic::Ordering::SeqCst),
+        stall,
+    )
+    .map_err(io::Error::other)?;
+    let mut s = SgSource::new(dev, size, sector, timeout_ms, max)?;
+    s.stall_sink = stall;
+    Ok(s)
+}
+
+impl<T: Transport> SgSource<T> {
+    /// The commands the disk did not answer within their timeout plus the
+    /// stall grace.
+    pub fn stalls(&self) -> Vec<crate::stall::StallEntry> {
+        crate::stall::entries(&self.dev)
+    }
+
+    /// Where stall reports go.
+    pub fn stall_sink(&self) -> crate::stall::Sink {
+        self.stall_sink
+    }
 }
 
 #[cfg(test)]
@@ -449,5 +480,72 @@ mod tests {
             }
             o => panic!("{o:?}"),
         }
+    }
+
+    /// A disk whose READ (16) of block 8 never returns until the gate opens.
+    struct Stuck(std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+
+    impl MmcDevice for Stuck {
+        fn execute(&mut self, cdb: &[u8], buf: &mut [u8]) -> MmcReply {
+            let lba = u64::from_be_bytes(cdb[2..10].try_into().unwrap());
+            let n = u64::from(u32::from_be_bytes(cdb[10..14].try_into().unwrap()));
+            if (lba..lba + n).contains(&8) {
+                let (m, c) = &*self.0;
+                let g = m.lock().unwrap();
+                let _g = c.wait_while(g, |open| !*open).unwrap();
+            }
+            buf.fill(0x5a);
+            MmcReply::Good {
+                transferred: buf.len(),
+            }
+        }
+    }
+
+    #[test]
+    fn a_disk_that_stops_answering_ends_the_read() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{mpsc, Arc, Condvar, Mutex};
+        use std::time::Duration;
+
+        use drivesalvage_transport::watchdog::{StallConfig, StallPhase};
+        use drivesalvage_transport::Watched;
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let gate: Arc<(Mutex<bool>, Condvar)> = Arc::default();
+        let g = Arc::clone(&gate);
+        let body = std::thread::spawn(move || {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (s1, s2) = (Arc::clone(&stop), Arc::clone(&stop));
+            let w = Watched::spawn(move || MockTransport::new().with_mmc(Stuck(g)))
+                .unwrap()
+                .with_config(StallConfig {
+                    grace: Duration::from_millis(50),
+                    poll: Duration::from_millis(5),
+                    repeat: Duration::from_millis(50),
+                    busy_wait: Duration::from_millis(20),
+                })
+                .with_cancel(move || s1.load(Ordering::SeqCst))
+                .with_observer(move |n| {
+                    if n.phase == StallPhase::Stalled {
+                        s2.store(true, Ordering::SeqCst);
+                    }
+                });
+            // 100 ms command timeout, four blocks per command.
+            let mut src = SgSource::new(w, 64 * 512, 512, 100, Some(4 * 512)).unwrap();
+            let mut buf = vec![0u8; 16 * 512];
+            let e = src.read_at(0, &mut buf).unwrap_err();
+            let _ = done_tx.send((e.to_string(), src.stalls()));
+        });
+        let (e, stalls) = done_rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the stalled read did not end within 20 s");
+        assert!(e.contains("drive not answering"), "{e}");
+        assert_eq!(stalls.len(), 1);
+        assert!(stalls[0].abandoned());
+        assert_eq!(stalls[0].lba, Some(8));
+        // Release the stuck worker.
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        body.join().unwrap();
     }
 }

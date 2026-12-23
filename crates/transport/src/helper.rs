@@ -476,6 +476,10 @@ fn not_carried() -> TransportError {
 }
 
 impl<T: Transport> Transport for HelperTransport<T> {
+    fn stall_records(&self) -> &[crate::watchdog::StallRecord] {
+        self.inner.stall_records()
+    }
+
     fn raw_ata_pio_in(
         &mut self,
         _proof: Checked,

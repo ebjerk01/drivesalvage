@@ -396,7 +396,11 @@ struct ReconnectSetup<'a> {
 enum NativeSource {
     Pread(PreadSource),
     #[cfg(target_os = "linux")]
-    Sg(crate::sg_source::SgSource<drivesalvage_transport::linux::LinuxDevice>),
+    Sg(
+        crate::sg_source::SgSource<
+            drivesalvage_transport::Watched<drivesalvage_transport::linux::LinuxDevice>,
+        >,
+    ),
 }
 
 impl NativeSource {
@@ -404,7 +408,10 @@ impl NativeSource {
         match a.run.command_timeout_ms {
             #[cfg(target_os = "linux")]
             Some(ms) => Ok(NativeSource::Sg(crate::sg_source::open(
-                &a.source, sector, ms,
+                &a.source,
+                sector,
+                ms,
+                stall_sink(a),
             )?)),
             #[cfg(not(target_os = "linux"))]
             Some(_) => Err(std::io::Error::other("--command-timeout needs Linux")),
@@ -457,7 +464,7 @@ impl BlockSource for NativeSource {
             NativeSource::Sg(s) => {
                 let sector = s.sector_size();
                 let ms = s.timeout_ms();
-                let n = crate::sg_source::open(path, sector, ms)?;
+                let n = crate::sg_source::open(path, sector, ms, s.stall_sink())?;
                 if n.size() != s.size() {
                     return Err(std::io::Error::other(format!(
                         "{} has another size than the source",
@@ -468,6 +475,16 @@ impl BlockSource for NativeSource {
                 Ok(())
             }
         }
+    }
+}
+
+/// Stall reports of SG_IO reads: JSON lines with `--progress jsonl`, else
+/// standard error ([`crate::stall`]).
+fn stall_sink(a: &ImageArgs) -> crate::stall::Sink {
+    if a.run.progress == crate::args::ProgressMode::Jsonl {
+        crate::stall::Sink::Jsonl
+    } else {
+        crate::stall::Sink::Stderr
     }
 }
 
@@ -609,6 +626,12 @@ fn run_native(
         ));
         if let Some(l) = &s.last_sense {
             notes.push(format!("last sense: {l}"));
+        }
+        for st in s.stalls() {
+            notes.push(format!("drive stall: {}", st.describe()));
+            if st.abandoned() {
+                notes.push(crate::stall::advice().to_string());
+            }
         }
     }
     notes.extend(obs.log_errors.drain(..).map(|e| format!("case log: {e}")));

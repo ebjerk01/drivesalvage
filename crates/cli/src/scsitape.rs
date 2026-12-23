@@ -1282,7 +1282,10 @@ fn exec_on<T: Transport>(
             Err(e) => Done::fail(format!("tape identify: {}: {}", e.step, e.error)),
         },
         TapeCmd::Read { dev, opts, json } => match read(t, opts, stop, live) {
-            Ok(r) => {
+            Ok(mut r) => {
+                for s in crate::stall::entries(t) {
+                    r.notes.push(format!("drive stall: {}", s.describe()));
+                }
                 let out = if *json {
                     envelope("tape read", dev, &r)
                 } else {
@@ -1332,10 +1335,26 @@ fn exec(c: &TapeCmd, stop: &dyn Fn() -> bool, live: &mut dyn Write) -> Done {
             dev
         }
     };
-    match LinuxDevice::open(dev, DeviceKind::Tape) {
-        Ok(mut d) => exec_on(&mut d, c, stop, live),
-        Err(e) => Done::fail(format!("cannot open {}: {e}", dev.display())),
-    }
+    let d = match LinuxDevice::open(dev, DeviceKind::Tape) {
+        Ok(d) => d,
+        Err(e) => return Done::fail(format!("cannot open {}: {e}", dev.display())),
+    };
+    // Commands run on an I/O thread with a stall watchdog (crate::stall);
+    // tape commands carry their own timeouts.
+    let mut w = match crate::stall::watch(
+        d,
+        std::time::Duration::from_millis(u64::from(
+            drivesalvage_transport::linux::DEFAULT_TIMEOUT_MS,
+        )),
+        None,
+        sigint,
+        crate::stall::Sink::Stderr,
+    ) {
+        Ok(w) => w,
+        Err(e) => return Done::fail(e),
+    };
+    let done = exec_on(&mut w, c, stop, live);
+    crate::stall::finish(done, &w)
 }
 
 #[cfg(not(target_os = "linux"))]

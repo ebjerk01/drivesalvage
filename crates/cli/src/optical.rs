@@ -109,6 +109,8 @@ mod recover_tests;
 #[cfg(test)]
 pub(crate) mod sim;
 #[cfg(test)]
+mod stall_tests;
+#[cfg(test)]
 mod tests;
 
 use std::fmt::Write as _;
@@ -220,6 +222,9 @@ pub struct ReadStrategy {
     pub skip_max: Option<u32>,
     /// `--gap-time S`: most seconds per untried gap per pass.
     pub gap_time: Option<u64>,
+    /// `--stall-grace S`: seconds past a command's timeout before the drive
+    /// counts as not answering ([`crate::stall`]).
+    pub stall_grace: Option<u64>,
 }
 
 /// `--agree N`: 0 (off) to 100 identical clean reads.
@@ -449,6 +454,10 @@ pub fn parse(args: &[String]) -> Result<Option<OpticalCmd>, String> {
                     return Err("--gap-time must be 1 to 86400 seconds".into());
                 }
                 strategy.gap_time = Some(n);
+            }
+            "--stall-grace" if read => {
+                strategy.stall_grace =
+                    Some(crate::stall::parse_grace_option(&value("--stall-grace")?)?)
             }
             "--progress" if read => {
                 strategy.progress = match value("--progress")?.as_str() {
@@ -1342,13 +1351,19 @@ pub(crate) fn run_reader<T: Transport + ?Sized>(
     map: &mut dyn MapObserver,
 ) -> Result<ReadReport, String> {
     let Some(s) = session else {
-        return reader::read_observed(dev, store, cfg, stop, events, &mut reader::NoHook, map);
+        return reader::read_observed(dev, store, cfg, stop, events, &mut reader::NoHook, map).map(
+            |mut rep| {
+                rep.stalls = crate::stall::entries(dev);
+                rep
+            },
+        );
     };
     let result = reader::read_observed(dev, store, cfg, stop, events, s, map);
     s.restore(dev);
     match result {
         Ok(mut rep) => {
             rep.drive_state = Some(s.report().clone());
+            rep.stalls = crate::stall::entries(dev);
             Ok(rep)
         }
         Err(e) => Err(format!("{e}{}", s.restore_summary())),
@@ -1372,6 +1387,10 @@ pub(crate) fn read_done(
     let restore_failed = report.drive_state.as_ref().is_some_and(|d| !d.restored);
     if restore_failed && code == 0 {
         code = 1;
+    }
+    let hung = report.stalls.iter().any(|s| s.abandoned());
+    if hung {
+        code = crate::stall::EXIT_STALLED;
     }
     let ro = ReadOut {
         tool: TOOL,
@@ -1402,6 +1421,9 @@ pub(crate) fn read_done(
         (None, true) => format!("interrupted; the {what} is synced, re-run to resume"),
         _ => String::new(),
     };
+    if hung {
+        err.push_str(&format!("\nstopped: {}", crate::stall::advice()));
+    }
     if let Some(d) = report.drive_state.as_ref().filter(|d| !d.restored) {
         if !err.is_empty() {
             err.push('\n');
@@ -1440,6 +1462,9 @@ fn render_read(a: &ReadArgs, r: &ReadReport, warnings: &[String], store_note: &s
     );
     for w in warnings {
         line(&mut o, "Warning", w);
+    }
+    for s in &r.stalls {
+        line(&mut o, "Drive stall", s.describe());
     }
     if let Some(d) = &r.drive_state {
         render_drive_state(&mut o, d);
@@ -1681,8 +1706,25 @@ fn read_device(a: &ReadArgs) -> Done {
         Err(e) => return Done::fail(e),
     };
     let max = d.max_transfer_bytes();
+    // Commands run on an I/O thread with a stall watchdog (crate::stall).
+    let sink = if a.strategy.progress == crate::args::ProgressMode::Jsonl {
+        crate::stall::Sink::Jsonl
+    } else {
+        crate::stall::Sink::Stderr
+    };
+    let d = match crate::stall::watch(
+        d,
+        Duration::from_secs(u64::from(a.timeout_s)),
+        a.strategy.stall_grace,
+        sigint_received,
+        sink,
+    ) {
+        Ok(w) => w,
+        Err(e) => return Done::fail(e),
+    };
     // Without CAP_SYS_RAWIO the drive-state commands go through
-    // drivesalvage-helper (polkit); reads stay on this process's descriptor.
+    // drivesalvage-helper (polkit); reads stay on this process's descriptor,
+    // behind the watchdog.
     let wants = a.drive_state.allow && a.drive_state.wants_changes();
     let mut d = match HelperTransport::auto(d, &a.device, wants) {
         Ok(d) => d,
@@ -1707,7 +1749,7 @@ fn read_device(a: &ReadArgs) -> Done {
             );
         }
     }
-    match a.strategy.progress {
+    let done = match a.strategy.progress {
         crate::args::ProgressMode::Jsonl => {
             // Events and map lines on stdout, the result line last.
             let mut events = jsonl_events(io::stdout());
@@ -1721,7 +1763,8 @@ fn read_device(a: &ReadArgs) -> Done {
             let mut events = stderr_events();
             read_with(&mut d, a, max, &sigint_received, &mut events)
         }
-    }
+    };
+    crate::stall::finish(done, &d)
 }
 
 #[cfg(not(target_os = "linux"))]

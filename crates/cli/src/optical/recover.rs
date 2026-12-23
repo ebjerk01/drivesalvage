@@ -53,7 +53,8 @@ pub struct RecoverArgs {
 }
 
 /// Options passed on to `optical read` (with a value, or a switch).
-const WITH_VALUE: [&str; 9] = [
+const WITH_VALUE: [&str; 10] = [
+    "--stall-grace",
     "--mode",
     "--skip-max",
     "--gap-time",
@@ -490,10 +491,27 @@ fn render(r: &RecoverReport) -> String {
 #[cfg(target_os = "linux")]
 pub(crate) fn recover_devices(a: &RecoverArgs) -> Done {
     use drivesalvage_transport::linux::{catch_sigint, sigint_received};
+    // Every drive's commands run on its own I/O thread with a stall
+    // watchdog (crate::stall).
+    let grace = match stall_grace(&a.read_opts) {
+        Ok(g) => g,
+        Err(e) => return Done::fail(e),
+    };
+    let sink = if a.progress == ProgressMode::Jsonl {
+        crate::stall::Sink::Jsonl
+    } else {
+        crate::stall::Sink::Stderr
+    };
     let mut devs = Vec::new();
     for p in &a.drives {
-        match super::open_device(p, a.timeout_s) {
-            Ok(d) => devs.push((p.clone(), d)),
+        let d = match super::open_device(p, a.timeout_s) {
+            Ok(d) => d,
+            Err(e) => return Done::fail(e),
+        };
+        let max = d.max_transfer_bytes();
+        let timeout = std::time::Duration::from_secs(u64::from(a.timeout_s));
+        match crate::stall::watch(d, timeout, grace, sigint_received, sink) {
+            Ok(w) => devs.push((p.clone(), max, w)),
             Err(e) => return Done::fail(e),
         }
     }
@@ -502,13 +520,13 @@ pub(crate) fn recover_devices(a: &RecoverArgs) -> Done {
     }
     let mut slots: Vec<DriveSlot<'_, _>> = devs
         .iter_mut()
-        .map(|(p, d)| DriveSlot {
+        .map(|(p, max, d)| DriveSlot {
             device: p.clone(),
-            max_transfer: d.max_transfer_bytes(),
+            max_transfer: *max,
             dev: d,
         })
         .collect();
-    match a.progress {
+    let done = match a.progress {
         ProgressMode::Jsonl => {
             let mut feed = crate::mapfeed::MapFeed::new(std::io::stdout(), "lba", 0, 0, 0);
             let mut events = |i: usize, e: Event| {
@@ -545,7 +563,26 @@ pub(crate) fn recover_devices(a: &RecoverArgs) -> Done {
                 &mut super::NoMap,
             )
         }
+    };
+    drop(slots);
+    devs.iter()
+        .fold(done, |d, (_, _, w)| crate::stall::finish(d, w))
+}
+
+#[cfg(target_os = "linux")]
+/// `--stall-grace S` among the read options passed on to every drive.
+fn stall_grace(read_opts: &[String]) -> Result<Option<u64>, String> {
+    let mut it = read_opts.iter();
+    while let Some(w) = it.next() {
+        if let Some(v) = w.strip_prefix("--stall-grace=") {
+            return crate::stall::parse_grace_option(v).map(Some);
+        }
+        if w == "--stall-grace" {
+            let v = it.next().ok_or("--stall-grace needs a value")?;
+            return crate::stall::parse_grace_option(v).map(Some);
+        }
     }
+    Ok(None)
 }
 
 #[cfg(not(target_os = "linux"))]

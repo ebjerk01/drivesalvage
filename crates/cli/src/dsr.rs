@@ -1027,12 +1027,19 @@ pub(crate) fn optical_read_project<T: Transport + ?Sized>(
                 if let Some(ds) = &report.drive_state {
                     p.record_event("drive-state", &serde_json::to_value(ds).unwrap_or_default())?;
                 }
+                // Where the drive stopped answering, for a later run to read
+                // around (docs/STALLS.md).
+                for s in &report.stalls {
+                    p.record_event("drive-stall", &serde_json::to_value(s).unwrap_or_default())?;
+                }
                 p.record_event("read", &serde_json::to_value(&report).unwrap_or_default())
             });
             if let Err(e) = committed {
                 errs.push(e.to_string());
             }
-            let mut d = crate::optical::read_done(a, &report, warnings, &note);
+            let mut warnings = warnings.to_vec();
+            warnings.extend(earlier_stalls(&p));
+            let mut d = crate::optical::read_done(a, &report, &warnings, &note);
             if !errs.is_empty() {
                 d.code = 1;
                 d.err = format!("{}project: {}", d.err, errs.join("; "));
@@ -1044,6 +1051,32 @@ pub(crate) fn optical_read_project<T: Transport + ?Sized>(
         }
         Err(e) => Done::fail(format!("{notes}project {}: {e}", dir.display())),
     }
+}
+
+/// Where earlier runs on this project saw the drive stop answering (its
+/// `drive-stall` case-log events, docs/STALLS.md), as a warning.
+fn earlier_stalls(p: &Project) -> Option<String> {
+    let path = p.root().join(drivesalvage_dsr::project::EVENTS);
+    let ev = drivesalvage_dsr::events::read_events(&path).ok()?;
+    let lbas: std::collections::BTreeSet<u64> = ev
+        .events
+        .iter()
+        .filter(|e| e["event"] == "drive-stall")
+        .filter_map(|e| e["data"]["lba"].as_u64())
+        .collect();
+    if lbas.is_empty() {
+        return None;
+    }
+    let mut list: Vec<String> = lbas.iter().take(8).map(u64::to_string).collect();
+    if lbas.len() > 8 {
+        list.push(format!("and {} more", lbas.len() - 8));
+    }
+    Some(format!(
+        "the drive stopped answering at LBA {} in a run on this project; if it hangs there \
+         again, stop (Ctrl-C), replug the drive and read around it with --range \
+         (docs/STALLS.md)",
+        list.join(", ")
+    ))
 }
 
 fn opened_notes(p: &Project) -> String {

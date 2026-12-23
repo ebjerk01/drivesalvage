@@ -281,6 +281,7 @@ fn build(app: &adw::Application) {
     let content_header = adw::HeaderBar::new();
     let content_view = adw::ToolbarView::new();
     content_view.add_top_bar(&content_header);
+    content_view.add_top_bar(&stall_banner());
     toasts.set_child(Some(&stack));
     content_view.set_content(Some(&toasts));
     let content = adw::NavigationPage::new(&content_view, pages[0].title);
@@ -520,4 +521,30 @@ pub fn run() -> glib::ExitCode {
     }
     app.add_action(&about_action);
     app.run_with_args::<&str>(&[])
+}
+
+/// A banner shown while a drive does not answer (drivesalvage::stall): the
+/// message with the time so far, and a button that stops waiting for it.
+fn stall_banner() -> adw::Banner {
+    let banner = adw::Banner::new("");
+    banner.set_use_markup(false);
+    banner.set_button_label(Some("Stop waiting"));
+    banner.set_revealed(false);
+    banner.connect_button_clicked(|_| drivesalvage::stall::request_stop());
+    let b = banner.clone();
+    glib::timeout_add_seconds_local(1, move || {
+        match drivesalvage::stall::current_message() {
+            Some(m) => {
+                b.set_title(&m);
+                b.set_revealed(true);
+            }
+            None => {
+                b.set_revealed(false);
+                // The stop request ends with the stall it was for.
+                drivesalvage::stall::clear_stop();
+            }
+        }
+        glib::ControlFlow::Continue
+    });
+    banner
 }

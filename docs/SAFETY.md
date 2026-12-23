@@ -167,6 +167,12 @@ Restore guarantees (`crates/cli/src/optical/drivestate.rs`):
   drive drops the speed with the medium). During the read a unit attention is
   never retried by this code, so a medium change still stops the reader.
 - A failed restore prints a WARNING and makes the exit status non-zero.
+- A drive that stopped answering ([STALLS.md](STALLS.md)): the read stops
+  waiting on Ctrl-C while the command is still held by the kernel, and the
+  restore is then refused without I/O (nothing is queued behind the stuck
+  command); the report says RESTORE FAILED and the exit status is 3. The
+  commands sent are unchanged: the watchdog only moves them to an I/O thread,
+  after the same allow-list and policy check on the calling thread.
 - A second Ctrl-C quits without a restore. Both settings are volatile: the drive
   returns to its defaults at power-off, the speed also when the disc is removed.
 - On Linux the kernel's SG_IO filter refuses these commands on the read-only

@@ -21,6 +21,35 @@ const GRID: &str = "#e4e4e4";
 const SPEED: &str = "#257de0";
 const ERRORS: &str = "#f47230";
 const UNREADABLE: &str = "#dc3c3d";
+/// Not scanned: a grey hatch, so it reads neither as "no errors" nor as
+/// damage.
+const UNSCANNED_FILL: &str = "#f2f2f2";
+const UNSCANNED_LINE: &str = "#b0b0b0";
+const HATCH: &str = "url(#ds-unscanned)";
+
+/// The hatch pattern of unscanned ranges.
+fn hatch_def(o: &mut String) {
+    let _ = write!(
+        o,
+        r#"<defs><pattern id="ds-unscanned" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="{UNSCANNED_FILL}"/><line x1="0" y1="0" x2="0" y2="6" stroke="{UNSCANNED_LINE}" stroke-width="2"/></pattern></defs>"#
+    );
+}
+
+/// A hatched band over the unscanned part of zone `i` in a panel at `top`
+/// of height `h`: the zone's width times the unscanned fraction, at the
+/// zone's right end (a stopped scan leaves the end of a zone unread).
+fn unscanned_band(o: &mut String, z: &super::Zone, i: usize, zw: f64, top: f64, h: f64) {
+    let miss = z.not_scanned();
+    if miss == 0 || z.planned_sectors == 0 {
+        return;
+    }
+    let w = (zw * miss as f64 / z.planned_sectors as f64).clamp(1.0, zw);
+    let x = LEFT + zw * (i as f64 + 1.0) - w;
+    let _ = write!(
+        o,
+        r#"<rect class="unscanned" x="{x:.1}" y="{top}" width="{w:.1}" height="{h}" fill="{HATCH}"><title>zone {i}: {miss} sectors not scanned</title></rect>"#
+    );
+}
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -86,6 +115,10 @@ pub fn render(q: &QualityReport, title: &str) -> String {
         t = esc(title),
         v = esc(&q.verdict.text),
     );
+    let any_unscanned = q.zones.iter().any(|z| z.not_scanned() > 0);
+    if any_unscanned {
+        hatch_def(&mut o);
+    }
 
     // Panel 1: read speed.
     let smax = nice(q.zones.iter().filter_map(|z| z.speed_x).fold(0.0, f64::max));
@@ -95,6 +128,9 @@ pub fn render(q: &QualityReport, title: &str) -> String {
         y = top1 - 8.0
     );
     y_axis(&mut o, top1, h1, smax, "x");
+    for (i, z) in q.zones.iter().enumerate() {
+        unscanned_band(&mut o, z, i, zw, top1, h1);
+    }
     let mut path = String::new();
     for (i, z) in q.zones.iter().enumerate() {
         match z.speed_x {
@@ -155,6 +191,9 @@ pub fn render(q: &QualityReport, title: &str) -> String {
         y = top2 - 8.0
     );
     y_axis(&mut o, top2, h2, emax, "");
+    for (i, z) in q.zones.iter().enumerate() {
+        unscanned_band(&mut o, z, i, zw, top2, h2);
+    }
     let base = top2 + h2;
     let bw = (zw - 2.0).max(1.0);
     for (i, z) in q.zones.iter().enumerate() {
@@ -233,6 +272,15 @@ pub fn render(q: &QualityReport, title: &str) -> String {
             x = LEFT + 480.0,
             y = ly - 9.0,
             tx = LEFT + 494.0,
+        );
+    }
+    if any_unscanned {
+        let _ = write!(
+            o,
+            r#"<rect x="{x}" y="{y}" width="10" height="10" fill="{HATCH}" stroke="{UNSCANNED_LINE}" stroke-width="0.5"/><text x="{tx}" y="{ly}" fill="{TEXT}">Not scanned</text>"#,
+            x = LEFT + 680.0,
+            y = ly - 9.0,
+            tx = LEFT + 694.0,
         );
     }
     o.push_str("</svg>\n");

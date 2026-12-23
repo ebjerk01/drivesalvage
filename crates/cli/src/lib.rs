@@ -54,6 +54,7 @@ pub mod scsitape;
 #[cfg(unix)]
 pub mod service;
 pub mod sg_source;
+pub mod stall;
 pub mod unpack;
 mod vdrive;
 #[cfg(target_os = "linux")]
@@ -75,7 +76,8 @@ pub struct Done {
     pub out: String,
     /// Printed on standard error.
     pub err: String,
-    /// Exit code: 0 success, 1 failure or refusal, 2 usage error; 74 when
+    /// Exit code: 0 success, 1 failure or refusal, 2 usage error, 3 stopped
+    /// while the drive was not answering ([`stall::EXIT_STALLED`]); 74 when
     /// the report itself could not be written ([`Done::write_to`]).
     pub code: u8,
 }

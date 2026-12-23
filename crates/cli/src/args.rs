@@ -96,7 +96,7 @@ USAGE:
                        [--no-raw-fallback] [--fua-retries] [--vary-retries]
                        [--retry-budget N] [--omnidrive] [--agree N]
                        [--no-skip | --skip-max N] [--gap-time S]
-                       [--progress text|jsonl|none]
+                       [--stall-grace S] [--progress text|jsonl|none]
     drivesalvage optical recover --project <DIR.dsr> --drive <DEVICE>
                        [--drive <DEVICE> ...] [--passes N] [READ OPTIONS]
                        [--progress text|jsonl|none] [--json]
@@ -688,6 +688,12 @@ RESCUE OPTIONS (image, as in GNU ddrescue; sizes in bytes unless noted):
                    (default 1/128 of the range, at most 65536).
     --gap-time S   optical read/recover: at most S seconds per gap per pass
                    while filling; the rest of a gap waits for the next pass.
+    --stall-grace S
+                   optical read/recover: a command still out S seconds after
+                   its own timeout means the drive stopped answering (default
+                   60; DRIVESALVAGE_STALL_GRACE sets it for every command):
+                   reported every 10 s, Ctrl-C then saves and exits with
+                   status 3 (docs/STALLS.md).
     --agree N      optical read/recover/merge, dsr merge: an audio sector (no
                    EDC to check) counts as recovered once N reads without C2
                    errors are identical and no clean read differs; it is then

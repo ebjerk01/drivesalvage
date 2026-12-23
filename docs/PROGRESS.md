@@ -60,6 +60,31 @@ event lines; its map lines are per project, not per drive.
 
 The last line is the command's `--json` result (`{"tool":...,"command":...,"result":...}`).
 
+## Stall lines
+
+`optical read`, `optical recover` and `image --command-timeout` send a
+`stall` line when a command has been out longer than its timeout plus the
+stall grace (default 60 s), again every 10 s while it lasts, and once more
+when it ends ([STALLS.md](STALLS.md)):
+
+```json
+{"type":"stall","phase":"stalled","command":"READ CD","opcode":190,"lba":1234,"seconds":95,"timeout_s":30,"message":"drive not answering for 95 s (...)"}
+{"type":"stall","phase":"answered","command":"READ CD","opcode":190,"lba":1234,"seconds":131,"timeout_s":30,"message":"the drive answered again after 131 s (...)"}
+```
+
+| field | meaning |
+|---|---|
+| `phase` | `stalled` (still out), `answered` (it came back), `abandoned` (the run was stopped and no longer waits; the kernel still holds the command) |
+| `command`, `opcode` | the command's allow-list name and operation code |
+| `lba` | first logical block of a read command, else `null` |
+| `seconds` | how long the command has been out |
+| `timeout_s` | the command's own timeout |
+| `message` | the human message |
+
+A consumer shows the message in its status line until the next
+`progress` line or a `stall` line with another phase. The final result
+lists the stalls (`result.stalls`).
+
 ## Image lines
 
 `image --progress jsonl` keeps its progress/event/result lines (unchanged) and

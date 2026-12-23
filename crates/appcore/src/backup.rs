@@ -157,14 +157,31 @@ pub fn worker(rx: mpsc::Receiver<Command>, mut sink: impl FnMut(Message), stop: 
 
 /// One backup (or re-export) with the automatic eject, and the files the
 /// result view shows, read here and not on the UI thread.
-fn run(job: &Job, auto_eject: bool, stop: &AtomicBool, update: &mut dyn FnMut(Update)) -> Finished {
+fn run(
+    job: &Job,
+    auto_eject: bool,
+    stop: &Arc<AtomicBool>,
+    update: &mut dyn FnMut(Update),
+) -> Finished {
     let project = job.project.clone();
     let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if job.read {
             let d = optical::open_device(&job.device, 30)?;
             let max = d.max_transfer_bytes();
+            // Commands run on an I/O thread with a stall watchdog: a drive
+            // that stops answering shows in the app's status (stall::current)
+            // and Cancel ends the wait (drivesalvage::stall).
+            let flag = Arc::clone(stop);
+            let d = drivesalvage::stall::watch(
+                d,
+                std::time::Duration::from_secs(30),
+                None,
+                move || flag.load(Ordering::SeqCst),
+                drivesalvage::stall::Sink::Quiet,
+            )?;
             // Drive settings without root: through drivesalvage-helper
-            // (polkit asks once); the reads stay in this process.
+            // (polkit asks once); the reads stay in this process, behind the
+            // watchdog.
             let wants = job
                 .settings
                 .read_args()

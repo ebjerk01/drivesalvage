@@ -121,6 +121,10 @@ pub struct App {
     timer: slint::Timer,
     /// Eject after the job that is running (when it ends clean).
     eject_after: StdCell<bool>,
+    /// Polls for a drive that stopped answering (drivesalvage::stall) and
+    /// shows it as a toast while it lasts.
+    stall_timer: slint::Timer,
+    stall_shown: StdCell<bool>,
 }
 
 fn ss(s: impl AsRef<str>) -> SharedString {
@@ -261,6 +265,8 @@ impl App {
             dialog: StdCell::new(None),
             timer: slint::Timer::default(),
             eject_after: StdCell::new(false),
+            stall_timer: slint::Timer::default(),
+            stall_shown: StdCell::new(false),
         });
         APP.with(|a| *a.borrow_mut() = Some(app.clone()));
         app.setup(ui);
@@ -278,8 +284,37 @@ impl App {
                 },
             );
         }
+        {
+            let weak = Rc::downgrade(&app);
+            app.stall_timer.start(
+                slint::TimerMode::Repeated,
+                Duration::from_secs(1),
+                move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.show_stall();
+                    }
+                },
+            );
+        }
         app.render();
         app
+    }
+
+    /// "drive not answering for N s ..." while a watched command is stalled.
+    fn show_stall(&self) {
+        match drivesalvage::stall::current_message() {
+            Some(m) => {
+                self.toast(&Notice {
+                    text: m,
+                    tone: Tone::Warn,
+                });
+                self.stall_shown.set(true);
+            }
+            None if self.stall_shown.replace(false) => {
+                self.with_ui(|ui| ui.global::<AppState>().set_toast_shown(false));
+            }
+            None => {}
+        }
     }
 
     pub(crate) fn with_ui(&self, f: impl FnOnce(&AppWindow)) {

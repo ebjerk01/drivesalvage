@@ -52,6 +52,7 @@ pub mod mmc;
 pub mod mock;
 pub mod nvme;
 pub mod scsi;
+pub mod watchdog;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -65,6 +66,7 @@ pub use error::TransportError;
 pub use mmc::{MmcCommand, MmcOutcome};
 pub use nvme::{NvmeAdminCommand, NvmeOutcome};
 pub use scsi::{ScsiResponse, ScsiTarget};
+pub use watchdog::{StallConfig, StallNotice, StallPhase, StallRecord, Watched};
 
 mod sealed {
     /// Proof that a command passed the allow-list and policy check. It can only be
@@ -315,6 +317,13 @@ pub trait Transport {
     ) -> Result<ScsiResponse, TransportError> {
         self.scsi(target, Policy::ReadOnly, cmd, buf, 30_000)?
             .into_result()
+    }
+
+    /// Commands that stalled on this transport so far (past their timeout
+    /// plus a grace; see [`watchdog`]). Only a [`Watched`] transport keeps
+    /// them; others have none.
+    fn stall_records(&self) -> &[StallRecord] {
+        &[]
     }
 
     /// A SCSI command for a disk or tape drive; data-in or no data.

@@ -65,9 +65,13 @@ with one drive does not promise that every drive reads the disc.
 
 `--graph OUT.svg` writes two panels over the disc position (LBA): read
 speed on top and errors per zone below (C2 sectors, or failed reads and
-retries, with unreadable sectors stacked in red). Slow zones are shaded. The
-file is new; an existing file is never overwritten. The JSON report
-(`--json`) has the same zone table.
+retries, with unreadable sectors stacked in red). Slow zones are shaded.
+Sectors that were **not scanned** (bad areas jumped over, or the rest of the
+disc after a stop) are a grey hatched band in both panels, with a "Not
+scanned" legend entry, so they read neither as "no errors" nor as damage; a
+zone's band is as wide as its unscanned share. The file is new; an existing
+file is never overwritten. The JSON report (`--json`) has the same zone table
+(`planned_sectors` per zone; planned minus `sectors` were not scanned).
 
 ## Tested
 

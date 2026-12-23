@@ -454,3 +454,104 @@ fn bad_areas_are_skipped_after_a_few_unreadable_sectors() {
     assert_eq!((a.area_time_s, a.skip), (0, false));
     assert!(parse(&s(&["/dev/sr0", "--area-time", "x"])).is_err());
 }
+
+/// The hatched bands of an SVG: (x, width) of each `class="unscanned"` rect.
+fn unscanned_bands(svg: &str) -> Vec<(f64, f64)> {
+    let attr = |s: &str, name: &str| -> f64 {
+        let k = format!(" {name}=\"");
+        let i = s.find(&k).unwrap() + k.len();
+        s[i..i + s[i..].find('"').unwrap()].parse().unwrap()
+    };
+    svg.split("<rect class=\"unscanned\"")
+        .skip(1)
+        .map(|r| (attr(r, "x"), attr(r, "width")))
+        .collect()
+}
+
+#[test]
+fn the_graph_shows_unscanned_ranges() {
+    // A clean scan: every planned sector read, no hatch and no legend entry.
+    let a = args(&["--range", "0..100", "--zones", "10"]);
+    let q = scan(
+        &mut MockTransport::new().with_mmc(audio_drive()),
+        &a,
+        None,
+        &never,
+        &mut Tick(Duration::ZERO),
+    )
+    .unwrap();
+    assert_eq!(q.zones.iter().map(|z| z.planned_sectors).sum::<u64>(), 100);
+    assert!(q.zones.iter().all(|z| z.not_scanned() == 0));
+    let svg = svg::render(&q, "clean");
+    assert!(
+        !svg.contains("unscanned") && !svg.contains("Not scanned"),
+        "{svg}"
+    );
+
+    // Skipped bad areas: hatched in both panels, with a legend entry, and
+    // the zones' unscanned sectors add up to the total.
+    let a = args(&["--range", "0..310", "--area-time", "0", "--zones", "31"]);
+    let q = scan(
+        &mut MockTransport::new().with_mmc(bad_block_drive()),
+        &a,
+        None,
+        &never,
+        &mut Tick(Duration::ZERO),
+    )
+    .unwrap();
+    let miss: u64 = q.zones.iter().map(Zone::not_scanned).sum();
+    assert_eq!(miss, q.total.unscanned_sectors);
+    assert!(miss > 150);
+    let svg = svg::render(&q, "bad block");
+    let zones_missing = q.zones.iter().filter(|z| z.not_scanned() > 0).count();
+    let bands = unscanned_bands(&svg);
+    assert_eq!(
+        bands.len(),
+        2 * zones_missing,
+        "one band per panel per zone"
+    );
+    assert!(svg.contains("<pattern id=\"ds-unscanned\""));
+    assert!(svg.contains(">Not scanned</text>"));
+    assert!(svg.contains("sectors not scanned</title>"));
+    // The band of a wholly skipped zone covers the zone's full width.
+    let zw = (900.0 - 64.0 - 24.0) / 31.0;
+    let full = q
+        .zones
+        .iter()
+        .position(|z| z.sectors == 0 && z.planned_sectors > 0)
+        .expect("a zone inside the bad block was not read at all");
+    let x0 = 64.0 + zw * full as f64;
+    assert!(
+        bands
+            .iter()
+            .any(|&(x, w)| (x - x0).abs() < 0.2 && (w - zw).abs() < 0.2),
+        "{bands:?} {x0} {zw}"
+    );
+
+    // A stopped scan: the zones it did not reach are hatched, not blank.
+    let calls = Cell::new(0u32);
+    let stop = || {
+        calls.set(calls.get() + 1);
+        calls.get() > 2
+    };
+    let a = args(&["--range", "0..200", "--zones", "10"]);
+    let q = scan(
+        &mut MockTransport::new().with_mmc(audio_drive()),
+        &a,
+        None,
+        &stop,
+        &mut Tick(Duration::ZERO),
+    )
+    .unwrap();
+    assert!(q.stopped);
+    let unread = q.zones.iter().filter(|z| z.sectors == 0).count();
+    assert!(unread >= 5, "{:?}", q.zones);
+    assert!(q.zones.last().unwrap().not_scanned() == q.zones.last().unwrap().planned_sectors);
+    let svg = svg::render(&q, "stopped");
+    let bands = unscanned_bands(&svg);
+    assert!(bands.len() >= 2 * unread, "{bands:?}");
+    // The last zone's band ends at the plot's right edge.
+    let (x, w) = *bands.last().unwrap();
+    assert!((x + w - (900.0 - 24.0)).abs() < 0.2, "{x} {w}");
+    assert!(svg.contains(">Not scanned</text>"));
+}

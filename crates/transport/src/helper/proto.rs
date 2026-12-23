@@ -217,7 +217,11 @@ impl WireError {
                 expected: u32::try_from(*expected).unwrap_or(u32::MAX),
                 got: u32::try_from(*got).unwrap_or(u32::MAX),
             },
-            TransportError::Ata(_) | TransportError::Nvme { .. } => WireError::Other(e.to_string()),
+            // The helper sends its commands without a stall watchdog; a
+            // stall is passed on as its message all the same.
+            TransportError::Ata(_)
+            | TransportError::Nvme { .. }
+            | TransportError::Stalled { .. } => WireError::Other(e.to_string()),
         }
     }
 

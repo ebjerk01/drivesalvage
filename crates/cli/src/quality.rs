@@ -207,10 +207,21 @@ pub struct Zone {
     pub skipped_sectors: u64,
     /// Sectors inside bad areas left unread (not in `sectors`).
     pub unscanned_sectors: u64,
+    /// Sectors the scan plan gives the zone (0 when unknown). Those not in
+    /// `sectors` were not scanned: skipped bad areas, or after a stop.
+    pub planned_sectors: u64,
     /// Time spent reading the zone.
     pub seconds: f64,
     /// Read speed as a multiple of the medium's 1x rate (`None` without time).
     pub speed_x: Option<f64>,
+}
+
+impl Zone {
+    /// Planned sectors that were not scanned (skipped bad areas, or the
+    /// rest of the zone after a stop).
+    pub fn not_scanned(&self) -> u64 {
+        self.planned_sectors.saturating_sub(self.sectors)
+    }
 }
 
 /// The totals.
@@ -800,6 +811,8 @@ pub fn scan<T: Transport + ?Sized, C: Clock>(
                 .find(|(_, _, q)| *q <= p)
                 .map_or(0, |(s, e, q)| (*s + (p - q) as i64).min(*e))
         };
+        z.planned_sectors =
+            (zi as u64 + 1) * total_sectors / n as u64 - zi as u64 * total_sectors / n as u64;
         z.first_lba = at(zi as u64 * total_sectors / n as u64);
         z.end_lba = if zi + 1 == n {
             last

@@ -528,6 +528,11 @@ pub struct ReadReport {
     /// and block error layout, which read (a USB bridge quirk).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub c2_block_fallback: bool,
+    /// Commands the drive did not answer within their timeout plus the
+    /// stall grace ([`crate::stall`]); filled in by the caller that owns the
+    /// transport.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stalls: Vec<crate::stall::StallEntry>,
 }
 
 /// Progress events for the caller to display.
@@ -1401,6 +1406,7 @@ pub fn read_observed<T: Transport + ?Sized>(
         slow_failures: 0,
         slowest_failure_ms: 0,
         c2_block_fallback: false,
+        stalls: Vec::new(),
     };
     let mut budget = Budget::default();
     let outcome = passes(&mut run, &mut report, &mut budget, stop, events);

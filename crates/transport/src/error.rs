@@ -41,6 +41,16 @@ pub enum TransportError {
     ShortTransfer { expected: usize, got: usize },
     /// The NVMe controller completed the command with a non-zero status.
     Nvme { status: u16 },
+    /// The device stopped answering ([`crate::watchdog`]). `sent`: the
+    /// command went out and the caller stopped waiting for it after
+    /// `waited_ms` (the kernel still holds it); otherwise an earlier command
+    /// is still out and this one was not sent.
+    Stalled {
+        command: &'static str,
+        lba: Option<u64>,
+        waited_ms: u64,
+        sent: bool,
+    },
 }
 
 impl TransportError {
@@ -104,6 +114,29 @@ impl fmt::Display for TransportError {
             ),
             TransportError::ShortTransfer { expected, got } => {
                 write!(f, "short transfer: {got} of {expected} bytes")
+            }
+            TransportError::Stalled {
+                command,
+                lba,
+                waited_ms,
+                sent,
+            } => {
+                let at = lba.map(|l| format!(" at LBA {l}")).unwrap_or_default();
+                if *sent {
+                    write!(
+                        f,
+                        "drive not answering: {command}{at} has not returned after {} s; \
+                         stopped waiting (the kernel still holds the command: unplug and \
+                         replug the drive or its USB bridge)",
+                        waited_ms / 1000
+                    )
+                } else {
+                    write!(
+                        f,
+                        "drive not answering: an earlier command is still out, {command}{at} \
+                         was not sent"
+                    )
+                }
             }
             TransportError::Nvme { status } => write!(
                 f,

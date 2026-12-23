@@ -390,7 +390,17 @@ impl Drive for LinuxDrive {
     fn open(&mut self) -> Result<(Box<dyn Transport>, Option<usize>), String> {
         let d = optical::open_device(&self.path, self.timeout_s)?;
         let max = d.max_transfer_bytes();
-        Ok((Box::new(d), max))
+        // Commands run on an I/O thread with a stall watchdog: a drive that
+        // stops answering is reported (and shown in the app's status line,
+        // crate::stall::current) instead of freezing the batch.
+        let w = crate::stall::watch(
+            d,
+            Duration::from_secs(u64::from(self.timeout_s)),
+            None,
+            drivesalvage_transport::linux::sigint_received,
+            crate::stall::Sink::Stderr,
+        )?;
+        Ok((Box::new(w), max))
     }
 
     fn eject(&mut self) -> Result<String, String> {
