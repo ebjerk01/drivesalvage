@@ -4,7 +4,8 @@ name = "drivesalvage-gui"
 description = "drivesalvage desktop app, Slint edition (preview)"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Slint 1.19 needs Rust 1.95; the rest of the workspace builds with 1.93.
+rust-version = "1.95"
 license.workspace = true
 publish.workspace = true
 build = "build.rs"

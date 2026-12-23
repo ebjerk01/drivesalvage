@@ -395,6 +395,51 @@ fn raw_read_with_block_error_byte_and_lsb_c2() {
     }
 }
 
+/// A USB bridge that cuts every one-sector READ CD with C2 error flags
+/// (2646 bytes) short, as one in front of a Panasonic UJ272 did; two
+/// sectors, or the C2 and block error layout (2648 bytes), read fine.
+struct C2Bridge(SimDrive);
+
+impl drivesalvage_transport::mock::MmcDevice for C2Bridge {
+    fn execute(&mut self, cdb: &[u8], buf: &mut [u8]) -> drivesalvage_transport::mock::MmcReply {
+        if cdb[0] == 0xbe && buf.len() == 2646 {
+            return drivesalvage_transport::mock::MmcReply::Good { transferred: 598 };
+        }
+        self.0.execute(cdb, buf)
+    }
+
+    fn execute_out(&mut self, cdb: &[u8], data: &[u8]) -> drivesalvage_transport::mock::MmcReply {
+        self.0.execute_out(cdb, data)
+    }
+}
+
+#[test]
+fn one_sector_c2_reads_cut_short_switch_to_the_block_error_layout() {
+    let disc = Disc::cd(48, 3).with([20], Damage::Smeared);
+    let dir = TempDir::new("opt-c2bridge");
+    let mut a = read_args(&dir.join("plain.dsm"));
+    a.mode = ModeArg::Raw;
+    let (d, plain, _) = read(SimDrive::new(disc.clone()), &a, &never);
+    assert_eq!(d.code, 0, "{}", d.err);
+    assert!(
+        plain["result"].get("c2_block_fallback").is_none(),
+        "{plain}"
+    );
+
+    a.store = dir.join("bridge.dsm");
+    let mut t = MockTransport::new().with_mmc(C2Bridge(SimDrive::new(disc.clone())));
+    let d = read_with(&mut t, &a, Some(65_536), &never, &mut |_| {});
+    let v: Value = serde_json::from_str(&d.out).unwrap();
+    // The chunk with the smeared sector fails, its sectors are read one at a
+    // time, and they read once the layout has switched.
+    assert_eq!(
+        v["result"]["recovered"], plain["result"]["recovered"],
+        "{v}"
+    );
+    assert_eq!(v["result"]["c2_block_fallback"], true, "{v}");
+    assert_allow_listed(&t);
+}
+
 #[test]
 fn cooked_dvd_read_with_reverse_retries() {
     let disc = Disc::dvd(256, 11)

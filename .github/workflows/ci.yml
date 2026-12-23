@@ -37,6 +37,8 @@ jobs:
   msrv:
     # The minimum supported Rust version is workspace.package.rust-version in
     # Cargo.toml (1.93, set by the locked dependencies). Raise both together.
+    # The Slint preview app (crates/gui) has its own, higher rust-version
+    # (Slint needs 1.95) and is left out until it replaces the GTK app.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -47,7 +49,7 @@ jobs:
             build-essential pkg-config libgtk-4-dev libadwaita-1-dev
       - uses: dtolnay/rust-toolchain@1.93
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --locked --workspace --all-targets
+      - run: cargo check --locked --workspace --all-targets --exclude drivesalvage-gui
 
   advisories:
     # RustSec advisories change independently of the code: report, don't block.

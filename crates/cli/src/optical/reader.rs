@@ -113,6 +113,14 @@
 //! transfers do not count towards the 8 transport failures; only a long run of
 //! them ([`MAX_CONSECUTIVE_SHORT_TRANSFERS`]) stops the run.
 //!
+//! The same bridge cut **every** one-sector READ CD with C2 error flags (2646
+//! bytes) short, also of good sectors, while two sectors, no C2, or C2 with
+//! the block error byte (2648 bytes) read fine. So when a one-sector raw read
+//! with C2 flags comes back short, it is sent again with the C2 and block
+//! error layout (MMC-6 Table 355); when that reads, the run keeps that layout
+//! (`c2_block_fallback` in the report). After [`C2_BLOCK_TRIES`] such tries
+//! that did not help, it stops trying.
+//!
 //! Provenance: original code; MMC-6 READ CD / READ (10) / READ (12) as in
 //! `drivesalvage-transport::mmc`, C2 layout MMC-6 Table 355, sector layouts
 //! ECMA-130 (through `drivesalvage-cdsector`); OmniDrive READ DISC RAW as in
@@ -143,6 +151,9 @@ const MAX_CONSECUTIVE_HOST_ERRORS: u32 = 8;
 /// Consecutive short transfers (see the module notes) that stop a run: a
 /// damaged area gives runs of a few dozen, a broken link gives nothing else.
 const MAX_CONSECUTIVE_SHORT_TRANSFERS: u32 = 512;
+/// Short one-sector C2 reads re-sent with the block error layout before the
+/// fallback is given up (see the module notes).
+const C2_BLOCK_TRIES: u32 = 8;
 /// The sense recorded for a sector a raw read identified as not readable
 /// cooked: ILLEGAL REQUEST, ILLEGAL MODE FOR THIS TRACK.
 pub const WRONG_MODE_SENSE: (u8, u8, u8) = (KEY_ILLEGAL_REQUEST, 0x64, 0x00);
@@ -497,6 +508,10 @@ pub struct ReadReport {
     /// The longest failed read, in milliseconds.
     #[serde(skip_serializing_if = "is_zero")]
     pub slowest_failure_ms: u64,
+    /// One-sector C2 reads came back short and the run switched to the C2
+    /// and block error layout, which read (a USB bridge quirk).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub c2_block_fallback: bool,
 }
 
 /// Progress events for the caller to display.
@@ -696,6 +711,14 @@ struct Run<'a, T: Transport + ?Sized> {
     host_errors: u32,
     /// Consecutive short transfers.
     short_transfers: u32,
+    /// The C2 layout of raw reads now (it can switch, see the module notes).
+    c2: C2Field,
+    /// The read method recorded in samples now (follows `c2`).
+    method_now: String,
+    /// Block-error-layout retries of short one-sector reads that did not help.
+    c2_block_tries: u32,
+    /// The switch to the block error layout happened.
+    c2_block_fallback: bool,
     /// The last chunk was refused entirely (ILLEGAL REQUEST).
     in_refused_run: bool,
     /// Cooked raw fallback: read forward chunks raw (a Form 2 stretch).
@@ -736,16 +759,25 @@ impl<T: Transport + ?Sized> Run<'_, T> {
         match (flavor, self.cfg.mode) {
             (Flavor::RawProbe, _) => "read-cd-raw-user".into(),
             (Flavor::Fua, Mode::Cooked) => "read12-fua".into(),
-            (Flavor::Fua, _) => format!("{}-fua", self.cfg.method()),
-            (Flavor::Normal, _) => self.cfg.method(),
+            (Flavor::Fua, _) => format!("{}-fua", self.method_now),
+            (Flavor::Normal, _) => self.method_now.clone(),
         }
     }
 
     fn wire(&self, flavor: Flavor) -> usize {
-        match flavor {
-            Flavor::RawProbe => CD_RAW,
+        match (flavor, self.cfg.mode) {
+            (Flavor::RawProbe, _) => CD_RAW,
+            (_, Mode::Raw) => CD_RAW + self.c2.len(),
             _ => self.cfg.wire_size(),
         }
+    }
+
+    /// Switches raw reads to the C2 layout `c2`.
+    fn set_c2(&mut self, c2: C2Field) {
+        self.c2 = c2;
+        let mut cfg = self.cfg.clone();
+        cfg.c2 = c2;
+        self.method_now = cfg.method();
     }
 
     fn route(&self, lba: i64, n: u32, flavor: Flavor) -> Result<Route, String> {
@@ -770,7 +802,7 @@ impl<T: Transport + ?Sized> Run<'_, T> {
             (Mode::Raw, _) => Route::Plain(MmcCommand::read_cd(
                 i32::try_from(lba).map_err(|_| bad())?,
                 n,
-                ReadCdRequest::raw(self.cfg.c2),
+                ReadCdRequest::raw(self.c2),
             )),
             (Mode::OmniRaw, f) => {
                 let mut o = self
@@ -849,6 +881,25 @@ impl<T: Transport + ?Sized> Run<'_, T> {
                 }
                 Attempt::Failed(Some((key, asc, ascq)))
             }
+            Err(TransportError::ShortTransfer { .. })
+                if n == 1
+                    && flavor == Flavor::Normal
+                    && self.cfg.mode == Mode::Raw
+                    && self.c2 == C2Field::Flags
+                    && self.c2_block_tries < C2_BLOCK_TRIES =>
+            {
+                // A bridge that cuts one-sector C2 reads short: try the
+                // block error layout (see the module notes).
+                self.set_c2(C2Field::FlagsAndBlockError);
+                let again = self.attempt_untimed(lba, n, flavor);
+                if matches!(again, Attempt::Ok(..)) {
+                    self.c2_block_fallback = true;
+                } else {
+                    self.c2_block_tries += 1;
+                    self.set_c2(C2Field::Flags);
+                }
+                again
+            }
             Err(e @ TransportError::ShortTransfer { .. }) => {
                 self.host_errors = 0;
                 self.short_transfers += 1;
@@ -892,7 +943,7 @@ impl<T: Transport + ?Sized> Run<'_, T> {
                 let (data, c2raw) = s.split_at(CD_RAW);
                 // C2 and block error: block error byte and a pad byte come first
                 // (MMC-6 Table 355, transfer order 6.19.2.8).
-                let flags = match self.cfg.c2 {
+                let flags = match self.c2 {
                     C2Field::None => None,
                     C2Field::Flags => Some(c2raw),
                     C2Field::FlagsAndBlockError => Some(&c2raw[2..]),
@@ -1302,6 +1353,10 @@ pub fn read_observed<T: Transport + ?Sized>(
         since_sync: 0,
         host_errors: 0,
         short_transfers: 0,
+        c2: cfg.c2,
+        method_now: cfg.method(),
+        c2_block_tries: 0,
+        c2_block_fallback: false,
         in_refused_run: false,
         sticky_raw: false,
         slow_failures: 0,
@@ -1329,6 +1384,7 @@ pub fn read_observed<T: Transport + ?Sized>(
         drive_state: None,
         slow_failures: 0,
         slowest_failure_ms: 0,
+        c2_block_fallback: false,
     };
     let mut budget = Budget::default();
     let outcome = passes(&mut run, &mut report, &mut budget, stop, events);
@@ -1343,6 +1399,7 @@ pub fn read_observed<T: Transport + ?Sized>(
     report.recovered = st.recovered_count();
     report.slow_failures = run.slow_failures;
     report.slowest_failure_ms = run.slowest_failure_ms;
+    report.c2_block_fallback = run.c2_block_fallback;
     report.untried = st.class.iter().filter(|c| c.is_none()).count() as u64;
     let unrecovered: Vec<usize> = (0..st.class.len())
         .filter(|&i| st.class[i].is_some() && !recovered(st.class[i]))
