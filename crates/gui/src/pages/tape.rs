@@ -213,6 +213,18 @@ pub fn shown(app: &App) {
 }
 
 /// F5 or Look again: ask the FireWire bus.
+/// Every two seconds while the page is shown: the camera's tape status
+/// and time code (as the GTK app polls them), not while a job runs.
+pub fn tick(app: &App) {
+    let poll = {
+        let st = app.pages.tape.state.borrow();
+        st.found() && !st.busy() && !st.asking
+    };
+    if poll {
+        refresh(app);
+    }
+}
+
 pub fn refresh(app: &App) {
     if !app.pages.tape.state.borrow_mut().ask() {
         return;

@@ -63,7 +63,8 @@ USAGE:
     drivesalvage raid examine|lvm|guess MEMBER... [--json]
     drivesalvage floppy info|decode|map <INPUT> [-o OUT.img] [--map OUT.map]
                        [--format NAME] [--json] (flux .scp/.hfe/KryoFlux,
-                       sector .imd/.td0; see drivesalvage floppy --help)
+                       .g64, sector .imd/.td0; writes raw, .d64, .dc42;
+                       see drivesalvage floppy --help)
     drivesalvage raid assemble MEMBER... (-o OUT.img | --volume OUT.dsvol) [--layout SPEC] [--lv VG/LV]
     drivesalvage inspect <IMAGE> [--verify] [--json]
     drivesalvage hash <IMAGE> [--name NAME] [--dat-out FILE.dat] [--force]
@@ -295,10 +296,11 @@ COMMANDS:
                See drivesalvage unpack --help and docs/UNPACK.md.
     floppy info / decode / map
                Floppy disks from flux captures (SuperCard Pro .scp,
-               KryoFlux stream folders, HxC .hfe) and sector images
+               KryoFlux stream folders, HxC .hfe, G64) and sector images
                (ImageDisk .imd, Teledisk .td0): PLL clock recovery, IBM
-               MFM/FM and Amiga MFM, multi-revolution voting with weak
-               sector report, a sector image plus mapfile for disk files.
+               MFM/FM, Amiga MFM, Apple II, Macintosh and Commodore GCR,
+               multi-revolution voting with weak sector report, a sector
+               image (raw, D64, DiskCopy 4.2) plus mapfile for disk files.
                See drivesalvage floppy --help and docs/FLOPPY.md.
     raid examine / assemble / lvm / guess
                Multi-disk volumes, read-only: Linux md RAID (superblocks 0.90

@@ -195,6 +195,17 @@ impl PagesB for AppcoreBackend {
         sources::copy(src, scanned, picks, deleted, out, stop, &mut feed(ev))
     }
 
+    fn files_copy_volume(
+        &self,
+        t: &sources::ZfsTarget,
+        out: &Path,
+        stop: &AtomicBool,
+        ev: &mut dyn FnMut(JobEvent),
+    ) -> Result<sources::VolumeCopied, String> {
+        t.members.iter().try_for_each(|m| image_only(m))?;
+        sources::zfs_copy_volume(t, out, stop, &mut feed(ev))
+    }
+
     fn files_preview(
         &self,
         src: &Source,
@@ -236,10 +247,16 @@ impl PagesB for AppcoreBackend {
                 map,
                 out,
                 include_damaged,
+                view,
             } => images::extract(
                 image,
                 map.as_deref(),
-                images::View::default(),
+                view.map_or_else(images::View::default, |(session_start, raw_first_lba)| {
+                    images::View {
+                        session_start,
+                        raw_first_lba,
+                    }
+                }),
                 out,
                 *include_damaged,
                 stop,

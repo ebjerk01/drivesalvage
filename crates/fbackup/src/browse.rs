@@ -13,7 +13,7 @@ use crate::index::Index;
 use crate::repo::Repo;
 use crate::restore::lookup;
 use crate::snapshot::Snapshot;
-use crate::tree::{Node, NodeKind, Tree};
+use crate::tree::{link_name, Node, NodeKind, Tree};
 use crate::{io_err, Error, Id, Result};
 
 /// A snapshot as listed.
@@ -150,6 +150,15 @@ pub struct Entry {
     pub mtime: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// Hard link group (`dev:inode`) of a file that had more than one name
+    /// at backup time; names of one source with the same group are one
+    /// file and are restored as hard links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_group: Option<String>,
+    /// Names the file had at backup time (`st_nlink`, inside and outside
+    /// the backed-up folders); set with `link_group`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nlink: Option<u64>,
     /// Bytes that could not be read from the source (stored as zeros).
     #[serde(skip_serializing_if = "is_zero")]
     pub unreadable_bytes: u64,
@@ -171,6 +180,8 @@ fn entry(path: String, n: &Node) -> Entry {
         gid: n.gid,
         mtime: rfc3339(n.mtime),
         target: n.target.clone(),
+        link_group: n.link_group().map(link_name),
+        nlink: n.link_group().map(|_| n.nlink),
         unreadable_bytes: n.unreadable_bytes(),
         error: n.error.clone(),
     }

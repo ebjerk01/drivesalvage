@@ -8,6 +8,8 @@
 //! that cannot be read completely (a failing disk) is, with
 //! `skip_unreadable`, stored with zeros in the unreadable ranges, which
 //! are recorded per file; without it the run stops at the first error.
+//! A file with more than one name (hard links) gets its link group
+//! (`[dev, inode]`) recorded, and is read once per source.
 //!
 //! Provenance: original code. File metadata from lstat(2); extended
 //! attributes with llistxattr(2)/lgetxattr(2) (the `xattr` crate). Reading
@@ -224,6 +226,7 @@ fn node_of(name: &std::ffi::OsStr, m: &Metadata) -> Node {
         dev: m.dev(),
         nlink: m.nlink(),
         rdev: matches!(kind, NodeKind::Chardev | NodeKind::Blockdev).then(|| m.rdev()),
+        link: (kind == NodeKind::File && m.nlink() > 1).then(|| [m.dev(), m.ino()]),
         ..Node::default()
     };
     n.set_name(name);
@@ -399,6 +402,11 @@ struct Run<'a, 'h> {
     errors: Vec<SourceError>,
     errors_total: u64,
     last_progress: Instant,
+    /// Hard link groups of the current source already backed up: the
+    /// first name's metadata and content.
+    links: HashMap<[u64; 2], Node>,
+    /// Some node of the snapshot has a hard link group.
+    any_links: bool,
 }
 
 impl Run<'_, '_> {
@@ -545,6 +553,27 @@ impl Run<'_, '_> {
                 self.prog.files += 1;
                 self.prog.current = ps.into_owned();
                 let size = m.len();
+                if let Some(g) = n.link {
+                    self.any_links = true;
+                    // Another name of a file already read in this source:
+                    // the same content, unless it changed in between.
+                    let first = self.links.get(&g).filter(|f| {
+                        f.size == size
+                            && f.mtime == n.mtime
+                            && f.ctime == n.ctime
+                            && f.unreadable.is_empty()
+                            && f.error.is_none()
+                    });
+                    if let Some(f) = first {
+                        n.size = f.size;
+                        n.content = f.content.clone();
+                        self.w.stats.files_linked += 1;
+                        self.w.stats.bytes += n.size;
+                        self.prog.bytes += size;
+                        self.progress(false);
+                        return Ok(Some(n));
+                    }
+                }
                 let same = parent.filter(|p| {
                     p.kind == NodeKind::File
                         && p.size == size
@@ -567,6 +596,17 @@ impl Run<'_, '_> {
                         self.w.stats.files_new += 1;
                     }
                     self.content(path, &mut n, size)?;
+                }
+                if let Some(g) = n.link {
+                    self.links.entry(g).or_insert_with(|| Node {
+                        size: n.size,
+                        mtime: n.mtime,
+                        ctime: n.ctime,
+                        content: n.content.clone(),
+                        unreadable: n.unreadable.clone(),
+                        error: n.error.clone(),
+                        ..Node::default()
+                    });
                 }
                 self.w.stats.bytes += n.size;
                 self.progress(false);
@@ -780,6 +820,8 @@ pub fn run(repo: &Repo, o: &Options, hooks: &mut Hooks, wait: bool) -> Result<Re
         errors: Vec::new(),
         errors_total: 0,
         last_progress: Instant::now(),
+        links: HashMap::new(),
+        any_links: false,
     };
     run.progress(true);
     let mut root = Tree::default();
@@ -790,6 +832,8 @@ pub fn run(repo: &Repo, o: &Options, hooks: &mut Hooks, wait: bool) -> Result<Re
             .as_ref()
             .and_then(|t| t.find(name.as_bytes()))
             .cloned();
+        // Hard link groups are kept within one source.
+        run.links.clear();
         match run.entry(abs, &name, m, pn.as_ref(), m.dev()) {
             Ok(Some(n)) => root.nodes.push(n),
             Ok(None) => {}
@@ -814,6 +858,9 @@ pub fn run(repo: &Repo, o: &Options, hooks: &mut Hooks, wait: bool) -> Result<Re
     s.job = o.job.clone();
     s.tags = o.tags.clone();
     s.complete = run.errors_total == 0;
+    if run.any_links {
+        s.flags |= crate::format::SNAPSHOT_HARDLINKS;
+    }
     s.errors = run.errors.clone();
     s.errors_total = run.errors_total;
     s.stats = stats.clone();

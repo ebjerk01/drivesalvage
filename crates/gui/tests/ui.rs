@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use drivesalvage_gui::app::{self, App, Options};
 use drivesalvage_gui::backend::demo::{demo_disc, demo_drives, DemoBackend, DEMO_BLOCKS};
 use drivesalvage_gui::runner::Msg;
-use drivesalvage_gui::theme::contrast;
+use drivesalvage_gui::theme::{contrast, DARK, LIGHT};
 use drivesalvage_gui::ui::{AppState, AppWindow, BackupState, FocusTrace, JobPhase, Theme};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, Model, SharedString};
@@ -108,6 +108,30 @@ fn tokens_meet_wcag_aa() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = AppWindow::new().unwrap();
     let t = ui.global::<Theme>();
+    // The dark palette in Rust is the one ui/theme.slint starts with.
+    let argb = |c: slint::Color| c.as_argb_encoded();
+    assert_eq!(argb(t.get_bg()), 0xff00_0000 | DARK.bg);
+    assert_eq!(argb(t.get_text_faint()), 0xff00_0000 | DARK.text_faint);
+    assert_eq!(argb(t.get_map_gap()), 0xff00_0000 | DARK.map_gap);
+    assert_eq!(argb(t.get_scrim()), DARK.scrim);
+    let mut failures = Vec::new();
+    for (name, p) in [("dark", &DARK), ("light", &LIGHT)] {
+        app::apply_palette(&ui, p);
+        failures.extend(
+            palette_failures(&t)
+                .into_iter()
+                .map(|f| format!("{name}: {f}")),
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "contrast below WCAG AA:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Every text/background pair of the palette now set below its minimum.
+fn palette_failures(t: &Theme) -> Vec<String> {
     let surfaces = [
         ("bg", t.get_bg()),
         ("panel", t.get_panel()),
@@ -216,11 +240,7 @@ fn tokens_meet_wcag_aa() {
         t.get_map_good(),
         1.15,
     );
-    assert!(
-        failures.is_empty(),
-        "contrast below WCAG AA:\n{}",
-        failures.join("\n")
-    );
+    failures
 }
 
 #[test]
@@ -259,6 +279,8 @@ fn focus_moves_through_the_page_in_order() {
         "no wrap: {order:?}"
     );
     tab_to(&ui, "Start backup");
+    press(&ui, Key::Backtab);
+    assert_eq!(focused(&ui), "Also create error-correction data");
     press(&ui, Key::Backtab);
     assert_eq!(focused(&ui), "Eject when finished");
     let _ = std::fs::remove_dir_all(dir);

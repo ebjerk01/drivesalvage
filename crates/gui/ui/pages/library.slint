@@ -374,8 +374,9 @@ component ConsoleView {
             label: "Discs of this batch";
             rows: LibraryState.queue;
             total: LibraryState.queue-total;
-            empty-text: "The discs of this batch, as they finish.";
+            empty-text: "The discs of this batch, as they finish. Return opens an archived disc's folder.";
             window(f, c) => { LibraryState.queue-window(f, c); }
+            activate(i) => { LibraryState.open-queue(i); }
         }
     }
 }
@@ -448,41 +449,136 @@ component EntryDetails {
                 clicked => { LibraryState.save-note(); }
             }
         }
+        if LibraryState.has-entry && LibraryState.thumbs.length > 0: HorizontalLayout {
+            spacing: Theme.s1;
+            alignment: start;
+            for t[i] in LibraryState.thumbs: Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: Theme.r-sm;
+                clip: true;
+                background: Theme.raised;
+                accessible-role: image;
+                accessible-label: i < LibraryState.thumb-names.length ? LibraryState.thumb-names[i] : "";
+                Image { source: t; width: parent.width; height: parent.height; image-fit: cover; }
+            }
+        }
         if LibraryState.has-entry && !LibraryState.note-open: HorizontalLayout {
             spacing: Theme.s2;
             alignment: start;
             Button {
                 text: "Open folder";
+                compact: true;
                 hint: "Show the disc's folder: the image, the map, the files and the work log";
                 clicked => { LibraryState.open-entry(); }
             }
             Button {
                 text: "Edit notes…";
+                compact: true;
                 hint: "Give the disc a title and notes; search finds them";
                 clicked => { LibraryState.open-note(true); }
             }
+            if LibraryState.needs-pass: Button {
+                text: "Read again";
+                compact: true;
+                enabled: LibraryState.can-read-again;
+                hint: LibraryState.read-again-hint;
+                clicked => { LibraryState.read-again(); }
+            }
         }
-        Rectangle { vertical-stretch: 1; }
+        if LibraryState.has-entry && LibraryState.contents-total > 0: Overline { text: "CONTENTS · " + LibraryState.contents-note; }
+        if LibraryState.has-entry && LibraryState.contents-total == 0: Small { text: LibraryState.contents-note; }
+        if LibraryState.has-entry && LibraryState.contents-total > 0: ListPane {
+            vertical-stretch: 1;
+            min-height: 132px;
+            row-h: 40px;
+            label: "Tracks and files of the disc";
+            rows: LibraryState.contents;
+            total: LibraryState.contents-total;
+            current <=> LibraryState.contents-current;
+            empty-text: "";
+            window(f, c) => { LibraryState.contents-window(f, c); }
+            activate(i) => { LibraryState.open-content(i); }
+        }
+        if !LibraryState.has-entry || LibraryState.contents-total == 0: Rectangle { vertical-stretch: 1; }
     }
 }
 
 component CatalogueButtons {
-    HorizontalLayout {
-        spacing: Theme.s2;
-        alignment: end;
-        Button {
-            text: "Export HTML…";
-            compact: true;
-            enabled: LibraryState.can-chore;
-            hint: LibraryState.can-chore ? "Write the catalogue as web pages into a new or empty folder (inside the library, its file links work)" : LibraryState.chore-hint;
-            clicked => { LibraryState.export-html(); }
+    in property <bool> narrow;
+    // A layout root, so the rows below get their height.
+    VerticalLayout {
+        if !root.narrow: HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: end;
+            Button {
+                text: "Duplicates…";
+                compact: true;
+                enabled: LibraryState.entry-total > 0 || LibraryState.search != "" || LibraryState.kind != 0;
+                hint: "Discs archived more than once and files kept on several discs";
+                clicked => { LibraryState.show-duplicates(); }
+            }
+            Button {
+                text: "Open library folder";
+                compact: true;
+                enabled: LibraryState.folder != "";
+                hint: "Show the library folder";
+                clicked => { LibraryState.open-library-folder(); }
+            }
+            Button {
+                text: "Export HTML…";
+                compact: true;
+                enabled: LibraryState.can-chore;
+                hint: LibraryState.can-chore ? "Write the catalogue as web pages into a new or empty folder (inside the library, its file links work)" : LibraryState.chore-hint;
+                clicked => { LibraryState.export-html(); }
+            }
+            Button {
+                text: "Rebuild catalogue";
+                compact: true;
+                enabled: LibraryState.can-chore;
+                hint: LibraryState.can-chore ? "Read every disc folder again and rebuild the catalogue and its index" : LibraryState.chore-hint;
+                clicked => { LibraryState.rebuild(); }
+            }
         }
-        Button {
-            text: "Rebuild catalogue";
-            compact: true;
-            enabled: LibraryState.can-chore;
-            hint: LibraryState.can-chore ? "Read every disc folder again and rebuild the catalogue and its index" : LibraryState.chore-hint;
-            clicked => { LibraryState.rebuild(); }
+        // Narrow windows: two rows.
+        if root.narrow: VerticalLayout {
+            spacing: Theme.s2;
+            HorizontalLayout {
+                spacing: Theme.s2;
+                alignment: start;
+                Button {
+                    text: "Duplicates…";
+                    compact: true;
+                    enabled: LibraryState.entry-total > 0 || LibraryState.search != "" || LibraryState.kind != 0;
+                    hint: "Discs archived more than once and files kept on several discs";
+                    clicked => { LibraryState.show-duplicates(); }
+                }
+                Button {
+                    text: "Open library folder";
+                    compact: true;
+                    enabled: LibraryState.folder != "";
+                    hint: "Show the library folder";
+                    clicked => { LibraryState.open-library-folder(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                alignment: start;
+                Button {
+                    text: "Export HTML…";
+                    compact: true;
+                    enabled: LibraryState.can-chore;
+                    hint: LibraryState.can-chore ? "Write the catalogue as web pages into a new or empty folder (inside the library, its file links work)" : LibraryState.chore-hint;
+                    clicked => { LibraryState.export-html(); }
+                }
+                Button {
+                    text: "Rebuild catalogue";
+                    compact: true;
+                    enabled: LibraryState.can-chore;
+                    hint: LibraryState.can-chore ? "Read every disc folder again and rebuild the catalogue and its index" : LibraryState.chore-hint;
+                    clicked => { LibraryState.rebuild(); }
+                }
+            }
         }
     }
 }
@@ -500,9 +596,15 @@ component CatalogueView {
                 text <=> LibraryState.search;
                 edited(t) => { LibraryState.set-search(t); }
             }
-            if !root.narrow: CatalogueButtons { }
+            Chooser {
+                width: 168px;
+                label: "Kind";
+                options: LibraryState.kinds;
+                current: LibraryState.kind;
+                chosen(i) => { LibraryState.set-kind(i); }
+            }
         }
-        if root.narrow: CatalogueButtons { }
+        CatalogueButtons { narrow: root.narrow; }
         if LibraryState.chore-running: HorizontalLayout {
             spacing: Theme.s2;
             VerticalLayout { alignment: center; Spinner { size: 14px; } }
@@ -676,6 +778,13 @@ component CheckView {
             toggled(v) => { LibraryState.set-repair(v); }
         }
         Toggle {
+            label: "Check the library every week";
+            description: "A systemd user timer re-hashes the archived files to find bit rot (as Check library)";
+            checked: LibraryState.weekly-check;
+            enabled: LibraryState.folder != "" && !LibraryState.weekly-busy;
+            toggled(v) => { LibraryState.set-weekly-check(v); }
+        }
+        Toggle {
             label: "Create error-correction data";
             description: "For images that have none (takes space and time)";
             checked: LibraryState.create-ecc;
@@ -738,6 +847,61 @@ component LibraryTabs inherits Panel {
     if LibraryState.tab == 3: CheckView { vertical-stretch: 1; min-height: 240px; }
 }
 
+/// The Duplicates sheet: discs archived more than once, then files on
+/// several discs. Escape or Close closes it; Tab stays inside.
+component DupSheet {
+    callback closed();
+    property <bool> on-close;
+    init => { list.focus(); }
+    Rectangle { background: Theme.scrim; }
+    TouchArea { clicked => { root.closed(); } }
+    FocusScope {
+        focus-on-tab-navigation: false;
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape { root.closed(); return accept; }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                if root.on-close { list.focus(); } else { close.focus(); }
+                root.on-close = !root.on-close;
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            width: Math.min(parent.width - 2 * Theme.s4, 680px);
+            height: Math.min(parent.height - 2 * Theme.s4, 560px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.r-lg;
+            background: Theme.raised;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: #000000c0;
+            accessible-role: groupbox;
+            accessible-label: "Duplicates";
+            TouchArea { }
+            VerticalLayout {
+                padding: Theme.s5;
+                spacing: Theme.s3;
+                Text { text: "Duplicates"; font-family: Theme.font-sans; font-size: Theme.t-title; font-weight: 700; color: Theme.text; }
+                Small { text: LibraryState.dups-summary; }
+                list := ListPane {
+                    vertical-stretch: 1;
+                    label: "Duplicates";
+                    rows: LibraryState.dups;
+                    total: LibraryState.dups-total;
+                    empty-text: "No duplicates: every disc and every file is in the library once.";
+                    window(f, c) => { LibraryState.dups-window(f, c); }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    close := Button { text: "Close"; kind: ButtonKind.primary; clicked => { root.closed(); } }
+                }
+            }
+        }
+    }
+}
+
 export component LibraryPage {
     in property <bool> narrow;
     if !root.narrow: VerticalLayout {
@@ -791,5 +955,10 @@ export component LibraryPage {
             LibraryTabs { height: 560px; narrow: true; }
             BatchPanel { }
         }
+    }
+    if LibraryState.dups-shown: DupSheet {
+        width: parent.width;
+        height: parent.height;
+        closed => { LibraryState.close-duplicates(); }
     }
 }

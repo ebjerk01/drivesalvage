@@ -51,6 +51,179 @@ fn entry(
     .expect("a demo entry")
 }
 
+fn file(path: &str, size: u64, status: &str, copied: bool, sha: &str) -> serde_json::Value {
+    json!({
+        "path": path, "size": size, "mtime": "2019-06-15T14:02:11",
+        "sha256": sha, "status": status,
+        "kind": drivesalvage_archive::model::Kind::of(path),
+        "copy": copied.then(|| format!("files{path}")),
+    })
+}
+
+/// File lists, thumbnails, an audio disc and a file on two discs, for the
+/// catalogue's contents, kind filter, thumbnails and duplicates.
+fn enrich(entries: &mut [Entry]) {
+    let set = |e: &mut Entry, files: Vec<serde_json::Value>, thumbs: Vec<(&str, &str)>| {
+        e.files = serde_json::from_value(json!(files)).expect("demo files");
+        e.thumbnails = serde_json::from_value(json!(thumbs
+            .iter()
+            .map(|(f, i)| json!({"file": f, "image": i}))
+            .collect::<Vec<_>>()))
+        .expect("demo thumbnails");
+    };
+    let sha = |n: u32| format!("{n:064x}");
+    for e in entries.iter_mut() {
+        match e.record.id.as_str() {
+            "d0001" => {
+                let mut files: Vec<_> = (1..=12)
+                    .map(|i| {
+                        file(
+                            &format!("/DCIM/100CANON/IMG_{i:04}.JPG"),
+                            3_400_000 + u64::from(i) * 1_000,
+                            "intact",
+                            true,
+                            &sha(i),
+                        )
+                    })
+                    .collect();
+                files.push(file(
+                    "/VIDEO/CEREMONY.MP4",
+                    912_000_000,
+                    "intact",
+                    true,
+                    &sha(100),
+                ));
+                files.push(file("/README.TXT", 1_200, "intact", true, &sha(101)));
+                set(
+                    e,
+                    files,
+                    vec![
+                        ("/DCIM/100CANON/IMG_0001.JPG", "thumbs/d0001/a.png"),
+                        ("/DCIM/100CANON/IMG_0003.JPG", "thumbs/d0001/b.png"),
+                        ("/DCIM/100CANON/IMG_0005.JPG", "thumbs/d0001/c.png"),
+                        ("/DCIM/100CANON/IMG_0007.JPG", "thumbs/d0001/d.png"),
+                        ("/DCIM/100CANON/IMG_0009.JPG", "thumbs/d0001/e.png"),
+                        ("/DCIM/100CANON/IMG_0011.JPG", "thumbs/d0001/f.png"),
+                    ],
+                );
+            }
+            "d0002" => {
+                let mut files: Vec<_> = (1..=8)
+                    .map(|i| {
+                        file(
+                            &format!("/DCIM/101_PANA/P10{i:05}.JPG"),
+                            2_100_000,
+                            if i <= 3 { "damaged" } else { "intact" },
+                            i > 3,
+                            &sha(200 + i),
+                        )
+                    })
+                    .collect();
+                // The same photo as on the first disc.
+                files.push(file(
+                    "/BEST/IMG_0001.JPG",
+                    3_401_000,
+                    "intact",
+                    true,
+                    &sha(1),
+                ));
+                files.push(file("/NOTES.PDF", 88_000, "intact", true, &sha(300)));
+                set(
+                    e,
+                    files,
+                    vec![
+                        ("/DCIM/101_PANA/P1000004.JPG", "thumbs/d0002/a.png"),
+                        ("/DCIM/101_PANA/P1000006.JPG", "thumbs/d0002/b.png"),
+                    ],
+                );
+            }
+            "d0003" => {
+                let files = (1..=5)
+                    .map(|i| {
+                        file(
+                            &format!("/2008/SUMMER/DSC{i:05}.JPG"),
+                            1_600_000,
+                            "intact",
+                            true,
+                            &sha(400 + i),
+                        )
+                    })
+                    .collect();
+                set(
+                    e,
+                    files,
+                    vec![("/2008/SUMMER/DSC00001.JPG", "thumbs/d0003/a.png")],
+                );
+            }
+            "d0006" => {
+                e.record.content = "audio".into();
+                e.audio_tracks = serde_json::from_value(json!((1..=14)
+                    .map(|n| json!({"number": n, "start": (n - 1) * 15_000, "sectors": 15_000 - n * 300}))
+                    .collect::<Vec<_>>()))
+                .expect("demo tracks");
+            }
+            "d0007" => {
+                let files = vec![
+                    file("/THESIS_V1.DOC", 1_400_000, "intact", true, &sha(500)),
+                    file("/THESIS_FINAL.PDF", 3_100_000, "intact", true, &sha(501)),
+                    file("/DATA/RESULTS.CSV", 40_000, "intact", true, &sha(502)),
+                ];
+                set(e, files, Vec::new());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A made-up thumbnail: a 160 x 120 PNG with a soft gradient (the hue from
+/// its name), for the demo catalogue.
+pub fn demo_thumb(name: &str) -> Vec<u8> {
+    demo_picture(name, 160, 120, None)
+}
+
+/// A made-up `w`×`h` photo; rows below `grey` (a fraction of the height)
+/// are the grey of rows a salvage could not decode.
+pub fn demo_picture(name: &str, w: u32, h: u32, grey: Option<f32>) -> Vec<u8> {
+    let seed = name
+        .bytes()
+        .fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(u32::from(b)));
+    let cut = grey.map_or(h, |g| (h as f32 * g) as u32);
+    let base = [
+        (seed % 140 + 60) as u8,
+        ((seed >> 8) % 140 + 60) as u8,
+        ((seed >> 16) % 140 + 60) as u8,
+    ];
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let f = 0.55 + 0.45 * (x + y) as f32 / (w + h) as f32;
+            let sun = ((x as i32 - (w * 11 / 16) as i32).pow(2)
+                + (y as i32 - (h * 7 / 24) as i32).pow(2))
+                < (w * w / 100) as i32;
+            for c in base {
+                px.push(if y >= cut {
+                    128
+                } else if sun {
+                    245
+                } else {
+                    (f32::from(c) * f) as u8
+                });
+            }
+            px.push(255);
+        }
+    }
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        if let Ok(mut wr) = enc.write_header() {
+            let _ = wr.write_image_data(&px);
+        }
+    }
+    out
+}
+
 fn check(day: u32, files: u64, changed: u64) -> drivesalvage_archive::check::LastCheck {
     serde_json::from_value(json!({
         "format": 1, "time": format!("2026-12-{day:02}T03:00:00+01:00"),
@@ -153,6 +326,8 @@ pub fn demo_library() -> LibraryData {
             "All 640 files intact",
         ),
     ];
+    let mut entries = entries;
+    enrich(&mut entries);
     let checks = [
         ("d0001", check(20, 412, 2)),
         ("d0003", check(20, 388, 0)),

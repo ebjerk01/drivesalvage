@@ -369,6 +369,27 @@ impl Files {
         }
     }
 
+    /// The chosen dataset when it is a ZFS volume (a zvol: a disk image of
+    /// its own, copied out rather than listed).
+    pub fn volume(&self) -> Option<ZfsTarget> {
+        if self.mode != Mode::Zfs {
+            return None;
+        }
+        let d = self.dataset.as_ref()?;
+        let p = self.pool_view()?;
+        if !p
+            .datasets
+            .iter()
+            .any(|x| &x.name == d && x.kind == "volume")
+        {
+            return None;
+        }
+        match self.source()? {
+            Source::Zfs(t) => Some(t),
+            _ => None,
+        }
+    }
+
     /// Why the files cannot be read now.
     pub fn scan_blocker(&self) -> Option<String> {
         if self.busy() {
@@ -399,6 +420,12 @@ impl Files {
                 if enc {
                     return Some(
                         "This dataset is encrypted: it is listed, not decrypted (no keys are used)"
+                            .into(),
+                    );
+                }
+                if self.volume().is_some() {
+                    return Some(
+                        "This dataset is a volume (a disk image of its own): copy it out, then its files are read from that image"
                             .into(),
                     );
                 }

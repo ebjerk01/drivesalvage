@@ -176,6 +176,11 @@ export global FilesState {
     callback set-query(string);
     callback set-deleted(bool);
     callback choose-out();
+    // The chosen ZFS dataset is a volume: copied out as a disk image.
+    in-out property <bool> is-volume;
+    in-out property <bool> can-copy-volume;
+    in-out property <bool> copying-volume;
+    callback copy-volume();
     callback copy-selected();
     callback copy-all();
     callback open-out();
@@ -228,6 +233,7 @@ export global ImagesState {
     callback import-dump();
     callback salvage();
     callback stop();
+    callback show-image-folder();
     callback open-folder();
     callback files-window(int, int);
     callback select-file(int);
@@ -263,6 +269,8 @@ export global SalvageState {
     in-out property <int> row-current: -1;
     in-out property <bool> has-preview;
     in-out property <bool> has-partial;
+    // The selected file's preview, shown in the app.
+    in-out property <image> preview;
     in-out property <bool> has-carved;
     in-out property <string> result-folder;
     callback choose-image();

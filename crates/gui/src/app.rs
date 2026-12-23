@@ -82,6 +82,8 @@ pub(crate) enum DialogAction {
     CancelJob,
     /// A question of another page (`crate::pages::dialog_answer`).
     Page(u32),
+    /// "A job is still running": confirm shows its page.
+    ShowPage(&'static str),
 }
 
 thread_local! {
@@ -99,7 +101,7 @@ pub struct App {
     ui: slint::Weak<AppWindow>,
     pub backup: RefCell<Backup>,
     map: RefCell<MapView>,
-    files: RefCell<FileTree>,
+    pub(crate) files: RefCell<FileTree>,
     gallery: RefCell<(SectorMap, MapView, FileTree)>,
     worker: Worker,
     rx: Receiver<Msg>,
@@ -121,6 +123,10 @@ pub struct App {
     timer: slint::Timer,
     /// Eject after the job that is running (when it ends clean).
     eject_after: StdCell<bool>,
+    /// The jobs that ran at the last look (`crate::pages::jobs::watch`).
+    pub(crate) jobs_seen: RefCell<Vec<&'static str>>,
+    /// The job-end notifications this app made (heading, text).
+    pub notified: RefCell<Vec<(String, String)>>,
     /// Polls for a drive that stopped answering (drivesalvage::stall) and
     /// shows it as a toast while it lasts.
     stall_timer: slint::Timer,
@@ -265,12 +271,23 @@ impl App {
             dialog: StdCell::new(None),
             timer: slint::Timer::default(),
             eject_after: StdCell::new(false),
+            jobs_seen: RefCell::new(Vec::new()),
+            notified: RefCell::new(Vec::new()),
             stall_timer: slint::Timer::default(),
             stall_shown: StdCell::new(false),
         });
         APP.with(|a| *a.borrow_mut() = Some(app.clone()));
         app.setup(ui);
         crate::pages::install(&app, ui);
+        // The window's close button asks first while a job runs.
+        let weak = Rc::downgrade(&app);
+        ui.window()
+            .on_close_requested(move || match weak.upgrade() {
+                Some(app) if !crate::pages::jobs::may_close(&app) => {
+                    slint::CloseRequestResponse::KeepWindowShown
+                }
+                _ => slint::CloseRequestResponse::HideWindow,
+            });
         if app.opts.probe {
             app.worker.send(Command::Probe(None));
             let weak = Rc::downgrade(&app);
@@ -323,6 +340,15 @@ impl App {
         }
     }
 
+    /// Colour the window as Settings say: light, dark or as the desktop.
+    pub fn apply_scheme(&self) {
+        let scheme = self.settings.borrow().scheme;
+        self.with_ui(|ui| {
+            let light = ui.global::<AppState>().get_system_light();
+            apply_palette(ui, crate::theme::palette(scheme, light));
+        });
+    }
+
     /// The window, while it exists.
     pub fn ui(&self) -> Option<AppWindow> {
         self.ui.upgrade()
@@ -334,22 +360,37 @@ impl App {
         theme.set_font_sans(ss(sans));
         theme.set_font_mono(ss(mono));
         theme.set_reduced_motion(self.settings.borrow().reduced_motion);
+        apply_palette(
+            ui,
+            crate::theme::palette(
+                self.settings.borrow().scheme,
+                ui.global::<AppState>().get_system_light(),
+            ),
+        );
 
         let state = ui.global::<AppState>();
         let mut pages = Vec::new();
-        for (i, (id, title, section, live)) in PAGES.iter().enumerate() {
+        for (id, title, section, live) in PAGES.iter() {
             pages.push(NavItem {
                 id: ss(id),
                 title: ss(title),
                 section: ss(section),
                 live: *live,
-                shortcut: if i < 9 {
-                    ss(format!("^{}", i + 1))
-                } else {
-                    ss("")
-                },
+                shortcut: ss(crate::pages::jobs::key_hint(id)),
             });
         }
+        state.set_key_pages(ModelRc::new(VecModel::from(
+            crate::pages::jobs::KEY_PAGES
+                .iter()
+                .map(ss)
+                .collect::<Vec<_>>(),
+        )));
+        state.set_menu_items(ModelRc::new(VecModel::from(
+            crate::pages::jobs::MENU
+                .iter()
+                .map(|(_, t)| ss(t))
+                .collect::<Vec<_>>(),
+        )));
         if self.opts.gallery {
             pages.push(NavItem {
                 id: ss("gallery"),
@@ -383,6 +424,23 @@ impl App {
         }));
         state.on_dialog_confirmed(on(|app| app.dialog_answer(true)));
         state.on_dialog_cancelled(on(|app| app.dialog_answer(false)));
+        state.on_dialog_alt_chosen(on(|app| app.dialog_alt()));
+        state.on_open_image(on(crate::pages::jobs::open_image));
+        state.on_quit(on(crate::pages::jobs::quit));
+        let w = Rc::downgrade(self);
+        state.on_menu_chosen(move |i| {
+            if let Some(app) = w.upgrade() {
+                if let Some((id, _)) = crate::pages::jobs::MENU.get(i.max(0) as usize) {
+                    crate::pages::jobs::menu(&app, id);
+                }
+            }
+        });
+        let w = Rc::downgrade(self);
+        state.on_system_scheme_changed(move || {
+            if let Some(app) = w.upgrade() {
+                app.apply_scheme();
+            }
+        });
         let w = Rc::downgrade(self);
         state.on_set_reduced_motion(move |v| {
             if let Some(app) = w.upgrade() {
@@ -449,7 +507,14 @@ impl App {
                 app.render();
             }
         });
-        b.on_set_ecc(|_| {});
+        let w = Rc::downgrade(self);
+        b.on_set_ecc(move |v| {
+            if let Some(app) = w.upgrade() {
+                app.settings.borrow_mut().ecc_after_backup = v;
+                app.save_settings();
+                app.render();
+            }
+        });
         b.on_start(on(|app| app.start(JobKind::New)));
         b.on_cancel(on(|app| app.ask_cancel()));
         b.on_retry(on(|app| app.start(JobKind::Retry)));
@@ -529,14 +594,7 @@ impl App {
                 }
             }
         });
-        let w = Rc::downgrade(self);
-        b.on_files_activate(move |i| {
-            if let Some(app) = w.upgrade() {
-                if app.files.borrow_mut().toggle(i.max(0) as usize) {
-                    app.render_files();
-                }
-            }
-        });
+        // files-activate: crate::pages::backup_x (a folder opens, a file opens).
 
         self.setup_gallery(ui);
     }
@@ -753,6 +811,7 @@ impl App {
 
     /// Handle every message the worker queued, then redraw once.
     pub fn pump(&self) {
+        crate::pages::jobs::watch(self);
         let mut any = false;
         while let Ok(m) = self.rx.try_recv() {
             self.handle(m);
@@ -762,6 +821,7 @@ impl App {
             self.render();
         }
         self.mail.drain(self);
+        crate::pages::jobs::watch(self);
     }
 
     /// Handle one worker message (the screenshot harness feeds them too).
@@ -856,6 +916,7 @@ impl App {
             s.set_dialog_confirm(ss(confirm));
             s.set_dialog_cancel(ss(cancel));
             s.set_dialog_destructive(destructive);
+            s.set_dialog_alt(ss(""));
             s.set_dialog_shown(true);
             ui.invoke_focus_dialog();
         });
@@ -885,6 +946,44 @@ impl App {
         if let Some(DialogAction::Page(id)) = action {
             crate::pages::dialog_answer(self, id, confirmed);
         }
+        if let (true, Some(DialogAction::ShowPage(page))) = (confirmed, action) {
+            crate::pages::kit_b::go(self, page);
+        }
+    }
+
+    /// A page's question with a third answer (`alt`, between cancel and
+    /// confirm): `crate::pages::dialog_alt` gets it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn show_dialog3(
+        &self,
+        id: u32,
+        title: &str,
+        body: &str,
+        confirm: &str,
+        alt: &str,
+        cancel: &str,
+    ) {
+        self.show_dialog(
+            DialogAction::Page(id),
+            title,
+            body,
+            Tone::Neutral,
+            confirm,
+            cancel,
+            false,
+        );
+        self.with_ui(|ui| ui.global::<AppState>().set_dialog_alt(ss(alt)));
+    }
+
+    fn dialog_alt(&self) {
+        let action = self.dialog.take();
+        self.with_ui(|ui| {
+            ui.global::<AppState>().set_dialog_shown(false);
+            ui.invoke_focus_start();
+        });
+        if let Some(DialogAction::Page(id)) = action {
+            crate::pages::dialog_alt(self, id);
+        }
     }
 
     /// Cancel asks first: the read so far is kept, but the rest of the disc
@@ -907,6 +1006,7 @@ impl App {
     pub fn cancel(&self) {
         if self.backup.borrow_mut().cancel() {
             self.worker.cancel();
+            crate::pages::backup_x::cancel(self);
             self.eject_after.set(false);
         }
         self.render();
@@ -949,6 +1049,12 @@ impl App {
     /// A copy of the current settings (for tests).
     pub fn settings(&self) -> Settings {
         self.settings.borrow().clone()
+    }
+
+    /// Change the settings (and save them when the app keeps a file).
+    pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
+        f(&mut self.settings.borrow_mut());
+        self.save_settings();
     }
 
     pub(crate) fn save_settings(&self) {
@@ -1102,7 +1208,10 @@ impl App {
         s.set_passes(b.passes as i32);
         s.set_extract(b.extract);
         s.set_eject(b.eject);
-        s.set_ecc_available(false);
+        // Error-correction data after a clean backup (appcore's Job reads
+        // the setting from the settings file).
+        s.set_ecc_available(true);
+        s.set_ecc(self.settings.borrow().ecc_after_backup);
         s.set_phase(match b.phase {
             Phase::Idle => JobPhase::Idle,
             Phase::Running => JobPhase::Running,
@@ -1197,6 +1306,7 @@ impl App {
         a.set_drives(drives_model);
         a.set_busy(busy);
         self.render_files();
+        crate::pages::backup_x::render(self, &ui);
     }
 }
 
@@ -1227,4 +1337,42 @@ fn gallery_map() -> (SectorMap, MapView, FileTree) {
         MapView::default(),
         FileTree::from_report(&backend::demo::demo_report(true)),
     )
+}
+
+/// Set every colour token of the design system to `p`.
+pub fn apply_palette(ui: &AppWindow, p: &crate::theme::Palette) {
+    let t = ui.global::<Theme>();
+    let c = |v: u32| slint::Color::from_argb_encoded(0xff00_0000 | v);
+    t.set_bg(c(p.bg));
+    t.set_panel(c(p.panel));
+    t.set_raised(c(p.raised));
+    t.set_sunken(c(p.sunken));
+    t.set_line(c(p.line));
+    t.set_line_strong(c(p.line_strong));
+    t.set_text(c(p.text));
+    t.set_text_dim(c(p.text_dim));
+    t.set_text_faint(c(p.text_faint));
+    t.set_accent(c(p.accent));
+    t.set_accent_hover(c(p.accent_hover));
+    t.set_accent_pressed(c(p.accent_pressed));
+    t.set_on_accent(c(p.on_accent));
+    t.set_accent_tint(c(p.accent_tint));
+    t.set_good(c(p.good));
+    t.set_warn(c(p.warn));
+    t.set_bad(c(p.bad));
+    t.set_unknown(c(p.unknown));
+    t.set_good_tint(c(p.good_tint));
+    t.set_warn_tint(c(p.warn_tint));
+    t.set_bad_tint(c(p.bad_tint));
+    t.set_danger(c(p.danger));
+    t.set_danger_hover(c(p.danger_hover));
+    t.set_on_danger(c(p.on_danger));
+    t.set_map_good(c(p.map_good));
+    t.set_map_recovered(c(p.map_recovered));
+    t.set_map_untried(c(p.map_untried));
+    t.set_map_pending(c(p.map_pending));
+    t.set_map_bad(c(p.map_bad));
+    t.set_map_gap(c(p.map_gap));
+    t.set_focus(c(p.focus));
+    t.set_scrim(slint::Color::from_argb_encoded(p.scrim));
 }

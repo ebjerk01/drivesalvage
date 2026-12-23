@@ -145,6 +145,7 @@ fn saved(app: &App) {
         err.map(|e| format!("Settings not saved: {e}"));
     let s = app.settings.borrow().clone();
     app.with_ui(|ui| ui.global::<Theme>().set_reduced_motion(s.reduced_motion));
+    app.apply_scheme();
     {
         let mut b = app.backup.borrow_mut();
         if !b.phase.busy() {

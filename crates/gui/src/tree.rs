@@ -54,6 +54,38 @@ struct Node {
     children: Vec<usize>,
     expanded: bool,
     depth: usize,
+    parent: Option<usize>,
+    /// An intact file is in it (folders) or it is one.
+    any_intact: bool,
+}
+
+/// Which files the tree shows (the GTK app's "Show" choice).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Filter {
+    #[default]
+    All,
+    /// Damaged, lost and unknown files (and the folders that hold them).
+    Bad,
+    /// Intact files only.
+    Intact,
+}
+
+impl Filter {
+    pub fn from_index(i: i32) -> Filter {
+        match i {
+            1 => Filter::Bad,
+            2 => Filter::Intact,
+            _ => Filter::All,
+        }
+    }
+
+    pub fn index(self) -> i32 {
+        match self {
+            Filter::All => 0,
+            Filter::Bad => 1,
+            Filter::Intact => 2,
+        }
+    }
 }
 
 /// One visible row.
@@ -80,6 +112,7 @@ pub struct FileTree {
     roots: Vec<usize>,
     /// The visible rows, as node indices.
     visible: Vec<usize>,
+    filter: Filter,
 }
 
 impl FileTree {
@@ -135,6 +168,8 @@ impl FileTree {
                             children: Vec::new(),
                             expanded: false,
                             depth,
+                            parent,
+                            any_intact: false,
                         });
                         by_path.insert(key.clone(), i);
                         match parent {
@@ -170,8 +205,11 @@ impl FileTree {
         for i in (0..t.nodes.len()).rev() {
             let kids = t.nodes[i].children.clone();
             if kids.is_empty() {
+                let n = &mut t.nodes[i];
+                n.any_intact = !n.dir && n.state == State::Intact;
                 continue;
             }
+            t.nodes[i].any_intact = kids.iter().any(|&k| t.nodes[k].any_intact);
             let (size, state, bad) = kids.iter().fold((0u64, State::Intact, 0u64), |acc, &k| {
                 let n = &t.nodes[k];
                 (
@@ -220,16 +258,65 @@ impl FileTree {
         t
     }
 
+    fn shown(&self, i: usize) -> bool {
+        let n = &self.nodes[i];
+        match self.filter {
+            Filter::All => true,
+            Filter::Bad => n.state > State::Intact,
+            Filter::Intact => n.any_intact,
+        }
+    }
+
     fn flatten(&mut self) {
         let mut out = Vec::new();
         let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
         while let Some(i) = stack.pop() {
+            if !self.shown(i) {
+                continue;
+            }
             out.push(i);
             if self.nodes[i].expanded {
                 stack.extend(self.nodes[i].children.iter().rev());
             }
         }
         self.visible = out;
+    }
+
+    pub fn filter(&self) -> Filter {
+        self.filter
+    }
+
+    /// Show only some files; the folders that hold them open, so they
+    /// show at once. Returns whether it changed.
+    pub fn set_filter(&mut self, f: Filter) -> bool {
+        if self.filter == f {
+            return false;
+        }
+        self.filter = f;
+        if f != Filter::All {
+            for i in 0..self.nodes.len() {
+                if self.nodes[i].dir && self.shown(i) {
+                    self.nodes[i].expanded = true;
+                }
+            }
+        }
+        self.flatten();
+        true
+    }
+
+    /// The path on the disc of visible row `row` (`/DCIM/IMG_0001.JPG`),
+    /// whether it is a folder, and its state.
+    pub fn path(&self, row: usize) -> Option<(String, bool, State)> {
+        let &i = self.visible.get(row)?;
+        let mut parts = Vec::new();
+        let mut at = Some(i);
+        while let Some(n) = at {
+            parts.push(self.nodes[n].name.as_str());
+            at = self.nodes[n].parent;
+        }
+        parts.reverse();
+        let n = &self.nodes[i];
+        Some((format!("/{}", parts.join("/")), n.dir, n.state))
     }
 
     /// Open or close the folder in visible row `row`.
@@ -323,6 +410,37 @@ mod tests {
     }
 
     #[test]
+    fn filters_and_paths() {
+        let r = crate::backend::demo::demo_report(true);
+        let mut t = FileTree::from_report(&r);
+        let all = t.len();
+        assert!(t.set_filter(Filter::Bad));
+        assert!(!t.set_filter(Filter::Bad));
+        let bad = t.window(0, 500);
+        assert!(bad.len() < all);
+        assert!(bad.iter().all(|r| r.status != "Intact"), "{bad:?}");
+        let files: Vec<_> = (0..t.len())
+            .filter_map(|i| t.path(i))
+            .filter(|(_, dir, _)| !dir)
+            .collect();
+        assert_eq!(files.len(), 3, "{files:?}");
+        assert!(files
+            .iter()
+            .all(|(p, _, s)| p.starts_with('/') && *s > State::Intact));
+        assert!(t.set_filter(Filter::Intact));
+        let good = t.window(0, 500);
+        assert!(good
+            .iter()
+            .all(|r| r.status == "Intact" || r.name.ends_with('/')));
+        assert!(t.set_filter(Filter::All));
+        assert_eq!(t.len(), all);
+        assert_eq!(t.path(t.len() - 1).unwrap().0, "/README.TXT");
+        assert!(t.path(10_000).is_none());
+        assert_eq!(Filter::from_index(2).index(), 2);
+        assert_eq!(Filter::from_index(-5), Filter::All);
+    }
+
+    #[test]
     fn hostile_reports_do_not_hurt() {
         for r in [
             json!(null),
@@ -336,6 +454,10 @@ mod tests {
             let _ = t.summary();
         }
         let deep = format!("/{}", vec!["d"; 10_000].join("/"));
+        let mut t = FileTree::from_report(&json!({"entries": [{"path": deep}]}));
+        assert!(t.set_filter(Filter::Bad));
+        assert!(t.set_filter(Filter::Intact));
+        assert!(t.path(0).is_some_and(|(p, _, _)| p.len() < 200));
         let t = FileTree::from_report(&json!({"entries": [{"path": deep}]}));
         assert!(t.nodes.len() <= 64);
     }

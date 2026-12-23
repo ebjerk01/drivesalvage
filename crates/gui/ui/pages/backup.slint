@@ -14,6 +14,7 @@ import { SectorMap } from "../components/sectormap.slint";
 import { StatGrid } from "../components/statgrid.slint";
 import { TreeTable } from "../components/treetable.slint";
 import { LogConsole } from "../components/logconsole.slint";
+import { Segmented } from "../components/pagekit.slint";
 
 export component PhaseChip {
     property <JobPhase> p: BackupState.phase;
@@ -188,6 +189,7 @@ component SetupPanel inherits Panel {
     }
     if BackupState.ecc-available: Toggle {
         label: "Also create error-correction data";
+        description: "Writes IMAGE.ecc next to the image, to repair a damaged copy later (keep it on other media). Only for a backup in which every sector was read.";
         checked: BackupState.ecc;
         enabled: BackupState.options-enabled;
         toggled(v) => { BackupState.set-ecc(v); }
@@ -287,6 +289,11 @@ component ResultPanel inherits Panel {
         kind: ButtonKind.primary;
         hint: "Re-read only the sectors that failed, with the disc in the selected drive. A second drive often fills the gaps.";
         clicked => { BackupState.retry(); }
+    }
+    if BackupState.can-repair-ecc: Button {
+        text: "Repair with ECC…";
+        hint: "Rebuild the unreadable sectors from error-correction data made from a good copy of this disc (an .ecc file, or the disc's own built-in error correction), then re-export";
+        clicked => { BackupState.repair-ecc(); }
     }
     HorizontalLayout {
         spacing: Theme.s2;
@@ -427,16 +434,48 @@ component BottomPanel inherits Rectangle {
             }
         }
         if BackupState.bottom-tab == 0: LogConsole { lines: BackupState.log; vertical-stretch: 1; }
+        if BackupState.bottom-tab == 1 && (BackupState.file-total > 0 || BackupState.file-filter != 0): Segmented {
+            label: "Show";
+            options: ["All files", "Damaged and lost", "Intact"];
+            current: BackupState.file-filter;
+            chosen(i) => { BackupState.set-file-filter(i); }
+        }
         if BackupState.bottom-tab == 1: TreeTable {
             vertical-stretch: 1;
             narrow: root.narrow;
             label: "Files on the disc";
             rows: BackupState.file-rows;
             total: BackupState.file-total;
-            empty-text: "The file report appears here when a backup ends.";
+            current <=> BackupState.file-current;
+            empty-text: BackupState.file-filter != 0 ? "No file of this kind." : "The file report appears here when a backup ends.";
             window(f, c) => { BackupState.files-window(f, c); }
             toggle(i) => { BackupState.files-toggle(i); }
             activate(i) => { BackupState.files-activate(i); }
+        }
+        if BackupState.bottom-tab == 1 && (BackupState.file-total > 0 || BackupState.file-filter != 0): HorizontalLayout {
+            spacing: Theme.s2;
+            Button {
+                text: "Open file";
+                compact: true;
+                enabled: BackupState.can-open-files && BackupState.file-total > 0;
+                hint: "Open the selected file from the extracted files (Return)";
+                clicked => { BackupState.open-file(BackupState.file-current); }
+            }
+            Button {
+                text: "Open files folder";
+                compact: true;
+                enabled: BackupState.can-open-files;
+                hint: "Show the extracted files";
+                clicked => { BackupState.open-files-folder(); }
+            }
+            Button {
+                text: BackupState.saving ? "Saving…" : "Save damaged files…";
+                compact: true;
+                enabled: BackupState.can-save-damaged;
+                hint: "Save every readable file, damaged ones included: unreadable parts are zero-filled and each damaged file gets a .damage.json listing its holes";
+                clicked => { BackupState.save-damaged(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
         }
     }
 }

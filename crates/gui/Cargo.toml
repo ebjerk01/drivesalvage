@@ -22,6 +22,8 @@ drivesalvage-core = { path = "../core" }
 drivesalvage-diag = { path = "../diag" }
 drivesalvage-dsr = { path = "../dsr" }
 drivesalvage-image = { path = "../image" }
+# Desktop notifications when a job ends (the alert path of the suite).
+drivesalvage-notify = { path = "../notify" }
 drivesalvage-transport = { path = "../transport" }
 # Slint, used under its GPL-3.0-only option (docs/GUI.md, "Licence").
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }

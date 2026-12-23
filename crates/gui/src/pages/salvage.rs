@@ -6,13 +6,14 @@
 #![forbid(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use drivesalvage_appcore::salvage::default_out;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, VecModel};
 
 use super::kit_b::{self, choose, Pick};
 use super::{background, list_row, open_path, rows_in, ss, tone, window};
@@ -31,6 +32,49 @@ pub struct View {
     win: Cell<(usize, usize)>,
     stop: RefCell<Option<Arc<AtomicBool>>>,
     asked: Cell<bool>,
+    /// Previews read so far (`None`: not readable), as the GTK app shows
+    /// them in its rows.
+    previews: RefCell<HashMap<PathBuf, Option<Image>>>,
+    pending: RefCell<HashSet<PathBuf>>,
+}
+
+/// A preview shown in the app, read once in the background.
+fn preview(app: &App, p: &Path) -> Image {
+    let v = &app.pages.salvage;
+    if let Some(img) = v.previews.borrow().get(p) {
+        return img.clone().unwrap_or_default();
+    }
+    if v.previews.borrow().len() > 1_000 {
+        v.previews.borrow_mut().clear();
+    }
+    if v.pending.borrow_mut().insert(p.to_path_buf()) {
+        let b = app.backend.clone();
+        let path = p.to_path_buf();
+        background(
+            app,
+            "salvage preview",
+            {
+                let path = path.clone();
+                move || {
+                    b.salvage_preview(&path)
+                        .ok()
+                        .and_then(|png| crate::files::png_rgba(&png))
+                }
+            },
+            move |app, r: Option<(u32, u32, Vec<u8>)>| {
+                let v = &app.pages.salvage;
+                v.pending.borrow_mut().remove(&path);
+                let img = r.map(|(w, h, px)| {
+                    Image::from_rgba8(
+                        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, w, h),
+                    )
+                });
+                v.previews.borrow_mut().insert(path, img);
+                render(app);
+            },
+        );
+    }
+    Image::default()
 }
 
 fn with(app: &Rc<App>, f: fn(&App)) -> impl Fn() + 'static {
@@ -264,7 +308,11 @@ fn render_rows(app: &App) {
     let st = v.state.borrow();
     let rows = rows_in(v.win.get(), st.rows().len(), |i| {
         let (t, sub, meta, tn, badge) = st.row(i)?;
-        Some(list_row(i, &t, &sub, &meta, tn, &badge, tn, false))
+        let mut r = list_row(i, &t, &sub, &meta, tn, &badge, tn, false);
+        if let Some(p) = st.rows().get(i).and_then(|r| r.preview.as_deref()) {
+            r.thumb = preview(app, p);
+        }
+        Some(r)
     });
     drop(st);
     update_model(&v.rows, rows);
@@ -327,6 +375,7 @@ pub fn render(app: &App) {
     });
     let (pv, pa) = st.selected();
     s.set_has_preview(pv.is_some());
+    let pv = pv.map(Path::to_path_buf);
     s.set_has_partial(pa.is_some());
     s.set_has_carved(st.result.as_ref().is_some_and(|r| r.carved.is_some()));
     s.set_result_folder(ss(st
@@ -335,5 +384,6 @@ pub fn render(app: &App) {
         .map(|r| r.out.display().to_string())
         .unwrap_or_default()));
     drop(st);
+    s.set_preview(pv.map(|p| preview(app, &p)).unwrap_or_default());
     render_rows(app);
 }

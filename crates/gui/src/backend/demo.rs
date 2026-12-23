@@ -278,6 +278,10 @@ pub fn demo_outcome(map: SectorMap, folder: &Path) -> Outcome {
         report: Some(report),
         map: Some(map),
         seconds: 1_042.0,
+        map_file: Some(folder.join("HOLIDAY_2024.map")),
+        session_start: None,
+        raw_first_lba: None,
+        extracted: Some(folder.join("files")).filter(|p| p.is_dir()),
     }
 }
 

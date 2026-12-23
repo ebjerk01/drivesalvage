@@ -132,10 +132,20 @@ pub struct Outcome {
     /// The final map, from the image's mapfile.
     pub map: Option<SectorMap>,
     pub seconds: f64,
+    /// The image's mapfile (for saving damaged files).
+    pub map_file: Option<PathBuf>,
+    /// `--session-start` of the last session (multi-session CDs) and the
+    /// first LBA of a raw image, for reading its files.
+    pub session_start: Option<i64>,
+    pub raw_first_lba: Option<i64>,
+    /// Where the intact files were extracted (`FOLDER/files`), if they were.
+    pub extracted: Option<PathBuf>,
 }
 
-/// What a running job reports.
+/// What a running job reports. `Finished` is sent once per job, so its
+/// size does not matter.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Event {
     /// A new step started.
     Step(String),

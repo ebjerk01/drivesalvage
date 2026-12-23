@@ -102,6 +102,15 @@ pub trait Pages: Send + Sync {
     ) -> Result<(bool, String, String), String>;
     /// The background service's status; `None` when it does not run.
     fn service_status(&self) -> Option<Result<Status, String>>;
+    /// A catalogue thumbnail (PNG) of the library at `root`: `image` is
+    /// relative to its `catalogue` folder.
+    fn library_thumb(&self, root: &Path, image: &str) -> Result<Vec<u8>, String>;
+    /// Whether the weekly library check (a systemd user timer) is on.
+    fn library_check_timer(&self, root: &Path) -> bool;
+    /// Switch the weekly library check on or off.
+    fn set_library_check_timer(&self, root: &Path, on: bool) -> Result<(), String>;
+    /// A salvage preview (PNG) the salvage wrote at `path`.
+    fn salvage_preview(&self, path: &Path) -> Result<Vec<u8>, String>;
 }
 
 /// The job index text at `path`: missing is empty, unreadable an error.

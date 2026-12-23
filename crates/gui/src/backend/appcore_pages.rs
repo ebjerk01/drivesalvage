@@ -340,6 +340,36 @@ impl Pages for AppcoreBackend {
     fn service_status(&self) -> Option<Result<Status, String>> {
         service_client::running().then(service_client::status)
     }
+
+    fn library_thumb(&self, root: &Path, image: &str) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        let p = crate::library_x::thumb_path(root, image)
+            .ok_or_else(|| format!("not a thumbnail name: {image}"))?;
+        // Thumbnails are small (160 px); never read more than 4 MB.
+        let mut v = Vec::new();
+        std::fs::File::open(&p)
+            .and_then(|f| f.take(4 << 20).read_to_end(&mut v))
+            .map_err(|e| format!("{}: {e}", p.display()))?;
+        Ok(v)
+    }
+
+    fn library_check_timer(&self, root: &Path) -> bool {
+        service_client::library_check_on(root)
+    }
+
+    fn set_library_check_timer(&self, root: &Path, on: bool) -> Result<(), String> {
+        service_client::set_library_check(root, on)
+    }
+
+    fn salvage_preview(&self, path: &Path) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        // Previews are small (240 px); never read more than 8 MB.
+        let mut v = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|f| f.take(8 << 20).read_to_end(&mut v))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(v)
+    }
 }
 
 /// What a rebuild did, in words.

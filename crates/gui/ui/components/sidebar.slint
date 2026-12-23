@@ -5,7 +5,7 @@
 
 import { FocusTrace, Theme, Tone } from "../theme.slint";
 import { NavItem, DriveView } from "../data.slint";
-import { FocusRing, Overline, StatusLight } from "controls.slint";
+import { FocusRing, Overline, StatusLight, Button, ButtonKind } from "controls.slint";
 
 export component Brand {
     in property <bool> busy;
@@ -83,6 +83,8 @@ export component Sidebar inherits Rectangle {
     in property <string> version;
     in property <bool> busy;
     callback navigate(string);
+    // The main menu button (F10).
+    callback menu();
     property <int> cursor: 0;
     property <bool> kb-focus;
     background: Theme.panel;
@@ -104,10 +106,10 @@ export component Sidebar inherits Rectangle {
         root.reveal(top, h);
     }
     function reveal(top: length, h: length) {
-        if top + flick.viewport-y < 0 {
-            flick.viewport-y = -top;
-        } else if top + h + flick.viewport-y > flick.height {
-            flick.viewport-y = flick.height - top - h;
+        if top + flick.content-y < 0 {
+            flick.content-y = -top;
+        } else if top + h + flick.content-y > flick.height {
+            flick.content-y = flick.height - top - h;
         }
     }
 
@@ -116,7 +118,18 @@ export component Sidebar inherits Rectangle {
         padding: Theme.s3;
         padding-top: Theme.s4;
         spacing: Theme.s1;
-        Brand { busy: root.busy; height: 24px; }
+        HorizontalLayout {
+            height: 28px;
+            Brand { busy: root.busy; horizontal-stretch: 1; }
+            Button {
+                text: "⋮";
+                kind: ButtonKind.ghost;
+                compact: true;
+                hint: "Main menu (F10)";
+                accessible-label: "Main menu";
+                clicked => { root.menu(); }
+            }
+        }
         Rectangle { height: Theme.s3; }
         flick := Flickable {
             vertical-stretch: 1;

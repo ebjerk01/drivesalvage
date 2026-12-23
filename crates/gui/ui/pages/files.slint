@@ -196,6 +196,12 @@ component ScanButtons {
             hint: FilesState.can-scan ? "Read the partitions and files (Ctrl+Return)" : FilesState.scan-hint;
             clicked => { FilesState.scan(); }
         }
+        if FilesState.is-volume && !FilesState.busy: Button {
+            text: FilesState.copying-volume ? "Copying…" : "Copy out volume…";
+            enabled: FilesState.can-copy-volume;
+            hint: "Copy the volume out as a disk image into a new or empty folder, then read its files";
+            clicked => { FilesState.copy-volume(); }
+        }
         if FilesState.busy: Button {
             text: FilesState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
             kind: ButtonKind.danger;

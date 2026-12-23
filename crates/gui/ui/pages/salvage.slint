@@ -151,6 +151,35 @@ component FilesPanel inherits Panel {
         select(i) => { SalvageState.select-row(i); }
         activate(i) => { SalvageState.open-preview(); }
     }
+    // The selected file's preview, inside the app as in the GTK app.
+    if SalvageState.has-preview && SalvageState.preview.width > 0: HorizontalLayout {
+        spacing: Theme.s3;
+        alignment: start;
+        Rectangle {
+            width: 160px;
+            height: 120px;
+            border-radius: Theme.r-sm;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.sunken;
+            clip: true;
+            accessible-role: image;
+            accessible-label: "Preview of the selected file";
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: SalvageState.preview;
+                image-fit: contain;
+            }
+        }
+        Text {
+            vertical-alignment: center;
+            wrap: word-wrap;
+            text: "Preview: rows that did not decode are grey.";
+            font-size: Theme.t-small;
+            color: Theme.text-dim;
+        }
+    }
     if SalvageState.has-result: HorizontalLayout {
         spacing: Theme.s2;
         alignment: start;

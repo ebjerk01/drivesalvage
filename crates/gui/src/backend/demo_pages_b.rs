@@ -503,6 +503,13 @@ pub fn demo_pool(txg: Option<u64>) -> PoolView {
                 created: "2024-03-01 12:00 UTC".into(),
                 encrypted: true,
             },
+            DatasetRow {
+                name: "tank/vm-disk".into(),
+                kind: "volume".into(),
+                referenced: 8_589_934_592,
+                created: "2024-06-11 09:30 UTC".into(),
+                encrypted: false,
+            },
         ],
         notes: if txg.is_none() {
             vec![format!(
@@ -847,6 +854,33 @@ impl PagesB for DemoBackend {
         }
         r.verdict = diskfiles::copied_verdict(&r);
         Ok(r)
+    }
+
+    /// The demo writes nothing: it names the image it would have written.
+    fn files_copy_volume(
+        &self,
+        t: &drivesalvage_appcore::sources::ZfsTarget,
+        out: &Path,
+        stop: &AtomicBool,
+        ev: &mut dyn FnMut(JobEvent),
+    ) -> Result<drivesalvage_appcore::sources::VolumeCopied, String> {
+        let name = t.dataset.clone().unwrap_or_default();
+        for i in 0..4 {
+            ev(JobEvent::Fraction(
+                Some(i as f64 / 4.0),
+                format!("Copying volume {name}…"),
+            ));
+            if !wait(self.delay, stop) {
+                return Err("cancelled".into());
+            }
+        }
+        let image = out.join(format!("{}.img", name.replace(['/', '@'], "_")));
+        Ok(drivesalvage_appcore::sources::VolumeCopied {
+            verdict: format!("Volume {name} copied: {} (8.0 GB)", image.display()),
+            image: Some(image),
+            bytes: 8_589_934_592,
+            damaged: false,
+        })
     }
 
     fn files_preview(

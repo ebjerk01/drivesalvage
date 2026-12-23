@@ -11,12 +11,13 @@ use serde::Serialize;
 
 use crate::disk::{self, DecodeOptions, Decoded};
 use crate::error::bad;
+use crate::g64::G64;
 use crate::hfe::Hfe;
 use crate::kryoflux::KryoFlux;
 use crate::scp::Scp;
 use crate::secimg::SectorImage;
 use crate::track::TrackSource;
-use crate::{hfe, imd, kryoflux, scp, td0, Error};
+use crate::{g64, hfe, imd, kryoflux, scp, td0, Error};
 
 /// What an input is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -27,6 +28,7 @@ pub enum InputKind {
     Hfe,
     Imd,
     Td0,
+    G64,
 }
 
 /// An opened input.
@@ -57,7 +59,7 @@ fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
     Ok(v)
 }
 
-/// Open a flux or sector image: an `.scp`, `.hfe`, `.imd` or `.td0` file
+/// Open a flux or sector image: an `.scp`, `.hfe`, `.g64`, `.imd` or `.td0` file
 /// (recognised by content), or a KryoFlux stream folder or one of its
 /// `trackCC.H.raw` files.
 pub fn open(path: &Path) -> Result<Input, Error> {
@@ -89,6 +91,10 @@ pub fn open(path: &Path) -> Result<Input, Error> {
         let d = read_capped(path, hfe::MAX_FILE)?;
         return Ok(Input::Flux(InputKind::Hfe, Box::new(Hfe::parse(d)?)));
     }
+    if h.starts_with(b"GCR-15") {
+        let d = read_capped(path, g64::MAX_FILE)?;
+        return Ok(Input::Flux(InputKind::G64, Box::new(G64::parse(d)?)));
+    }
     if h.starts_with(b"IMD ") {
         let d = read_capped(path, imd::MAX_FILE)?;
         return Ok(Input::Sectors(InputKind::Imd, imd::parse(&d)?));
@@ -111,7 +117,7 @@ pub fn open(path: &Path) -> Result<Input, Error> {
         ));
     }
     Err(bad(format!(
-        "{}: not a recognised flux or sector image (SuperCard Pro .scp, KryoFlux trackCC.H.raw or its folder, HxC .hfe, ImageDisk .imd, Teledisk .td0)",
+        "{}: not a recognised flux or sector image (SuperCard Pro .scp, KryoFlux trackCC.H.raw or its folder, HxC .hfe, Commodore .g64, ImageDisk .imd, Teledisk .td0)",
         path.display()
     )))
 }

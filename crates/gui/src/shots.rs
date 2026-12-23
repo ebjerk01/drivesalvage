@@ -174,6 +174,35 @@ pub const STATES: &[(&str, Setup)] = &[
     ("library-service", crate::pages::shots_p::library_service),
     ("audio-choose", crate::pages::shots_p::audio_choose),
     ("files-marked", crate::pages::shots_p::files_marked),
+    // The last parity pass.
+    ("app-menu", crate::pages::shots_5::app_menu),
+    ("app-shortcuts", crate::pages::shots_5::app_shortcuts),
+    ("app-close-guard", crate::pages::shots_5::app_close_guard),
+    (
+        "backup-files-filter",
+        crate::pages::shots_5::backup_files_filter,
+    ),
+    (
+        "backup-repair-ecc",
+        crate::pages::shots_5::backup_repair_ecc,
+    ),
+    ("library-contents", crate::pages::shots_5::library_contents),
+    (
+        "library-read-again",
+        crate::pages::shots_5::library_read_again,
+    ),
+    ("library-kind", crate::pages::shots_5::library_kind),
+    (
+        "library-duplicates",
+        crate::pages::shots_5::library_duplicates,
+    ),
+    ("library-weekly", crate::pages::shots_5::library_weekly),
+    ("audio-verified", crate::pages::shots_5::audio_verified),
+    ("salvage-preview", crate::pages::shots_5::salvage_preview),
+    ("files-zvol", crate::pages::shots_5::files_zvol),
+    ("backup-light", crate::pages::shots_5::backup_light),
+    ("library-light", crate::pages::shots_5::library_light),
+    ("files-light", crate::pages::shots_5::files_light),
     // ==== fbackup (end) ====
 ];
 

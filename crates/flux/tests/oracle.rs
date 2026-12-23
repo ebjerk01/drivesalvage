@@ -189,4 +189,69 @@ fn gw_reads_our_flux() {
         &dir.join("out.adf"),
     );
     assert!(got == data, "gw read amiga.scp differently");
+    // Commodore 1541, 40 tracks: SCP at the zone rates.
+    let geo = known("c64-1541-40").unwrap().geometry;
+    let data = Rng(79).bytes(geo.bytes() as usize);
+    let mut flux = Vec::new();
+    for c in 0..40u8 {
+        let t = c + 1;
+        let base = geo.track_base(u16::from(c), 0);
+        let secs: Vec<SynthSector> = (0..geo.sectors_on(u16::from(c)))
+            .map(|s| SynthSector {
+                cyl: c,
+                sector: s,
+                size_code: 1,
+                data: data[(base + usize::from(s)) * 256..(base + usize::from(s) + 1) * 256]
+                    .to_vec(),
+                ..Default::default()
+            })
+            .collect();
+        let ct = synth::c64_track(&secs, [0x41, 0x42], synth::c64_cells_per_rev(t));
+        let cell = drivesalvage_flux::c64::zone_cell_ns(drivesalvage_flux::c64::zone(t));
+        flux.push(synth::cells_to_flux(&ct, cell, 2, &noise, c, 0));
+    }
+    std::fs::write(dir.join("c64.scp"), synth::write_scp(&flux)).unwrap();
+    let got = gw_convert(
+        &gw,
+        "commodore.1541",
+        &dir.join("c64.scp"),
+        &dir.join("out.d64"),
+    );
+    assert!(got == data, "gw read c64.scp differently");
+    // Macintosh 800K with zero tags: SCP at the zone speeds.
+    let geo = known("mac-800").unwrap().geometry;
+    let data = Rng(80).bytes(geo.bytes() as usize);
+    let mut flux = Vec::new();
+    for c in 0..80u8 {
+        for h in 0..2u8 {
+            let base = geo.track_base(u16::from(c), h);
+            let secs: Vec<SynthSector> =
+                drivesalvage_flux::mac::interleave(geo.sectors_on(u16::from(c)))
+                    .into_iter()
+                    .map(|s| {
+                        let k = base + usize::from(s);
+                        SynthSector {
+                            cyl: c,
+                            head: h,
+                            sector: s,
+                            size_code: 2,
+                            data: data[k * 512..(k + 1) * 512].to_vec(),
+                            ..Default::default()
+                        }
+                    })
+                    .collect();
+            let ct = synth::mac_track(&secs, 0x22, synth::mac_cells_per_rev(u16::from(c)));
+            flux.push(synth::cells_to_flux(
+                &ct,
+                drivesalvage_flux::mac::CELL_NS,
+                2,
+                &noise,
+                c,
+                h,
+            ));
+        }
+    }
+    std::fs::write(dir.join("mac.scp"), synth::write_scp(&flux)).unwrap();
+    let got = gw_convert(&gw, "mac.800", &dir.join("mac.scp"), &dir.join("out.img"));
+    assert!(got == data, "gw read mac.scp differently");
 }

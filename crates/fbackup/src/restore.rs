@@ -7,13 +7,21 @@
 //! ranges (as `disk extract` reports rescued and damaged bytes). Areas that
 //! were already unreadable when the backup was made are reported too.
 //!
+//! Hard links: the names of one hard link group (same source, same
+//! `link`) restored in one run become hard links to the first of them
+//! restored; a name restored without the others is a plain file. Names
+//! whose recorded content differs are never linked (a damaged or hostile
+//! listing), and a link the target file system refuses becomes a copy.
+//!
 //! Provenance: original code. Metadata restored with chmod(2), lchown(2),
 //! utimensat(2) (Rust `File::set_times`) and lsetxattr(2) (the `xattr`
 //! crate); files opened with `O_NOFOLLOW` so a symlink in the target is
-//! never followed.
+//! never followed; hard links with link(2) (Rust `fs::hard_link`).
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Seek, SeekFrom, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -68,6 +76,9 @@ pub struct Report {
     pub dirs: u64,
     pub symlinks: u64,
     pub bytes: u64,
+    /// Files restored as a hard link to another name of the same file
+    /// restored before (counted in `files` and `bytes` too).
+    pub hard_links: u64,
     /// Files whose bytes all came back intact.
     pub files_intact: u64,
     pub damaged: Vec<Damaged>,
@@ -94,6 +105,32 @@ struct Ctx<'a> {
     r: Report,
     /// Folders whose metadata is applied after their content.
     late: Vec<(PathBuf, Node)>,
+    /// The source (first path component) being restored: hard link groups
+    /// do not reach across sources.
+    scope: Vec<u8>,
+    /// Hard link groups restored so far: (source, group) to the first
+    /// name restored.
+    links: HashMap<(Vec<u8>, [u64; 2]), Linked>,
+}
+
+/// The first restored name of a hard link group.
+struct Linked {
+    path: PathBuf,
+    size: u64,
+    /// Digest of the chunk list: other names link only to the same content.
+    content: Id,
+    /// What was reported damaged about it (repeated for every name).
+    damaged: Vec<Damaged>,
+}
+
+/// A digest of a file's chunk list (ids and lengths).
+fn content_key(n: &Node) -> Id {
+    let mut b = Vec::with_capacity(n.content.len() * 36);
+    for c in &n.content {
+        b.extend_from_slice(&c.id.0);
+        b.extend_from_slice(&c.len.to_le_bytes());
+    }
+    Id::of(&b)
 }
 
 fn time_of(ns: i64) -> std::time::SystemTime {
@@ -248,7 +285,62 @@ impl Ctx<'_> {
         Ok(())
     }
 
+    /// Restores `n` as a hard link to an earlier name of its group;
+    /// `false` when it has to be written as a file of its own.
+    fn hard_link(&mut self, dest: &Path, n: &Node) -> Result<bool> {
+        let Some(g) = n.link_group() else {
+            return Ok(false);
+        };
+        let Some(first) = self.links.get(&(self.scope.clone(), g)) else {
+            return Ok(false);
+        };
+        if first.path == dest {
+            return Ok(false);
+        }
+        if first.size != n.size || first.content != content_key(n) {
+            let msg = format!(
+                "{}: recorded as the same file as {} but with other content; restored \
+                 as a file of its own",
+                dest.display(),
+                first.path.display()
+            );
+            self.warn(msg);
+            return Ok(false);
+        }
+        let (src, damaged) = (first.path.clone(), first.damaged.clone());
+        self.clear(dest)?;
+        if let Err(e) = fs::hard_link(&src, dest) {
+            self.warn(format!(
+                "{}: cannot link to {}: {e}; restored as a copy",
+                dest.display(),
+                src.display()
+            ));
+            return Ok(false);
+        }
+        self.prog.files += 1;
+        self.prog.current = dest.display().to_string();
+        self.prog.bytes += n.size;
+        (self.progress)(&self.prog);
+        self.r.files += 1;
+        self.r.bytes += n.size;
+        self.r.hard_links += 1;
+        if damaged.is_empty() {
+            self.r.files_intact += 1;
+        }
+        let path = dest.display().to_string();
+        for d in damaged {
+            self.r.damaged.push(Damaged {
+                path: path.clone(),
+                ..d
+            });
+        }
+        Ok(true)
+    }
+
     fn file(&mut self, dest: &Path, n: &Node) -> Result<()> {
+        if self.hard_link(dest, n)? {
+            return Ok(());
+        }
         self.clear(dest)?;
         let mut f = File::options()
             .write(true)
@@ -322,6 +414,17 @@ impl Ctx<'_> {
             self.r.files_intact += 1;
         }
         self.meta(dest, n, Some(&f));
+        if let Some(g) = n.link_group() {
+            let damaged = &self.r.damaged;
+            self.links
+                .entry((self.scope.clone(), g))
+                .or_insert_with(|| Linked {
+                    path: dest.to_path_buf(),
+                    size: n.size,
+                    content: content_key(n),
+                    damaged: damaged.get(damaged_before..).unwrap_or_default().to_vec(),
+                });
+        }
         Ok(())
     }
 }
@@ -419,6 +522,8 @@ pub fn restore(
             ..Report::default()
         },
         late: Vec::new(),
+        scope: Vec::new(),
+        links: HashMap::new(),
     };
     cx.prog.bytes_total = todo.iter().map(|(_, n)| size_of(repo, &idx, n, 0)).sum();
     for (rel, n) in &todo {
@@ -426,6 +531,11 @@ pub fn restore(
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| io_err(parent.display(), e))?;
         }
+        cx.scope = rel
+            .components()
+            .next()
+            .map(|c| c.as_os_str().as_bytes().to_vec())
+            .unwrap_or_default();
         cx.node(&dest, n, 0)?;
     }
     // Folder metadata last, deepest first, so their times stay as saved.

@@ -57,6 +57,9 @@ export component Dialog {
     in property <string> confirm-text: "OK";
     in property <string> cancel-text: "";
     in property <bool> destructive;
+    /// A third answer, between cancel and confirm ("" for none).
+    in property <string> alt-text: "";
+    callback alt();
     callback confirmed();
     callback cancelled();
     property <int> focus-index: 0;
@@ -79,9 +82,12 @@ export component Dialog {
     }
     /// Moves focus between the buttons (Tab inside the dialog).
     public function cycle() {
-        if root.cancel-text == "" { ok.focus(); return; }
-        root.focus-index = 1 - root.focus-index;
-        if root.focus-index == 0 { ok.focus(); } else { no.focus(); }
+        if root.cancel-text == "" && root.alt-text == "" { ok.focus(); return; }
+        // confirm (0) → cancel (1) → the third answer (2) → confirm.
+        root.focus-index = Math.mod(root.focus-index + 1, 3);
+        if root.focus-index == 1 && root.cancel-text == "" { root.focus-index = 2; }
+        if root.focus-index == 2 && root.alt-text == "" { root.focus-index = 0; }
+        if root.focus-index == 0 { ok.focus(); } else if root.focus-index == 1 { no.focus(); } else { third.focus(); }
     }
 
     // The scrim takes every click behind the dialog.
@@ -142,11 +148,181 @@ export component Dialog {
                         text: root.cancel-text;
                         clicked => { root.cancelled(); }
                     }
+                    third := Button {
+                        visible: root.alt-text != "";
+                        width: root.alt-text != "" ? self.preferred-width : 0px;
+                        enabled: root.alt-text != "";
+                        text: root.alt-text;
+                        clicked => { root.alt(); }
+                    }
                     ok := Button {
                         text: root.confirm-text;
                         kind: root.destructive ? ButtonKind.danger : ButtonKind.primary;
                         clicked => { root.confirmed(); }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// The main menu (F10): a short list over the window. Up/Down move,
+/// Return opens, Escape closes.
+export component MainMenu {
+    in property <[string]> items;
+    in property <bool> shown;
+    callback chosen(int);
+    callback closed();
+    property <int> cursor: 0;
+    visible: root.shown;
+    accessible-role: list;
+    accessible-label: "Main menu";
+
+    public function open-focus() {
+        root.cursor = 0;
+        fs.focus();
+    }
+
+    TouchArea { clicked => { root.closed(); } }
+    card := Rectangle {
+        x: Theme.s3;
+        y: Theme.s3;
+        width: 240px;
+        height: entries.preferred-height;
+        border-radius: Theme.r-lg;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000a0;
+        entries := VerticalLayout {
+            padding: Theme.s1;
+            for item[i] in root.items: Rectangle {
+                height: 34px;
+                border-radius: Theme.r-md;
+                background: i == root.cursor && fs.has-focus ? Theme.accent-tint : ta.has-hover ? Theme.panel : transparent;
+                accessible-role: list-item;
+                accessible-label: item;
+                accessible-item-selected: i == root.cursor;
+                accessible-action-default => { root.chosen(i); }
+                if i == root.cursor && fs.has-focus: Rectangle {
+                    x: 0; y: 8px; width: 3px; height: parent.height - 16px;
+                    border-radius: 1.5px;
+                    background: Theme.accent;
+                }
+                Text {
+                    x: Theme.s3;
+                    text: item;
+                    vertical-alignment: center;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.t-body;
+                    color: i == root.cursor && fs.has-focus ? Theme.accent : Theme.text;
+                }
+                ta := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(i); } }
+            }
+        }
+    }
+    fs := FocusScope {
+        x: card.x; y: card.y; width: card.width; height: card.height;
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if e.text == Key.DownArrow { root.cursor = Math.min(root.items.length - 1, root.cursor + 1); return accept; }
+            if e.text == Key.UpArrow { root.cursor = Math.max(0, root.cursor - 1); return accept; }
+            if e.text == Key.Home { root.cursor = 0; return accept; }
+            if e.text == Key.End { root.cursor = root.items.length - 1; return accept; }
+            if e.text == Key.Return || e.text == Key.Space { root.chosen(root.cursor); return accept; }
+            if e.text == Key.Escape || e.text == Key.F10 { root.closed(); return accept; }
+            if e.text == Key.Tab || e.text == Key.Backtab { return accept; }
+            return reject;
+        }
+    }
+}
+
+/// The keyboard shortcuts (Ctrl+?), grouped as in the GTK app's window.
+export component ShortcutsSheet {
+    in property <bool> shown;
+    callback closed();
+    visible: root.shown;
+    accessible-role: groupbox;
+    accessible-label: "Keyboard shortcuts";
+
+    public function open-focus() { fs.focus(); }
+
+    Rectangle { background: Theme.scrim; }
+    TouchArea { clicked => { root.closed(); } }
+    fs := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if e.text == Key.Escape || e.text == Key.Return || e.text == " " { root.closed(); return accept; }
+            if e.text == Key.Tab || e.text == Key.Backtab { return accept; }
+            return reject;
+        }
+    }
+    Rectangle {
+        width: Math.min(parent.width - 2 * Theme.s4, 520px);
+        height: Math.min(parent.height - 2 * Theme.s4, sheet.preferred-height);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.r-lg;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #000000c0;
+        clip: true;
+        TouchArea { }
+        Flickable {
+            content-height: sheet.preferred-height;
+            sheet := VerticalLayout {
+                padding: Theme.s5;
+                spacing: Theme.s1;
+                Text { text: "Keyboard shortcuts"; font-family: Theme.font-sans; font-size: Theme.t-title; font-weight: 700; color: Theme.text; }
+                for row in [
+                    { k: "", t: "PAGES" },
+                    { k: "Ctrl+1 … Ctrl+9", t: "Disc backup, Audio CD, Disc library, Disk rescue, Files, Diagnose, Images, Salvage, Create image" },
+                    { k: "Ctrl+,", t: "Settings" },
+                    { k: "Ctrl+O", t: "Open an image" },
+                    { k: "F9", t: "The pages (narrow window)" },
+                    { k: "", t: "JOBS" },
+                    { k: "Ctrl+Return", t: "Start the page's job" },
+                    { k: "Ctrl+.", t: "Cancel the page's job (asks first)" },
+                    { k: "F5", t: "Refresh drives and lists" },
+                    { k: "", t: "GENERAL" },
+                    { k: "Ctrl+?", t: "Keyboard shortcuts" },
+                    { k: "F10", t: "Main menu" },
+                    { k: "Ctrl+Q", t: "Quit (asks while a job runs)" },
+                    { k: "Escape", t: "Close a dialog, the menu or this list" },
+                ]: HorizontalLayout {
+                    spacing: Theme.s3;
+                    padding-top: row.k == "" ? Theme.s3 : 0px;
+                    if row.k == "": Text {
+                        text: row.t;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.t-caption;
+                        font-weight: 700;
+                        letter-spacing: 1px;
+                        color: Theme.text-dim;
+                    }
+                    if row.k != "": Text {
+                        width: 136px;
+                        text: row.k;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.t-small;
+                        color: Theme.accent;
+                    }
+                    if row.k != "": Text {
+                        horizontal-stretch: 1;
+                        text: row.t;
+                        wrap: word-wrap;
+                        font-family: Theme.font-sans;
+                        font-size: Theme.t-small;
+                        color: Theme.text;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    padding-top: Theme.s3;
+                    Button { text: "Close"; kind: ButtonKind.primary; clicked => { root.closed(); } }
                 }
             }
         }

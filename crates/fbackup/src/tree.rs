@@ -171,6 +171,13 @@ pub struct Node {
     pub nlink: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rdev: Option<u64>,
+    /// Hard link group of a file that had more than one name at backup
+    /// time (`nlink` > 1): `[dev, inode]`. Files of one source with the
+    /// same group were one file, and a restore links them again. Absent in
+    /// snapshots made before hard links were recorded (restored as
+    /// separate files), and on anything but files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<[u64; 2]>,
     /// File content, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub content: Vec<ChunkRef>,
@@ -229,6 +236,16 @@ impl Node {
     pub fn unreadable_bytes(&self) -> u64 {
         self.unreadable.iter().map(|r| r[1]).sum()
     }
+
+    /// The hard link group of a file (`None` for anything else).
+    pub fn link_group(&self) -> Option<[u64; 2]> {
+        self.link.filter(|_| self.kind == NodeKind::File)
+    }
+}
+
+/// A hard link group as shown to people: `dev:inode`.
+pub fn link_name(g: [u64; 2]) -> String {
+    format!("{}:{}", g[0], g[1])
 }
 
 fn is_zero(n: &i64) -> bool {
@@ -304,6 +321,7 @@ mod tests {
     fn round_trip_names_and_checks() {
         let mut a = Node {
             kind: NodeKind::File,
+            link: Some([2049, u64::MAX]),
             size: 5,
             content: vec![ChunkRef {
                 id: Id::of(b"hello"),
@@ -329,6 +347,27 @@ mod tests {
             b"../\xff"
         );
         assert_eq!(d.nodes[0].xattrs[0].value_bytes(), vec![0, 255]);
+        assert_eq!(d.nodes[0].link_group(), Some([2049, u64::MAX]));
+        assert_eq!(link_name([2049, 7]), "2049:7");
+        // A listing without `link` (written before hard links were
+        // recorded) still reads; a node without it is in no group, and
+        // `link` on anything but a file is ignored.
+        let old =
+            Tree::decode(br#"{"nodes":[{"name":"a","kind":"file","nlink":2,"inode":5}]}"#).unwrap();
+        assert_eq!(old.nodes[0].link_group(), None);
+        let odd = Tree::decode(br#"{"nodes":[{"name":"d","kind":"dir","link":[1,2]}]}"#).unwrap();
+        assert_eq!(odd.nodes[0].link_group(), None);
+        // Without a group nothing new is written: old readers see the same
+        // bytes as before.
+        let plain = Tree {
+            nodes: vec![Node {
+                name: "x".into(),
+                ..Node::default()
+            }],
+        };
+        assert!(!String::from_utf8(plain.encode())
+            .unwrap()
+            .contains("\"link\""));
         for bad in [
             r#"{"nodes":[{"name":"..","kind":"dir"}]}"#,
             r#"{"nodes":[{"name":"a/b","kind":"dir"}]}"#,
@@ -336,6 +375,9 @@ mod tests {
             r#"{"nodes":[{"name":"a","kind":"file","size":3}]}"#,
             r#"{"nodes":[{"name":"x","name_hex":"2e2e","kind":"dir"}]}"#,
             r#"{"nodes":[{"name":"a","kind":"file","content":["00:1"]}]}"#,
+            r#"{"nodes":[{"name":"a","kind":"file","link":[1]}]}"#,
+            r#"{"nodes":[{"name":"a","kind":"file","link":[1,-2]}]}"#,
+            r#"{"nodes":[{"name":"a","kind":"file","link":"1:2"}]}"#,
             r#"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[["#,
         ] {
             assert!(Tree::decode(bad.as_bytes()).is_err(), "{bad}");

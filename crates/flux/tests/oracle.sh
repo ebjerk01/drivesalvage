@@ -29,6 +29,9 @@ acorn.dfs.ss acorn-dfs-40 102400
 dec.rx01 ibm-3740 256256
 apple2.appledos.140 apple2-dos 143360
 apple2.prodos.140 apple2-prodos 143360
+commodore.1541 c64-1541-40 196608
+mac.400 mac-400 409600
+mac.800 mac-800 819200
 "
 while read -r gfmt key size; do
   [[ -n "$gfmt" ]] || continue

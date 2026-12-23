@@ -1478,6 +1478,7 @@ dependencies = [
  "drivesalvage-dsr",
  "drivesalvage-image",
  "drivesalvage-master",
+ "drivesalvage-notify",
  "drivesalvage-transport",
  "drivesalvage-vdrive",
  "fontique",

@@ -154,6 +154,7 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
         }
     }));
     s.on_verify(on(verify));
+    s.on_verify_earlier(on(verify_earlier));
     let w = Rc::downgrade(app);
     s.on_map_geometry(move |c, r| {
         if let Some(app) = w.upgrade() {
@@ -404,16 +405,35 @@ pub fn stop(app: &App) {
 }
 
 fn verify(app: &App) {
-    let (report, ar) = {
+    let Some(r) = app.pages.audio.state.borrow().report() else {
+        return;
+    };
+    verify_report(app, r);
+}
+
+/// "Verify a rip…": choose an earlier rip's report (`NAME.json`).
+fn verify_earlier(app: &App) {
+    let start = app.pages.audio.state.borrow().folder.clone();
+    super::kit_b::choose(
+        app,
+        super::kit_b::Pick::File,
+        "A rip's report (NAME.json)",
+        start,
+        |app, p| verify_report(app, p[0].clone()),
+    );
+}
+
+/// Recompute the checksums of the rip with report `report` (`NAME.json`,
+/// this rip's or an earlier one) and compare them with the report.
+pub fn verify_report(app: &App, report: std::path::PathBuf) {
+    let ar = {
         let mut st = app.pages.audio.state.borrow_mut();
-        let Some(r) = st.report() else {
-            return;
-        };
-        if st.verifying {
+        if st.verifying || st.busy() {
             return;
         }
         st.verifying = true;
-        (r, st.accuraterip)
+        st.verified = None;
+        st.accuraterip
     };
     let b = app.backend.clone();
     background(

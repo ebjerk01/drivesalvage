@@ -10,7 +10,10 @@ use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use drivesalvage_flux::disk::{known, known_order, Decoded, DiskReport, MapStatus, KNOWN};
+use drivesalvage_flux::container::{self, Container, ErrorInfo};
+use drivesalvage_flux::disk::{
+    known, known_order, Decoded, DiskReport, MapRange, MapStatus, KNOWN,
+};
 use drivesalvage_flux::vote::SectorStatus;
 use drivesalvage_flux::{DecodeOptions, Encoding, Geometry};
 use drivesalvage_image::mapfile::{Block, BlockStatus, CurrentStatus, Mapfile, Phase};
@@ -23,6 +26,7 @@ pub const HELP: &str = "\
 Usage:
     drivesalvage floppy info INPUT [--json] [OPTIONS]
     drivesalvage floppy decode INPUT -o OUT.img [--map OUT.map] [--force]
+                           [--container raw|d64|dc42] [--error-info auto|always|never]
                            [--json] [--progress text|jsonl|none] [OPTIONS]
     drivesalvage floppy map INPUT [--json] [OPTIONS]
 
@@ -31,14 +35,18 @@ tool. INPUT is one of:
     a SuperCard Pro image (.scp),
     a KryoFlux stream folder, or one of its trackCC.H.raw files,
     an HxC image (.hfe, v1 or v3),
+    a Commodore 1541 bit-level image (.g64),
     an ImageDisk image (.imd) or a Teledisk image (.td0, also with
     advanced compression).
 The input is recognised by its contents and only read.
 
 Flux is turned into bit cells by a software PLL that follows speed drift,
 then decoded as IBM MFM (PC, Atari ST, Amstrad, MSX), IBM FM (8\" and
-single density), AmigaDOS MFM or Apple II 6-and-2 GCR (DOS 3.3 or ProDOS
-order), whichever finds the most good sectors.
+single density), AmigaDOS MFM, Apple II 6-and-2 GCR (DOS 3.3 or ProDOS
+order) or 5-and-3 GCR (DOS 3.2, 13 sectors), Macintosh 400K/800K GCR or
+Commodore 1541 GCR, whichever finds the most good sectors. The cell rate
+is measured per track, so speed zones (Macintosh, Commodore) need no
+setting.
 Each sector is taken from the first revolution whose CRC is good; without
 one, the revolutions are voted bit by bit. Sectors whose bits differ
 between revolutions are reported as weak.
@@ -52,24 +60,32 @@ decode    Write the sector image (.img/.ima/.st/.adf layout: cylinder,
           bytes are the best vote or zeros), tracks not in the input '?'.
           `drivesalvage disk files OUT` then reads the files with damage
           awareness. Existing files are not replaced without --force.
+          --container d64 (default for OUT.d64; Commodore only) appends
+          the D64 error bytes when a sector is not good (--error-info);
+          --container dc42 (default for OUT.dc42 and OUT.image) writes a
+          DiskCopy 4.2 image with the tag bytes (Macintosh 400K/800K, and
+          720K/1440K MFM). The map then describes the container file.
 map       One line per track, one character per sector:
           + good, v voted, W weak, - bad, n no data, . missing, ? untried.
 
 Options:
-    --format NAME        a known format (sets encoding and geometry):
+    --format NAME        a known format (sets encoding and geometry), or
+                         auto (the default: detect):
                          pc-160 pc-180 pc-320 pc-360 pc-720 pc-1200 pc-1440
                          pc-1680 pc-2880 atari-st-360 atari-st-800
                          atari-st-880 amstrad-data amstrad-system amiga-dd
-                         amiga-hd apple2-dos apple2-prodos ibm-3740
+                         amiga-hd apple2-dos apple2-prodos apple2-dos32
+                         c64-1541 c64-1541-40 mac-400 mac-800 ibm-3740
                          ibm-3740-ds acorn-dfs-40 acorn-dfs-80
-    --encoding E         ibm-mfm, ibm-fm, amiga-mfm or apple2-gcr
+    --encoding E         ibm-mfm, ibm-fm, amiga-mfm, apple2-gcr,
+                         apple2-gcr13, mac-gcr or c64-gcr
                          (default: try all)
     --geometry C/H/S/SIZE[/FIRST]
                          image geometry (default: inferred from the sectors
                          found; FIRST is the first sector ID, default 1)
     --revs N             use at most N revolutions of each track
     --rate KBPS          data rate in kbit/s (250 DD, 500 HD; default:
-                         measured from the flux)
+                         measured from the flux, per track)
 
 Nothing is ever sent to a drive. See docs/FLOPPY.md.
 ";
@@ -103,6 +119,9 @@ pub struct FloppyArgs {
     pub progress: ProgressMode,
     pub opts: DecodeOptions,
     pub format: Option<String>,
+    /// The output container (default: from OUT's extension).
+    pub container: Option<Container>,
+    pub error_info: ErrorInfo,
 }
 
 fn usage(msg: impl Into<String>) -> Done {
@@ -137,8 +156,11 @@ pub fn parse(args: &[String]) -> Result<Option<FloppyArgs>, String> {
         progress: ProgressMode::Text,
         opts: DecodeOptions::default(),
         format: None,
+        container: None,
+        error_info: ErrorInfo::Auto,
     };
     let mut input = None;
+    let mut rate = None;
     while let Some(w) = it.next() {
         let mut value = |flag: &str| {
             it.next()
@@ -153,10 +175,14 @@ pub fn parse(args: &[String]) -> Result<Option<FloppyArgs>, String> {
             "--map" => a.map = Some(PathBuf::from(value("--map")?)),
             "--format" => {
                 let v = value("--format")?;
+                if v == "auto" {
+                    a.format = None;
+                    continue;
+                }
                 let k = known(&v).ok_or_else(|| {
                     let names: Vec<&str> = KNOWN.iter().map(|k| k.key).collect();
                     format!(
-                        "--format: unknown format '{v}' (one of {})",
+                        "--format: unknown format '{v}' (auto or one of {})",
                         names.join(", ")
                     )
                 })?;
@@ -168,7 +194,7 @@ pub fn parse(args: &[String]) -> Result<Option<FloppyArgs>, String> {
             "--encoding" => {
                 let v = value("--encoding")?;
                 a.opts.encoding = Some(Encoding::parse(&v).ok_or_else(|| {
-                    format!("--encoding: '{v}' (ibm-mfm, ibm-fm, amiga-mfm or apple2-gcr)")
+                    format!("--encoding: '{v}' (ibm-mfm, ibm-fm, amiga-mfm, apple2-gcr, apple2-gcr13, mac-gcr or c64-gcr)")
                 })?);
             }
             "--geometry" => {
@@ -197,7 +223,22 @@ pub fn parse(args: &[String]) -> Result<Option<FloppyArgs>, String> {
                     .ok_or_else(|| {
                         format!("--rate: '{v}' is not a data rate in kbit/s (50-2000)")
                     })?;
-                a.opts.cell_ns = Some(1e6 / (2.0 * r));
+                rate = Some(r);
+            }
+            "--container" => {
+                let v = value("--container")?;
+                a.container = Some(
+                    Container::parse(&v)
+                        .ok_or_else(|| format!("--container: '{v}' (raw, d64 or dc42)"))?,
+                );
+            }
+            "--error-info" => {
+                a.error_info = match value("--error-info")?.as_str() {
+                    "auto" => ErrorInfo::Auto,
+                    "always" => ErrorInfo::Always,
+                    "never" => ErrorInfo::Never,
+                    v => return Err(format!("--error-info: '{v}' (auto, always or never)")),
+                };
             }
             "--progress" => {
                 a.progress = match value("--progress")?.as_str() {
@@ -221,11 +262,18 @@ pub fn parse(args: &[String]) -> Result<Option<FloppyArgs>, String> {
         }
     }
     a.input = input.ok_or("floppy needs an INPUT (flux or sector image)")?;
+    if let Some(r) = rate {
+        // MFM and FM have two cells per data bit, GCR one.
+        let gcr = a.opts.encoding.is_some_and(Encoding::is_gcr);
+        a.opts.cell_ns = Some(if gcr { 1e6 / r } else { 1e6 / (2.0 * r) });
+    }
     if sub == Sub::Decode && a.out.is_none() {
         return Err("floppy decode needs -o OUT".into());
     }
-    if sub != Sub::Decode && (a.out.is_some() || a.map.is_some() || a.force) {
-        return Err("-o, --map and --force are for floppy decode".into());
+    if sub != Sub::Decode
+        && (a.out.is_some() || a.map.is_some() || a.force || a.container.is_some())
+    {
+        return Err("-o, --map, --force and --container are for floppy decode".into());
     }
     Ok(Some(a))
 }
@@ -262,6 +310,11 @@ pub struct Written {
     pub image: String,
     pub map: String,
     pub bytes: u64,
+    /// raw, d64 or dc42.
+    pub container: Container,
+    /// D64: error bytes appended.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub error_info: bool,
 }
 
 /// The outcome of a command, for the desktop app.
@@ -304,11 +357,15 @@ fn create(path: &Path, force: bool) -> Result<std::fs::File, String> {
     })
 }
 
-/// The mapfile text of a decoded image.
+/// The mapfile text of a decoded image (written raw).
 pub fn mapfile_text(d: &Decoded, input: &Path) -> Option<String> {
     let img = d.image.as_ref()?;
-    let blocks: Vec<Block> = img
-        .map
+    mapfile_text_for(d, &img.map, input)
+}
+
+/// The mapfile text of a file laid out as `map` says.
+pub fn mapfile_text_for(d: &Decoded, map: &[MapRange], input: &Path) -> Option<String> {
+    let blocks: Vec<Block> = map
         .iter()
         .map(|m| Block {
             pos: m.pos,
@@ -383,10 +440,19 @@ pub fn floppy(
         let img = decoded.image.as_ref().ok_or_else(|| {
             "no sectors were found, so the disk geometry is unknown; nothing written (pass --format or --geometry to write an image anyway)".to_string()
         })?;
-        let text =
-            mapfile_text(&decoded, &a.input).ok_or("internal error: the map is not contiguous")?;
+        let kind = a.container.unwrap_or_else(|| {
+            Container::from_extension(out.extension().and_then(|e| e.to_str()).unwrap_or(""))
+        });
+        let encoding = decoded
+            .layout
+            .as_ref()
+            .map_or(Encoding::IbmMfm, |l| l.encoding);
+        let name = out.file_stem().and_then(|s| s.to_str()).unwrap_or("floppy");
+        let file = container::write(img, encoding, kind, a.error_info, name).map_err(|e| e.0)?;
+        let text = mapfile_text_for(&decoded, &file.map, &a.input)
+            .ok_or("internal error: the map is not contiguous")?;
         let mut f = create(out, a.force)?;
-        f.write_all(&img.data)
+        f.write_all(&file.bytes)
             .and_then(|()| f.sync_all())
             .map_err(|e| format!("{}: {e}", out.display()))?;
         let mut m = create(map, a.force)?;
@@ -396,7 +462,9 @@ pub fn floppy(
         written = Some(Written {
             image: out.display().to_string(),
             map: map.display().to_string(),
-            bytes: img.data.len() as u64,
+            bytes: file.bytes.len() as u64,
+            container: kind,
+            error_info: file.error_info,
         });
     }
     Ok(Outcome { decoded, written })
@@ -433,30 +501,30 @@ fn slots(d: &Decoded) -> Vec<SlotOut> {
         return Vec::new();
     };
     let g = img.geometry;
-    let spt = usize::from(g.sectors);
-    let heads = usize::from(g.heads);
-    img.slots
-        .iter()
-        .enumerate()
-        .map(|(i, &status)| {
-            let (c, h, s) = (i / spt / heads, (i / spt) % heads, i % spt);
+    let mut out = Vec::with_capacity(img.slots.len());
+    for (c, h, base, n) in g.track_list() {
+        for s in 0..n {
+            let Some(&status) = img.slots.get(base + s) else {
+                continue;
+            };
             let id = u16::from(g.first_sector) + s as u16;
             let found = d.disk.sectors.iter().find(|x| {
-                usize::from(x.cyl) == c
-                    && usize::from(x.phys_head) == h
+                u16::from(x.cyl) == c
+                    && x.phys_head == h
                     && u16::from(x.sector) == id
                     && x.status == status
             });
-            SlotOut {
-                cyl: c as u16,
-                head: h as u8,
+            out.push(SlotOut {
+                cyl: c,
+                head: h,
                 sector: id,
                 status,
                 weak_bits: found.map(|x| x.weak_bits).filter(|&w| w > 0),
                 rev: found.and_then(|x| x.rev),
-            }
-        })
-        .collect()
+            });
+        }
+    }
+    out
 }
 
 fn status_char(s: SectorStatus) -> char {
@@ -495,7 +563,7 @@ fn summary_text(a: &FloppyArgs, o: &Outcome, r: &DiskReport) -> String {
                 l.encoding.name(),
                 g.cyls,
                 g.heads,
-                g.sectors,
+                g.sectors_text(),
                 g.size,
                 g.first_sector
             );
@@ -540,7 +608,13 @@ fn summary_text(a: &FloppyArgs, o: &Outcome, r: &DiskReport) -> String {
         let _ = writeln!(t, "{:<12}cancelled: not every track was decoded", "Note:");
     }
     if let Some(w) = &o.written {
-        let _ = writeln!(t, "{:<12}{} ({} bytes)", "Image:", w.image, w.bytes);
+        let what = match w.container {
+            Container::Raw => "raw".to_string(),
+            Container::D64 if w.error_info => "D64 with error bytes".to_string(),
+            Container::D64 => "D64".to_string(),
+            Container::Dc42 => "DiskCopy 4.2".to_string(),
+        };
+        let _ = writeln!(t, "{:<12}{} ({what}, {} bytes)", "Image:", w.image, w.bytes);
         let _ = writeln!(t, "{:<12}{}", "Mapfile:", w.map);
     }
     t
@@ -580,10 +654,8 @@ fn map_text(d: &Decoded) -> String {
     let Some(img) = &d.image else {
         return "No layout: no sectors were found.\n".into();
     };
-    let g = img.geometry;
-    let spt = usize::from(g.sectors);
-    for (k, row) in img.slots.chunks(spt).enumerate() {
-        let (c, h) = (k / usize::from(g.heads), k % usize::from(g.heads));
+    for (c, h, base, n) in img.geometry.track_list() {
+        let row = img.slots.get(base..base + n).unwrap_or(&[]);
         let line: String = row.iter().map(|&s| status_char(s)).collect();
         let _ = writeln!(t, "{c:>3}.{h}  {line}");
     }
@@ -676,6 +748,97 @@ mod tests {
         assert!(parse(&words("info d.scp --rate 0")).is_err());
         assert!(parse(&words("frob")).is_err());
         assert!(parse(&words("")).unwrap().is_none());
+        let a = parse(&words("info d.scp --format auto")).unwrap().unwrap();
+        assert!(a.opts.geometry.is_none() && a.opts.encoding.is_none());
+        let a = parse(&words("info d.scp --encoding c64 --rate 250"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(a.opts.cell_ns, Some(4000.0));
+        let a = parse(&words(
+            "decode d.scp -o x --container dc42 --error-info never",
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(a.container, Some(Container::Dc42));
+        assert_eq!(a.error_info, ErrorInfo::Never);
+        assert!(parse(&words("decode d.scp -o x --container zip")).is_err());
+        assert!(parse(&words("info d.scp --container raw")).is_err());
+    }
+
+    #[test]
+    fn c64_g64_to_d64() {
+        use drivesalvage_flux::c64;
+        let dir = std::env::temp_dir().join(format!("ds-floppy-d64-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let geo = known("c64-1541").unwrap().geometry;
+        let data = Rng(9).bytes(geo.bytes() as usize);
+        let tracks: Vec<(u8, Vec<u8>, u8)> = (1..=35u8)
+            .map(|t| {
+                let base = geo.track_base(u16::from(t - 1), 0);
+                let secs: Vec<SynthSector> = (0..geo.sectors_on(u16::from(t - 1)))
+                    .map(|s| {
+                        let k = base + usize::from(s);
+                        SynthSector {
+                            cyl: t - 1,
+                            sector: s,
+                            size_code: 1,
+                            data: data[k * 256..(k + 1) * 256].to_vec(),
+                            bad_crc: (t, s) == (18, 1),
+                            ..Default::default()
+                        }
+                    })
+                    .collect();
+                let ct = synth::c64_track(&secs, [0x30, 0x30], synth::c64_cells_per_rev(t));
+                ((t - 1) * 2, ct.cells, c64::zone(t))
+            })
+            .collect();
+        let g = dir.join("disk.g64");
+        std::fs::write(&g, synth::write_g64(&tracks)).unwrap();
+        let out = dir.join("disk.d64");
+        let d = run_with(
+            &words(&format!(
+                "decode {} -o {} --json",
+                g.display(),
+                out.display()
+            )),
+            &|| false,
+            &mut Vec::new(),
+        );
+        assert_eq!(d.code, 0, "{}", d.err);
+        let v: serde_json::Value = serde_json::from_str(&d.out).unwrap();
+        assert_eq!(v["written"]["container"], "d64");
+        assert_eq!(v["written"]["error_info"], true);
+        assert_eq!(v["report"]["totals"]["bad"], 1);
+        let img = std::fs::read(&out).unwrap();
+        assert_eq!(img.len(), 175_531);
+        let bad = geo.track_base(17, 0) + 1;
+        assert_eq!(img[174_848 + bad], 5);
+        assert_eq!(img[..bad * 256], data[..bad * 256]);
+        let map = Mapfile::load(&default_map(&out)).unwrap();
+        let total: u64 = map.blocks.iter().map(|b| b.size).sum();
+        assert_eq!(total, 175_531);
+        // The map view draws zoned tracks.
+        let m = run_with(
+            &words(&format!("map {}", g.display())),
+            &|| false,
+            &mut Vec::new(),
+        );
+        assert!(m.out.contains(" 17.0  +-+++++++++++++++++\n"), "{}", m.out);
+        assert!(m.out.contains(" 34.0  +++++++++++++++++\n"), "{}", m.out);
+        // A D64 cannot hold a PC disk, nor DiskCopy a 1541 disk.
+        let d = run_with(
+            &words(&format!(
+                "decode {} -o {} --container dc42",
+                g.display(),
+                dir.join("x.img").display()
+            )),
+            &|| false,
+            &mut Vec::new(),
+        );
+        assert_eq!(d.code, 1);
+        assert!(d.err.contains("DiskCopy"), "{}", d.err);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A 720K disk as SCP, one bad sector.

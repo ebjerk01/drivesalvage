@@ -587,6 +587,9 @@ fn disc_library_retry_map_and_service() {
     with_service();
     assert!(s.get_service_on());
     assert!(s.get_service_batch());
+    // The console's chip agrees with its line (here the retry batch's
+    // result; while idle, the service's batch: src/library.rs tests).
+    assert_ne!(s.get_word(), "IDLE");
     assert_eq!(s.get_service_drives().row_count(), 2);
     assert!(!s.get_can_service_start(), "{}", s.get_service_start_hint());
     tab_to(&ui, "Pause intake");

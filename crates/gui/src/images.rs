@@ -28,6 +28,9 @@ pub enum ImageJob {
         map: Option<PathBuf>,
         out: PathBuf,
         include_damaged: bool,
+        /// How to read a backup's image (`disc extract --session-start`,
+        /// `--raw --first-lba`); `None` for an image opened here.
+        view: Option<(Option<i64>, Option<i64>)>,
     },
     Convert {
         input: PathBuf,
@@ -390,6 +393,7 @@ impl Images {
                     map: o.map.clone(),
                     out: free_name(exists, &|n| dir.join(format!("{stem}-{base}{}", suffix(n)))),
                     include_damaged: all,
+                    view: None,
                 }
             }
             "convert" => {

@@ -469,6 +469,33 @@ fn unscanned_bands(svg: &str) -> Vec<(f64, f64)> {
 }
 
 #[test]
+fn zone_counts_match_zone_edges_when_zones_do_not_divide_the_disc() {
+    // 2000 sectors in 7 zones (285.7 each). Seen on a real DVD: 790864
+    // sectors in 50 zones put one sector of zone 1 into zone 0, and the last
+    // zone then showed one sector as not scanned on a clean scan.
+    let dir = TempDir::new("quality-zones");
+    let (mut t, now) = dvd(&dir);
+    let a = args(&["--zones", "7", "--range", "1000..2000"]);
+    let q = scan(&mut t, &a, Some(65_536), &never, &mut Shared(now)).unwrap();
+    let (mut t, now) = dvd(&dir);
+    let b = args(&["--zones", "7", "--range", "0..999"]);
+    let r = scan(&mut t, &b, Some(65_536), &never, &mut Shared(now)).unwrap();
+    for q in [&q, &r] {
+        assert_eq!(q.zones.len(), 7);
+        for (i, z) in q.zones.iter().enumerate() {
+            assert_eq!(z.sectors, z.planned_sectors, "zone {i}: {z:?}");
+            assert_eq!(
+                z.sectors,
+                (z.end_lba - z.first_lba) as u64,
+                "zone {i}: {z:?}"
+            );
+            assert_eq!(z.not_scanned(), 0, "zone {i}");
+        }
+        assert!(!svg::render(q, "clean").contains("Not scanned"));
+    }
+}
+
+#[test]
 fn the_graph_shows_unscanned_ranges() {
     // A clean scan: every planned sector read, no hatch and no legend entry.
     let a = args(&["--range", "0..100", "--zones", "10"]);

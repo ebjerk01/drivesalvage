@@ -169,6 +169,12 @@ component RipButtons {
             hint: AudioState.can-start ? "Rip every audio track (Ctrl+Return)" : AudioState.start-hint;
             clicked => { AudioState.start(); }
         }
+        if !AudioState.busy: Button {
+            text: AudioState.verifying ? "Verifying…" : "Verify a rip…";
+            enabled: !AudioState.verifying;
+            hint: "Recompute the checksums of a finished rip's files and compare them with its report (NAME.json)";
+            clicked => { AudioState.verify-earlier(); }
+        }
         if AudioState.busy: Button {
             text: AudioState.phase == PagePhase.stopping ? "Stopping…" : "Stop rip";
             kind: ButtonKind.danger;
@@ -204,6 +210,7 @@ component JobPanel inherits Panel {
         VerticalLayout { alignment: start; Badge { text: AudioState.word; tone: AudioState.word-tone; } }
     }
     if AudioState.busy: ProgressBar { progress: AudioState.fraction; label: "Rip progress"; height: 8px; }
+    if !AudioState.has-result && AudioState.verified != "": Banner { text: AudioState.verified; tone: AudioState.verified-tone; }
     if AudioState.rip-stats.length > 0: StatGrid {
         stats: AudioState.rip-stats;
         columns: root.narrow ? 2 : 4;

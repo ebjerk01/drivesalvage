@@ -22,6 +22,7 @@ use drivesalvage_appcore::library_view::{check_line, CheckSummary};
 use drivesalvage_appcore::service_client::Status;
 use drivesalvage_archive::batch::Outcome;
 use drivesalvage_archive::check::LastCheck;
+use drivesalvage_archive::model::Kind as FileKind;
 use drivesalvage_archive::preset::Preset;
 use drivesalvage_archive::{Entry, State};
 use jiff::Timestamp;
@@ -84,6 +85,16 @@ pub const DUPLICATES: [(&str, OnDuplicate); 3] = [
     ("Copy", OnDuplicate::Copy),
 ];
 
+/// The catalogue's kind filter, as in the GTK app.
+pub const KINDS: [(&str, Option<FileKind>); 6] = [
+    ("All files", None),
+    ("Photos", Some(FileKind::Photo)),
+    ("Videos", Some(FileKind::Video)),
+    ("Audio", Some(FileKind::Audio)),
+    ("Documents", Some(FileKind::Document)),
+    ("Other files", Some(FileKind::Other)),
+];
+
 /// A batch outcome's tone and badge word.
 pub fn outcome_look(o: Outcome) -> (Tone, &'static str) {
     match o {
@@ -124,7 +135,11 @@ pub struct Library {
     pub data: Option<LibraryData>,
     // The catalogue.
     pub query: String,
+    /// The kind filter: a position in [`KINDS`].
+    pub kind: usize,
     shown: Vec<usize>,
+    /// Per shown disc: how many of its files match, and the first names.
+    matches: Vec<(usize, Vec<String>)>,
     selected: Option<usize>,
     // The reports.
     report_sel: Option<usize>,
@@ -261,7 +276,60 @@ impl Library {
     }
 
     fn filter(&mut self) {
-        self.shown = drivesalvage_appcore::library_view::search(self.entries(), &self.query);
+        let words: Vec<String> = self.query.split_whitespace().map(str::to_owned).collect();
+        let kind = KINDS.get(self.kind).and_then(|k| k.1);
+        if words.is_empty() && kind.is_none() {
+            let n = self.entries().len();
+            self.shown = (0..n).collect();
+            self.matches = vec![(0, Vec::new()); n];
+            return;
+        }
+        let entries = self.entries();
+        // As the GTK app: the archive's search (every word in the disc or
+        // its file names; with a kind, discs with such files).
+        let mut v: Vec<(usize, (usize, Vec<String>))> =
+            drivesalvage_archive::search::search(entries, &words, kind)
+                .iter()
+                .filter_map(|h| {
+                    let i = entries.iter().position(|e| e.record.id == h.id)?;
+                    let m = if !h.whole_disc || kind.is_some() {
+                        (
+                            h.files.len(),
+                            h.files
+                                .iter()
+                                .take(4)
+                                .map(|f| f.path.rsplit('/').next().unwrap_or(&f.path).to_owned())
+                                .collect(),
+                        )
+                    } else {
+                        (0, Vec::new())
+                    };
+                    Some((i, m))
+                })
+                .collect();
+        v.sort_by_key(|x| x.0);
+        v.dedup_by_key(|x| x.0);
+        self.shown = v.iter().map(|x| x.0).collect();
+        self.matches = v.into_iter().map(|x| x.1).collect();
+    }
+
+    /// Show only discs with files of kind `i` (a position in [`KINDS`]).
+    pub fn set_kind(&mut self, i: usize) {
+        if i < KINDS.len() && i != self.kind {
+            self.kind = i;
+            self.filter();
+            self.selected = (!self.shown.is_empty()).then_some(0);
+        }
+    }
+
+    /// The disc of catalogue row `i`.
+    pub fn entry_at(&self, i: usize) -> Option<&Entry> {
+        self.entries().get(*self.shown.get(i)?)
+    }
+
+    /// Every disc of the library.
+    pub fn all_entries(&self) -> &[Entry] {
+        self.entries()
     }
 
     pub fn set_query(&mut self, q: &str) {
@@ -312,12 +380,22 @@ impl Library {
         } else {
             (word.to_owned(), tone)
         };
+        let sub = match self.matches.get(i) {
+            Some((n, names)) if *n > 0 => format!(
+                "{} matching file{}: {}{}",
+                n,
+                if *n == 1 { "" } else { "s" },
+                names.join(", "),
+                if *n > names.len() { ", …" } else { "" }
+            ),
+            _ => disc_line(e),
+        };
         Some((
             e.record
                 .title
                 .clone()
                 .unwrap_or_else(|| e.record.label.clone()),
-            disc_line(e),
+            sub,
             e.record.archived.chars().take(10).collect(),
             if c.problem { Tone::Bad } else { tone },
             badge,
@@ -552,6 +630,32 @@ impl Library {
         }
         let mut o = self.start()?;
         o.retry = true;
+        self.retry = true;
+        Some(o)
+    }
+
+    /// Why the selected disc cannot be read again now, or `None`.
+    pub fn read_again_blocker(&self) -> Option<String> {
+        if let Some(b) = self.blocker() {
+            return Some(b);
+        }
+        match self.entry() {
+            Some(e) if e.record.state.needs_pass() => None,
+            Some(_) => Some("This disc does not need another pass".into()),
+            None => Some("Select a disc".into()),
+        }
+    }
+
+    /// Read the selected disc again where it failed (Read again): a retry
+    /// batch of that disc only; other discs are ejected unread.
+    pub fn start_read_again(&mut self) -> Option<BatchOptions> {
+        if self.read_again_blocker().is_some() {
+            return None;
+        }
+        let id = self.entry()?.record.id.clone();
+        let mut o = self.start()?;
+        o.retry = true;
+        o.only_disc = Some(id);
         self.retry = true;
         Some(o)
     }
@@ -956,6 +1060,10 @@ impl Library {
 
     pub fn word(&self) -> (&'static str, Tone) {
         match self.phase {
+            // The chip says what the line below it says.
+            Phase::Idle if self.service.as_ref().is_some_and(|s| s.batch.is_some()) => {
+                ("SERVICE", Tone::Accent)
+            }
             Phase::Idle => ("IDLE", Tone::Unknown),
             Phase::Running => ("RUNNING", Tone::Accent),
             Phase::Stopping => ("STOPPING", Tone::Warn),
@@ -1150,6 +1258,12 @@ mod tests {
             "no service"
         );
         l.service = Some(demo_service());
+        // While idle, the console's chip agrees with its line: the service
+        // runs a batch.
+        let was = std::mem::replace(&mut l.phase, Phase::Idle);
+        assert_eq!(l.word().0, "SERVICE");
+        assert!(l.headline().0.contains("background service"));
+        l.phase = was;
         assert!(
             l.service_ctl(ServiceCtl::Intake(false)).is_none(),
             "already on"

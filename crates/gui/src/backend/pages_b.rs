@@ -18,7 +18,7 @@ use drivesalvage_appcore::disks::{Disk, Level};
 use drivesalvage_appcore::images::Opened;
 use drivesalvage_appcore::rescue::{self, Outcome, Preflight};
 use drivesalvage_appcore::salvage::{self, Salvaged};
-use drivesalvage_appcore::sources::{Detected, PoolView, Source};
+use drivesalvage_appcore::sources::{Detected, PoolView, Source, VolumeCopied, ZfsTarget};
 
 use crate::images::{ImageDone, ImageJob};
 use crate::map::{Cell, SectorMap};
@@ -80,6 +80,15 @@ pub trait PagesB: Send + Sync {
         stop: &AtomicBool,
         ev: &mut dyn FnMut(JobEvent),
     ) -> Result<Copied, String>;
+    /// Copy a ZFS volume (zvol) out as a disk image into a new or empty
+    /// folder (a logged job).
+    fn files_copy_volume(
+        &self,
+        t: &ZfsTarget,
+        out: &Path,
+        stop: &AtomicBool,
+        ev: &mut dyn FnMut(JobEvent),
+    ) -> Result<VolumeCopied, String>;
     /// A PNG preview of the photo at tree node `node` (intact photos of a
     /// disk image only).
     fn files_preview(

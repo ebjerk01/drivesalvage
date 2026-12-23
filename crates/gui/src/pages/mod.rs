@@ -13,12 +13,15 @@
 #![forbid(unsafe_code)]
 
 pub mod audio;
+pub mod backup_x;
 pub mod drives;
 pub mod library;
+pub mod library_x;
 // Wave B: Disk rescue, Files, Images, Salvage, Diagnose.
 pub mod diagnose;
 pub mod files;
 pub mod images;
+pub mod jobs;
 pub mod kit_b;
 pub mod rescue;
 pub mod salvage;
@@ -33,6 +36,7 @@ pub mod create;
 pub mod ecc;
 pub mod fbackup;
 pub mod settings;
+pub mod shots_5;
 pub mod shots_c;
 pub mod shots_p;
 pub mod tape;
@@ -118,6 +122,8 @@ pub struct Pages {
     pub settings: settings::View,
     pub about: about::View,
     pub fbackup: fbackup::View,
+    pub backup_x: backup_x::View,
+    pub library_x: library_x::View,
     timer: slint::Timer,
 }
 
@@ -161,6 +167,7 @@ pub(crate) fn list_row(
         badge: ss(badge),
         badge_tone: tone(badge_tone),
         active,
+        thumb: slint::Image::default(),
     }
 }
 
@@ -209,6 +216,8 @@ pub fn install(app: &std::rc::Rc<App>, ui: &crate::ui::AppWindow) {
     settings::install(app, ui);
     about::install(app, ui);
     fbackup::install(app, ui);
+    backup_x::install(app, ui);
+    library_x::install(app, ui);
     if app.opts.probe {
         let weak = std::rc::Rc::downgrade(app);
         app.pages.timer.start(
@@ -258,6 +267,7 @@ fn tick(app: &App) {
         "worklog" => worklog::tick(app),
         "library" => library::tick(app),
         "vdrives" => vdrives::tick(app),
+        "tape" => tape::tick(app),
         _ => {}
     }
 }
@@ -366,7 +376,15 @@ pub fn dialog_answer(app: &App, id: u32, confirmed: bool) {
         100..=109 => about::answer(app, id),
         110..=119 => fbackup::answer(app, id),
         120..=129 => library::answer(app, id),
+        130..=139 => backup_x::answer(app, id),
         _ => {}
+    }
+}
+
+/// The third answer of a page's question (`App::show_dialog3`).
+pub fn dialog_alt(app: &App, id: u32) {
+    if let 130..=139 = id {
+        backup_x::answer_alt(app, id)
     }
 }
 

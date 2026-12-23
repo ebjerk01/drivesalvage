@@ -674,7 +674,7 @@ pub fn service(app: &App) {
     );
 }
 
-fn read_report(app: &App, i: usize) {
+pub(crate) fn read_report(app: &App, i: usize) {
     let (id, root) = {
         let mut st = app.pages.library.state.borrow_mut();
         let Some(id) = st.select_report(i) else {
@@ -708,7 +708,7 @@ pub fn start(app: &App) {
     run_batch(app, o);
 }
 
-fn run_batch(app: &App, o: drivesalvage_appcore::library::BatchOptions) {
+pub(crate) fn run_batch(app: &App, o: drivesalvage_appcore::library::BatchOptions) {
     app.pages.library.map.reset();
     let stop = Arc::new(AtomicBool::new(false));
     *app.pages.library.stop.borrow_mut() = Some(stop.clone());
@@ -750,6 +750,7 @@ fn run_batch(app: &App, o: drivesalvage_appcore::library::BatchOptions) {
             mail.post(move |app| {
                 app.pages.library.stop.borrow_mut().take();
                 app.pages.library.state.borrow_mut().finish(r);
+                app.pages.library_x.show_report.set(true);
                 load(app);
             });
         });
@@ -858,7 +859,9 @@ fn render_lists(app: &App) {
     let t = now();
     let rows = rows_in(v.entries_win.get(), st.shown(), |i| {
         let (title, sub, meta, tn, badge, bt) = st.row(i, t)?;
-        Some(list_row(i, &title, &sub, &meta, tn, &badge, bt, false))
+        let mut r = list_row(i, &title, &sub, &meta, tn, &badge, bt, false);
+        r.thumb = super::library_x::row_thumb(app, st.entry_at(i));
+        Some(r)
     });
     let q = st.queue();
     let queue = rows_in(v.queue_win.get(), q.len(), |i| {
@@ -1146,4 +1149,5 @@ pub fn render(app: &App) {
     drop(st);
     render_lists(app);
     render_map(app);
+    super::library_x::render(app);
 }

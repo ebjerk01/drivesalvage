@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Synthetic disks: the fixture generator of the tests.
 //!
-//! Sector data to MFM/FM/Amiga cells ([`ibm_track`], [`amiga_track`]),
+//! Sector data to MFM/FM/Amiga/GCR cells ([`ibm_track`], [`amiga_track`],
+//! [`apple2_track`], [`apple2_13_track`], [`mac_track`], [`c64_track`]),
 //! cells to flux with drive speed error, slow speed drift, timing jitter
 //! and weak (random on every revolution) areas ([`cells_to_flux`]), and
 //! writers for every input format: [`write_scp`], [`write_kryoflux`],
-//! [`write_hfe`], [`write_imd`], [`write_td0`]. These are deliberately
+//! [`write_hfe`], [`write_g64`], [`write_imd`], [`write_td0`]. These are deliberately
 //! simple (no copy-protection tricks); they exist so that
 //! `decode(encode(x)) == x` and the damage cases can be tested without
 //! third-party images.
 //!
 //! Provenance: original code, the inverse of the readers and decoders (and
 //! the same documents: ECMA-70/125, ECMA-59, the Amiga Hardware Reference
-//! Manual, the SCP 2.5, KryoFlux stream rev. 1.1 and HFE documents, the
-//! IMD and Teledisk notes). Pseudo-random numbers: SplitMix64 (Steele,
+//! Manual, *Beneath Apple DOS*, the D64/G64 notes, the Macintosh GCR
+//! sources named in `mac`, the SCP 2.5, KryoFlux stream rev. 1.1 and HFE
+//! documents, the IMD and Teledisk notes). Pseudo-random numbers: SplitMix64 (Steele,
 //! Lea, Flood, OOPSLA 2014).
 
 use std::ops::Range;
@@ -116,6 +118,8 @@ pub struct SynthSector {
     /// Compute the data CRC over these bytes instead of `data` (a sector
     /// read with bit errors).
     pub crc_of: Option<Vec<u8>>,
+    /// Tag bytes (Macintosh GCR: 12; missing ones are zero).
+    pub tags: Vec<u8>,
 }
 
 /// Cells per revolution for a data rate and speed.
@@ -331,6 +335,215 @@ pub fn apple2_track(
         cells,
         weak: Vec::new(),
     }
+}
+
+/// Append the cells of disk nibbles (Apple II and Macintosh: 8 cells each,
+/// first bit first).
+fn nibble_cells(cells: &mut Vec<u8>, b: &[u8]) {
+    for &x in b {
+        for k in (0..8).rev() {
+            cells.push((x >> k) & 1);
+        }
+    }
+}
+
+/// Append `n` self-sync bytes (FF and two zero cells).
+fn self_sync(cells: &mut Vec<u8>, n: usize) {
+    for _ in 0..n {
+        nibble_cells(cells, &[0xFF]);
+        cells.extend_from_slice(&[0, 0]);
+    }
+}
+
+/// An Apple II 5-and-3 (DOS 3.2) track: `sectors` are the 256-byte
+/// contents of sectors 0-12 in the order written; sectors in `bad` get a
+/// wrong checksum.
+pub fn apple2_13_track(
+    track: u8,
+    sectors: &[(u8, Vec<u8>)],
+    volume: u8,
+    bad: &[u8],
+    total: usize,
+) -> CellTrack {
+    let mut cells = Vec::with_capacity(total);
+    let table = crate::dos32::write_table();
+    self_sync(&mut cells, 48);
+    for (sec, data) in sectors {
+        let sec = *sec;
+        nibble_cells(&mut cells, &[0xD5, 0xAA, 0xB5]);
+        for v in [volume, track, sec, volume ^ track ^ sec] {
+            nibble_cells(&mut cells, &[(v >> 1) | 0xAA, v | 0xAA]);
+        }
+        nibble_cells(&mut cells, &[0xDE, 0xAA, 0xEB]);
+        self_sync(&mut cells, 6);
+        nibble_cells(&mut cells, &[0xD5, 0xAA, 0xAD]);
+        let mut w = crate::dos32::encode_values(data);
+        if bad.contains(&sec) {
+            w[410] ^= 1;
+        }
+        let nib: Vec<u8> = w.iter().map(|&v| table[usize::from(v & 0x1F)]).collect();
+        nibble_cells(&mut cells, &nib);
+        nibble_cells(&mut cells, &[0xDE, 0xAA, 0xEB]);
+        self_sync(&mut cells, 14);
+    }
+    while cells.len() + 10 <= total {
+        self_sync(&mut cells, 1);
+    }
+    CellTrack {
+        cells,
+        weak: Vec::new(),
+    }
+}
+
+/// A Macintosh GCR track. `sectors` are in the order written (see
+/// [`crate::mac::interleave`]); `cyl` and `head` come from each sector;
+/// `bad_crc`, `bad_id`, `no_data`, `weak` and `crc_of` damage it as for
+/// IBM tracks.
+pub fn mac_track(sectors: &[SynthSector], format: u8, total: usize) -> CellTrack {
+    let mut cells = Vec::with_capacity(total);
+    let mut weak = Vec::new();
+    self_sync(&mut cells, 64);
+    for s in sectors {
+        nibble_cells(&mut cells, &[0xD5, 0xAA, 0x96]);
+        let mut a = crate::mac::address(s.cyl, s.head, s.sector, format);
+        if s.bad_id {
+            a[4] ^= 1;
+        }
+        nibble_cells(&mut cells, &crate::mac::to_nibbles(&a));
+        nibble_cells(&mut cells, &[0xDE, 0xAA, 0xFF]);
+        self_sync(&mut cells, 5);
+        if !s.no_data {
+            nibble_cells(&mut cells, &[0xD5, 0xAA, 0xAD]);
+            nibble_cells(&mut cells, &crate::mac::to_nibbles(&[s.sector]));
+            let field = |d: &[u8]| {
+                let mut f = s.tags.clone();
+                f.resize(crate::mac::TAGS, 0);
+                f.extend_from_slice(d);
+                f.resize(crate::mac::FIELD, 0);
+                f
+            };
+            let mut w = crate::mac::encode(&field(&s.data));
+            if let Some(other) = &s.crc_of {
+                let c = crate::mac::encode(&field(other));
+                let n = w.len();
+                w[n - 4..].copy_from_slice(&c[n - 4..]);
+            }
+            if s.bad_crc {
+                let n = w.len();
+                w[n - 1] ^= 1;
+            }
+            let start = cells.len();
+            nibble_cells(&mut cells, &crate::mac::to_nibbles(&w));
+            if let Some(r) = &s.weak {
+                // Roughly: 4 nibbles carry 3 bytes, after the 12 tags.
+                let at = |b: usize| start + (b + 12) * 4 / 3 * 8;
+                weak.push(at(r.start.min(512))..at(r.end.min(512)));
+            }
+            nibble_cells(&mut cells, &[0xDE, 0xAA, 0xFF]);
+        }
+        self_sync(&mut cells, 12);
+    }
+    while cells.len() + 10 <= total {
+        self_sync(&mut cells, 1);
+    }
+    CellTrack { cells, weak }
+}
+
+/// Cells of one revolution of a Macintosh track at its zone speed.
+pub fn mac_cells_per_rev(cyl: u16) -> usize {
+    let zone = usize::from((cyl / 16).min(4) as u8);
+    (60e9 / crate::mac::ZONE_RPM[zone] / crate::mac::CELL_NS) as usize
+}
+
+/// A Commodore 1541 track. The track number is each sector's `cyl` + 1;
+/// `id` is the disk ID (ID byte 1, ID byte 2); `bad_crc`, `bad_id`,
+/// `no_data`, `weak` and `crc_of` damage a sector as for IBM tracks.
+pub fn c64_track(sectors: &[SynthSector], id: [u8; 2], total: usize) -> CellTrack {
+    let mut cells = Vec::with_capacity(total);
+    let mut weak = Vec::new();
+    let raw = |cells: &mut Vec<u8>, b: u8, n: usize| {
+        for _ in 0..n {
+            nibble_cells(cells, &[b]);
+        }
+    };
+    raw(&mut cells, 0x55, 16);
+    for s in sectors {
+        let track = s.cyl + 1;
+        raw(&mut cells, 0xFF, 5);
+        let mut h = crate::c64::header_block(track, s.sector, id);
+        if s.bad_id {
+            h[1] ^= 0x10;
+        }
+        crate::c64::encode_cells(&h, &mut cells);
+        raw(&mut cells, 0x55, 9);
+        if !s.no_data {
+            raw(&mut cells, 0xFF, 5);
+            let mut b = crate::c64::data_block(&s.data, s.crc_of.as_deref().unwrap_or(&s.data));
+            if s.bad_crc {
+                b[257] ^= 0x40;
+            }
+            let start = cells.len();
+            crate::c64::encode_cells(&b, &mut cells);
+            if let Some(r) = &s.weak {
+                weak.push(start + 10 * (1 + r.start.min(256))..start + 10 * (1 + r.end.min(256)));
+            }
+        }
+        raw(&mut cells, 0x55, 8);
+    }
+    while cells.len() + 8 <= total {
+        raw(&mut cells, 0x55, 1);
+    }
+    CellTrack { cells, weak }
+}
+
+/// Cells of one revolution of a 1541 track (300 rpm) at its zone's rate.
+pub fn c64_cells_per_rev(track: u8) -> usize {
+    (200e6 / crate::c64::zone_cell_ns(crate::c64::zone(track))) as usize
+}
+
+/// A G64 image: `tracks` are (half track index, cells of one revolution,
+/// speed zone).
+pub fn write_g64(tracks: &[(u8, Vec<u8>, u8)]) -> Vec<u8> {
+    let n = 84usize;
+    let packed: Vec<(u8, Vec<u8>, u8)> = tracks
+        .iter()
+        .map(|(h, cells, z)| {
+            let b = cells
+                .chunks(8)
+                .map(|c| {
+                    let mut v = c.iter().fold(0u8, |a, &x| (a << 1) | (x & 1));
+                    v <<= 8 - c.len();
+                    v
+                })
+                .collect();
+            (*h, b, *z)
+        })
+        .collect();
+    let max = packed
+        .iter()
+        .map(|t| t.1.len())
+        .max()
+        .unwrap_or(0)
+        .max(7928);
+    let mut d = Vec::new();
+    d.extend_from_slice(b"GCR-1541");
+    d.push(0);
+    d.push(n as u8);
+    d.extend_from_slice(&(max as u16).to_le_bytes());
+    d.resize(12 + 8 * n, 0);
+    for (h, b, z) in &packed {
+        let h = usize::from(*h);
+        if h >= n {
+            continue;
+        }
+        let off = d.len() as u32;
+        d[12 + 4 * h..16 + 4 * h].copy_from_slice(&off.to_le_bytes());
+        d[12 + 4 * n + 4 * h..16 + 4 * n + 4 * h].copy_from_slice(&u32::from(*z).to_le_bytes());
+        d.extend_from_slice(&(b.len() as u16).to_le_bytes());
+        d.extend_from_slice(b);
+        d.resize(d.len() + (max - b.len()), 0x55);
+    }
+    d
 }
 
 /// Imperfections of a simulated drive.

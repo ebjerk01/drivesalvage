@@ -23,6 +23,13 @@ pub const MAX_SNAPSHOT_FILE: u64 = 64 << 20;
 /// Flag bits reserved for future features (encryption). A reader refuses
 /// any flag it does not know.
 pub const KNOWN_FLAGS: u16 = 0;
+/// Snapshot flag (bit 1): some files of the snapshot carry a hard link
+/// group (`link` in their folder listing). Readers that do not know it
+/// refuse the snapshot instead of restoring the links as separate files
+/// without saying so. Snapshots without hard links keep the flag clear.
+pub const SNAPSHOT_HARDLINKS: u16 = 0x0002;
+/// Flags a reader of this version accepts in a snapshot file.
+pub const SNAPSHOT_KNOWN_FLAGS: u16 = KNOWN_FLAGS | SNAPSHOT_HARDLINKS;
 
 /// A SHA-256 object id.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]

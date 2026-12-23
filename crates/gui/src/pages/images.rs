@@ -32,6 +32,8 @@ pub struct View {
     win: Cell<(usize, usize)>,
     map: MapPane,
     stop: RefCell<Option<Arc<AtomicBool>>>,
+    /// The folder "Show in its folder" showed last (tests).
+    pub shown_folder: RefCell<Option<PathBuf>>,
 }
 
 fn with(app: &Rc<App>, f: fn(&App)) -> impl Fn() + 'static {
@@ -120,6 +122,20 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
     }));
     s.on_salvage(with(app, to_salvage));
     s.on_stop(with(app, ask_stop));
+    s.on_show_image_folder(with(app, |app| {
+        let d = app
+            .pages
+            .images
+            .state
+            .borrow()
+            .image
+            .as_ref()
+            .and_then(|p| p.parent().map(Path::to_path_buf));
+        if let Some(d) = d {
+            *app.pages.images.shown_folder.borrow_mut() = Some(d.clone());
+            open_path(app, &d);
+        }
+    }));
     s.on_open_folder(with(app, |app| {
         let d = {
             let st = app.pages.images.state.borrow();

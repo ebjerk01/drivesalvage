@@ -59,7 +59,7 @@ pub fn write_table() -> [u8; 64] {
     t
 }
 
-fn read_table() -> [u8; 256] {
+pub(crate) fn read_table() -> [u8; 256] {
     let mut r = [0xFFu8; 256];
     for (i, &v) in write_table().iter().enumerate() {
         r[usize::from(v)] = i as u8;

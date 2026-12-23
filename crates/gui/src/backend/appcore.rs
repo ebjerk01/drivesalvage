@@ -204,7 +204,12 @@ impl Feed {
     pub fn finished(&self, f: Finished) -> Result<Outcome, String> {
         let o = f.result?;
         let map = f.map.as_ref().map(convert_map);
+        let extracted = Some(o.folder.join("files")).filter(|p| p.is_dir());
         Ok(Outcome {
+            map_file: o.data_view.as_ref().map(|(_, m)| m.clone()),
+            session_start: o.session_start,
+            raw_first_lba: o.raw_first_lba,
+            extracted,
             failed: o.failed,
             sectors: map.as_ref().map_or(0, |m| m.len()),
             clean: o.clean,

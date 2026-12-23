@@ -28,29 +28,104 @@ use serde::Serialize;
 use crate::pll::{self, PllConfig};
 use crate::track::{BitTrack, Encoding, FluxTrack, RawTrack, TrackSource};
 use crate::vote::{self, RawSector, Sector, SectorStatus};
-use crate::{amiga, apple2, fm, mfm, Error};
+use crate::{amiga, apple2, c64, dos32, fm, mac, mfm, Error};
 
 /// Largest sector image we build (8" DSDD and ED disks are under 4 MiB).
 pub const MAX_IMAGE: u64 = 64 << 20;
+
+/// How the number of sectors varies across the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Zones {
+    /// Every track has `sectors` sectors.
+    #[default]
+    Uniform,
+    /// Commodore 1541: 21, 19, 18 and 17 sectors (tracks 1-17, 18-24,
+    /// 25-30, 31-40; cylinder 0 is track 1).
+    Commodore,
+    /// Macintosh 3.5": 12 to 8 sectors in zones of 16 cylinders.
+    Mac,
+}
+
+impl Zones {
+    fn is_uniform(&self) -> bool {
+        *self == Zones::Uniform
+    }
+}
 
 /// Disk geometry of a sector image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Geometry {
     pub cyls: u16,
     pub heads: u8,
+    /// Sectors per track (the most, on a zoned disk).
     pub sectors: u8,
     /// Bytes per sector.
     pub size: u32,
     /// The ID of the first sector of a track (1 for IBM, 0 for Amiga).
     pub first_sector: u8,
+    /// Sectors per track by zone (Commodore and Macintosh GCR).
+    #[serde(skip_serializing_if = "Zones::is_uniform")]
+    pub zones: Zones,
 }
 
 impl Geometry {
+    /// Sectors on each track of a cylinder.
+    pub fn sectors_on(&self, cyl: u16) -> u8 {
+        let z = match self.zones {
+            Zones::Uniform => self.sectors,
+            Zones::Commodore => c64::sectors_on(u8::try_from(cyl + 1).unwrap_or(u8::MAX)),
+            Zones::Mac => mac::sectors_on(cyl),
+        };
+        z.min(self.sectors)
+    }
+
+    /// The slot (sector index in the image) of the first sector of a track.
+    pub fn track_base(&self, cyl: u16, head: u8) -> usize {
+        let heads = usize::from(self.heads);
+        match self.zones {
+            Zones::Uniform => {
+                (usize::from(cyl) * heads + usize::from(head)) * usize::from(self.sectors)
+            }
+            _ => {
+                (0..cyl)
+                    .map(|c| usize::from(self.sectors_on(c)) * heads)
+                    .sum::<usize>()
+                    + usize::from(head) * usize::from(self.sectors_on(cyl))
+            }
+        }
+    }
+
+    /// Sector slots in the image.
+    pub fn slots(&self) -> usize {
+        self.track_base(self.cyls, 0)
+    }
+
+    /// Every track in image order: (cylinder, head, first slot, sectors).
+    pub fn track_list(&self) -> Vec<(u16, u8, usize, usize)> {
+        let mut v = Vec::new();
+        for c in 0..self.cyls {
+            for h in 0..self.heads {
+                v.push((c, h, self.track_base(c, h), usize::from(self.sectors_on(c))));
+            }
+        }
+        v
+    }
+
+    /// Sectors per track, for people: "18", or "21-17 (zoned)".
+    pub fn sectors_text(&self) -> String {
+        if self.zones.is_uniform() {
+            return self.sectors.to_string();
+        }
+        let min = (0..self.cyls)
+            .map(|c| self.sectors_on(c))
+            .min()
+            .unwrap_or(0);
+        format!("{}-{min} (zoned)", self.sectors)
+    }
+
     pub fn bytes(&self) -> u64 {
-        u64::from(self.cyls)
-            * u64::from(self.heads)
-            * u64::from(self.sectors)
-            * u64::from(self.size)
+        self.slots() as u64 * u64::from(self.size)
     }
 
     /// `C/H/S/SIZE[/FIRST]` (or with `x`): `80/2/18/512`.
@@ -67,6 +142,7 @@ impl Geometry {
             sectors: u8::try_from(sec).ok().filter(|&s| s >= 1)?,
             size: Some(size).filter(|s| s.is_power_of_two() && (128..=16384).contains(s))?,
             first_sector: u8::try_from(first).ok()?,
+            zones: Zones::Uniform,
         };
         (u32::from(g.first_sector) + u32::from(g.sectors) <= 256).then_some(g)
     }
@@ -92,6 +168,18 @@ const fn g(cyls: u16, heads: u8, sectors: u8, size: u32, first_sector: u8) -> Ge
         sectors,
         size,
         first_sector,
+        zones: Zones::Uniform,
+    }
+}
+
+const fn gz(cyls: u16, heads: u8, sectors: u8, size: u32, zones: Zones) -> Geometry {
+    Geometry {
+        cyls,
+        heads,
+        sectors,
+        size,
+        first_sector: 0,
+        zones,
     }
 }
 
@@ -204,6 +292,36 @@ pub const KNOWN: &[Known] = &[
         name: "Apple II ProDOS 140K (.po)",
         encoding: Encoding::Apple2Gcr,
         geometry: g(35, 1, 16, 256, 0),
+    },
+    Known {
+        key: "apple2-dos32",
+        name: "Apple II DOS 3.2 116K, 13 sectors (.d13)",
+        encoding: Encoding::Apple2Gcr13,
+        geometry: g(35, 1, 13, 256, 0),
+    },
+    Known {
+        key: "c64-1541",
+        name: "Commodore 1541 170K, 35 tracks (.d64)",
+        encoding: Encoding::C64Gcr,
+        geometry: gz(35, 1, 21, 256, Zones::Commodore),
+    },
+    Known {
+        key: "c64-1541-40",
+        name: "Commodore 1541 192K, 40 tracks (.d64)",
+        encoding: Encoding::C64Gcr,
+        geometry: gz(40, 1, 21, 256, Zones::Commodore),
+    },
+    Known {
+        key: "mac-400",
+        name: "Macintosh 400K GCR (single sided)",
+        encoding: Encoding::MacGcr,
+        geometry: gz(80, 1, 12, 512, Zones::Mac),
+    },
+    Known {
+        key: "mac-800",
+        name: "Macintosh / Apple IIgs 800K GCR (double sided)",
+        encoding: Encoding::MacGcr,
+        geometry: gz(80, 2, 12, 512, Zones::Mac),
     },
     Known {
         key: "ibm-3740",
@@ -368,6 +486,9 @@ fn scan(e: Encoding, t: &BitTrack) -> Vec<RawSector> {
         Encoding::IbmFm => fm::scan(t),
         Encoding::AmigaMfm => amiga::scan(t),
         Encoding::Apple2Gcr => apple2::scan(t),
+        Encoding::Apple2Gcr13 => dos32::scan(t),
+        Encoding::MacGcr => mac::scan(t),
+        Encoding::C64Gcr => c64::scan(t),
     }
 }
 
@@ -580,6 +701,10 @@ pub fn decode_source(
 pub struct Image {
     pub geometry: Geometry,
     pub data: Vec<u8>,
+    /// Tag bytes of every slot (`tag_size` each; Macintosh GCR: 12), in
+    /// image order; empty for formats without tags.
+    pub tags: Vec<u8>,
+    pub tag_size: usize,
     /// Good, bad and untried byte ranges covering the whole image, merged.
     pub map: Vec<MapRange>,
     /// Status of every sector slot in image order.
@@ -596,7 +721,7 @@ pub enum MapStatus {
 }
 
 impl MapStatus {
-    fn of(s: SectorStatus) -> MapStatus {
+    pub fn of(s: SectorStatus) -> MapStatus {
         match s {
             SectorStatus::Good | SectorStatus::Voted => MapStatus::Good,
             SectorStatus::Untried => MapStatus::Untried,
@@ -634,6 +759,28 @@ fn mode<T: Ord + Copy>(it: impl Iterator<Item = T>) -> Option<T> {
 pub fn infer_layout(d: &DiskDecode) -> Option<Layout> {
     let enc = mode(d.sectors.iter().map(|s| s.encoding))?;
     let ss: Vec<&Sector> = d.sectors.iter().filter(|s| s.encoding == enc).collect();
+    // Zoned formats have one layout per side count or track count.
+    let zoned = match enc {
+        Encoding::C64Gcr => Some(if ss.iter().any(|s| s.cyl >= 35) {
+            "c64-1541-40"
+        } else {
+            "c64-1541"
+        }),
+        Encoding::MacGcr => Some(if ss.iter().any(|s| s.phys_head == 1) {
+            "mac-800"
+        } else {
+            "mac-400"
+        }),
+        _ => None,
+    };
+    if let Some(k) = zoned.and_then(known) {
+        return Some(Layout {
+            name: k.name.to_string(),
+            encoding: enc,
+            geometry: k.geometry,
+            order: SectorOrder::default_for(enc),
+        });
+    }
     let size_code = mode(ss.iter().map(|s| s.size_code))?;
     let mut per_track: BTreeMap<(u8, u8), BTreeSet<u8>> = BTreeMap::new();
     for s in ss.iter().filter(|s| s.size_code == size_code) {
@@ -677,6 +824,7 @@ pub fn infer_layout(d: &DiskDecode) -> Option<Layout> {
         sectors: spt,
         size,
         first_sector: first,
+        zones: Zones::Uniform,
     };
     Some(Layout {
         name: name.unwrap_or_else(|| format!("{} {}x{}x{}x{}", enc.name(), cyls, heads, spt, size)),
@@ -699,22 +847,20 @@ pub fn build_image(
             "a {total}-byte image is out of range (at most {MAX_IMAGE} bytes)"
         )));
     }
-    let spt = usize::from(geo.sectors);
     let size = geo.size as usize;
-    let slots_n = usize::from(geo.cyls) * usize::from(geo.heads) * spt;
+    let slots_n = geo.slots();
+    let tag_n = enc.map_or(0, vote::tag_len);
     let mut data = vec![0u8; total as usize];
+    let mut tags = vec![0u8; slots_n * tag_n];
     let mut slots = vec![SectorStatus::Missing; slots_n];
     let present: BTreeSet<(u8, u8)> = d.source_tracks.iter().copied().collect();
     // Tracks not in the input at all are untried, unless sectors of that
     // cylinder were found on another physical track.
     let found_tracks: BTreeSet<(u8, u8)> = d.sectors.iter().map(|s| (s.cyl, s.phys_head)).collect();
-    for c in 0..geo.cyls {
-        for h in 0..geo.heads {
-            let Ok(c8) = u8::try_from(c) else { continue };
-            if !present.contains(&(c8, h)) && !found_tracks.contains(&(c8, h)) {
-                let base = (usize::from(c) * usize::from(geo.heads) + usize::from(h)) * spt;
-                slots[base..base + spt].fill(SectorStatus::Untried);
-            }
+    for (c, h, base, n) in geo.track_list() {
+        let Ok(c8) = u8::try_from(c) else { continue };
+        if !present.contains(&(c8, h)) && !found_tracks.contains(&(c8, h)) {
+            slots[base..base + n].fill(SectorStatus::Untried);
         }
     }
     let code = geo.size_code();
@@ -726,12 +872,13 @@ pub fn build_image(
         let Some(r) = s.sector.checked_sub(geo.first_sector).map(usize::from) else {
             continue;
         };
-        if r >= spt || u16::from(s.cyl) >= geo.cyls {
+        let cyl = u16::from(s.cyl);
+        let spt = usize::from(geo.sectors_on(cyl));
+        if r >= spt || cyl >= geo.cyls {
             continue;
         }
         let r = order.map(r).min(spt - 1);
-        let slot =
-            (usize::from(s.cyl) * usize::from(geo.heads) + usize::from(s.phys_head)) * spt + r;
+        let slot = geo.track_base(cyl, s.phys_head) + r;
         let better = match taken[slot] {
             None => true,
             Some(j) => s.status < d.sectors[j].status,
@@ -740,6 +887,12 @@ pub fn build_image(
             taken[slot] = Some(i);
             slots[slot] = s.status;
             data[slot * size..(slot + 1) * size].copy_from_slice(&s.data[..size]);
+            if tag_n > 0 {
+                let t = &mut tags[slot * tag_n..(slot + 1) * tag_n];
+                t.fill(0);
+                let k = s.tags.len().min(tag_n);
+                t[..k].copy_from_slice(&s.tags[..k]);
+            }
         }
     }
     // Missing sectors per physical track (of the cylinder its IDs name).
@@ -752,7 +905,8 @@ pub fn build_image(
         )
         .unwrap_or(t.cyl);
         if u16::from(ids_cyl) < geo.cyls && t.head < geo.heads {
-            let base = (usize::from(ids_cyl) * usize::from(geo.heads) + usize::from(t.head)) * spt;
+            let base = geo.track_base(u16::from(ids_cyl), t.head);
+            let spt = usize::from(geo.sectors_on(u16::from(ids_cyl)));
             let mine = (0..spt)
                 .filter(|&r| {
                     taken[base + r].is_some_and(|j| {
@@ -766,23 +920,25 @@ pub fn build_image(
     }
     let mut map: Vec<MapRange> = Vec::new();
     for (i, st) in slots.iter().enumerate() {
-        let status = MapStatus::of(*st);
-        let pos = (i * size) as u64;
-        match map.last_mut() {
-            Some(m) if m.status == status && m.pos + m.size == pos => m.size += size as u64,
-            _ => map.push(MapRange {
-                pos,
-                size: size as u64,
-                status,
-            }),
-        }
+        push_range(&mut map, (i * size) as u64, size as u64, MapStatus::of(*st));
     }
     Ok(Image {
         geometry: *geo,
         data,
+        tags,
+        tag_size: tag_n,
         map,
         slots,
     })
+}
+
+/// Append a range to a map, merging it with the last one when they touch
+/// and agree.
+pub fn push_range(map: &mut Vec<MapRange>, pos: u64, size: u64, status: MapStatus) {
+    match map.last_mut() {
+        Some(m) if m.status == status && m.pos + m.size == pos => m.size += size,
+        _ => map.push(MapRange { pos, size, status }),
+    }
 }
 
 /// Counts over the sector slots of an image.
@@ -889,7 +1045,7 @@ impl Decoded {
             if let Some(o) = opts.order {
                 l.order = o;
             }
-            if l.order == SectorOrder::ProDos && l.name.starts_with("Apple II DOS") {
+            if l.order == SectorOrder::ProDos && l.name.starts_with("Apple II DOS 3.3") {
                 l.name = "Apple II ProDOS 140K (.po)".into();
             }
             l
@@ -926,7 +1082,7 @@ impl Decoded {
                             || s.phys_head >= g.heads
                             || u16::from(s.cyl) >= g.cyls
                             || s.sector < g.first_sector
-                            || usize::from(s.sector - g.first_sector) >= usize::from(g.sectors)
+                            || s.sector - g.first_sector >= g.sectors_on(u16::from(s.cyl))
                     })
                     .count()
             }

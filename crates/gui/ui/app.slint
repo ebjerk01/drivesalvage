@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The app window: sidebar navigation (a drawer in the narrow layout), the
 // current page, toasts and the confirm dialog. Keyboard: Ctrl+1 … Ctrl+9
-// open the first nine pages, Ctrl+Return starts and Ctrl+. cancels the
-// page's job, F5 refreshes, Escape closes the drawer or the dialog, and
-// Tab stays inside an open dialog.
+// open the GTK app's first nine pages, Ctrl+, Settings, Ctrl+O an image,
+// Ctrl+Return starts and Ctrl+. cancels the page's job, F5 refreshes, F10
+// the main menu, Ctrl+? the shortcuts, Ctrl+Q quits; Escape closes the
+// drawer or the dialog, and Tab stays inside an open dialog.
 // Provenance: original design and code.
 
+import { Palette } from "std-widgets.slint";
 import { Theme, Tone, CellState, FocusTrace } from "theme.slint";
 import { DriveView, Stat, LegendItem, TreeRow, LogLine, NavItem } from "data.slint";
 import { AppState, BackupState, GalleryState, JobPhase } from "state.slint";
 import { Button, ButtonKind, StatusLight } from "components/controls.slint";
 import { Sidebar, Brand } from "components/sidebar.slint";
-import { Toast, Dialog } from "components/overlays.slint";
+import { Toast, Dialog, MainMenu, ShortcutsSheet } from "components/overlays.slint";
 import { BackupPage, PhaseChip } from "pages/backup.slint";
 import { GalleryPage } from "pages/gallery.slint";
 import { PlaceholderPage } from "pages/placeholder.slint";
@@ -79,6 +81,7 @@ component Content {
 
 component TopBar inherits Rectangle {
     callback menu();
+    callback main-menu();
     background: Theme.panel;
     height: 48px;
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
@@ -98,6 +101,17 @@ component TopBar inherits Rectangle {
         }
         Brand { horizontal-stretch: 1; }
         for d in AppState.drives: StatusLight { tone: d.tone; active: d.active; label: d.device + " " + d.state; y: (parent.height - self.height) / 2; }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "⋮";
+                kind: ButtonKind.ghost;
+                compact: true;
+                hint: "Main menu (F10)";
+                accessible-label: "Main menu";
+                clicked => { root.main-menu(); }
+            }
+        }
     }
 }
 
@@ -114,6 +128,30 @@ export component AppWindow inherits Window {
     in-out property <bool> drawer-open;
 
     callback open-page(string);
+    public function show-menu() {
+        AppState.menu-shown = true;
+        menu.open-focus();
+    }
+    public function show-shortcuts() {
+        AppState.menu-shown = false;
+        AppState.shortcuts-shown = true;
+        sheet.open-focus();
+    }
+    // The desktop's colour scheme, for Settings "Follow the system".
+    property <bool> system-light: Palette.color-scheme == ColorScheme.light;
+    init => { AppState.system-light = root.system-light; }
+    changed system-light => {
+        AppState.system-light = root.system-light;
+        AppState.system-scheme-changed();
+    }
+    property <bool> sheet-shown: AppState.shortcuts-shown;
+    property <bool> menu-up: AppState.menu-shown;
+    changed sheet-shown => {
+        if root.sheet-shown { sheet.open-focus(); } else { keys.focus(); }
+    }
+    changed menu-up => {
+        if !root.menu-up && !root.sheet-shown && !AppState.dialog-shown { keys.focus(); }
+    }
     open-page(id) => {
         root.drawer-open = false;
         AppState.navigate(id);
@@ -129,6 +167,7 @@ export component AppWindow inherits Window {
         // anywhere by bubbling up here); never a Tab stop of its own.
         focus-on-tab-navigation: false;
         capture-key-pressed(e) => {
+            if AppState.shortcuts-shown || AppState.menu-shown { return reject; }
             if AppState.dialog-shown {
                 if e.text == Key.Tab || e.text == Key.Backtab { dialog.cycle(); return accept; }
                 if e.text == Key.Escape { AppState.dialog-cancelled(); return accept; }
@@ -143,10 +182,15 @@ export component AppWindow inherits Window {
                 if e.text == "." { AppState.cancel-job(); return accept; }
                 if e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6" || e.text == "7" || e.text == "8" || e.text == "9" {
                     let i = e.text.to-float() - 1;
-                    if i < AppState.pages.length { root.open-page(AppState.pages[i].id); }
+                    if i < AppState.key-pages.length { root.open-page(AppState.key-pages[i]); }
                     return accept;
                 }
+                if e.text == "," { root.open-page("settings"); return accept; }
+                if e.text == "o" || e.text == "O" { root.drawer-open = false; AppState.open-image(); return accept; }
+                if e.text == "q" || e.text == "Q" { AppState.quit(); return accept; }
+                if e.text == "?" || (e.text == "/" && e.modifiers.shift) { root.show-shortcuts(); return accept; }
             }
+            if e.text == Key.F10 { root.show-menu(); return accept; }
             if e.text == Key.F5 { AppState.refresh(); return accept; }
             if e.text == Key.F9 && root.narrow { root.drawer-open = !root.drawer-open; if root.drawer-open { drawer.focus-list(); } return accept; }
             return reject;
@@ -161,11 +205,12 @@ export component AppWindow inherits Window {
                 version: AppState.version;
                 busy: AppState.busy;
                 navigate(id) => { root.open-page(id); }
+                menu => { root.show-menu(); }
             }
             Content { narrow: false; horizontal-stretch: 1; }
         }
         if root.narrow: VerticalLayout {
-            TopBar { menu => { root.drawer-open = true; drawer.focus-list(); } }
+            TopBar { menu => { root.drawer-open = true; drawer.focus-list(); } main-menu => { root.show-menu(); } }
             Content { narrow: true; vertical-stretch: 1; }
         }
     }
@@ -186,6 +231,7 @@ export component AppWindow inherits Window {
         version: AppState.version;
         busy: AppState.busy;
         navigate(id) => { root.open-page(id); }
+        menu => { root.drawer-open = false; root.show-menu(); }
     }
 
     toast := Toast {
@@ -208,8 +254,26 @@ export component AppWindow inherits Window {
         confirm-text: AppState.dialog-confirm;
         cancel-text: AppState.dialog-cancel;
         destructive: AppState.dialog-destructive;
+        alt-text: AppState.dialog-alt;
         confirmed => { AppState.dialog-confirmed(); }
         cancelled => { AppState.dialog-cancelled(); }
+        alt => { AppState.dialog-alt-chosen(); }
+    }
+
+    menu := MainMenu {
+        width: parent.width;
+        height: parent.height;
+        items: AppState.menu-items;
+        shown: AppState.menu-shown;
+        chosen(i) => { AppState.menu-chosen(i); }
+        closed => { AppState.menu-shown = false; }
+    }
+
+    sheet := ShortcutsSheet {
+        width: parent.width;
+        height: parent.height;
+        shown: AppState.shortcuts-shown;
+        closed => { AppState.shortcuts-shown = false; }
     }
     /// Focus the dialog's default button (the app calls this when it opens one).
     public function focus-dialog() {

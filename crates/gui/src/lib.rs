@@ -20,6 +20,7 @@ pub mod backup;
 pub mod drives;
 pub mod human;
 pub mod library;
+pub mod library_x;
 pub mod map;
 pub mod mapview;
 pub mod pages;

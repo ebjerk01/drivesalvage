@@ -27,7 +27,23 @@ export global AppState {
     in-out property <string> dialog-confirm;
     in-out property <string> dialog-cancel;
     in-out property <bool> dialog-destructive;
+    // A third answer between cancel and confirm ("" for none).
+    in-out property <string> dialog-alt;
+    // The pages Ctrl+1 … Ctrl+9 open (the GTK app's first nine).
+    in-out property <[string]> key-pages;
+    // The main menu (F10) and the keyboard shortcuts sheet (Ctrl+?).
+    in-out property <[string]> menu-items;
+    in-out property <bool> menu-shown;
+    // The desktop asks for a light window (Settings colour scheme System).
+    in-out property <bool> system-light;
+    callback system-scheme-changed();
+    in-out property <bool> shortcuts-shown;
     callback navigate(string);
+    callback dialog-alt-chosen();
+    callback menu-chosen(int);
+    // Ctrl+O and Ctrl+Q.
+    callback open-image();
+    callback quit();
     callback toast-dismissed();
     callback dialog-confirmed();
     callback dialog-cancelled();
@@ -87,6 +103,15 @@ export global BackupState {
     in-out property <int> file-total;
     in-out property <string> files-note;
     in-out property <int> bottom-tab;
+    // The file list: filter (0 all, 1 damaged and lost, 2 intact), the
+    // current row, and its actions.
+    in-out property <int> file-filter;
+    in-out property <int> file-current;
+    in-out property <bool> can-open-files;
+    in-out property <bool> can-save-damaged;
+    in-out property <bool> saving;
+    in-out property <bool> can-repair-ecc;
+    in-out property <string> files-hint;
 
     callback select-drive(int);
     callback choose-folder();
@@ -110,6 +135,11 @@ export global BackupState {
     callback files-window(int, int);
     callback files-toggle(int);
     callback files-activate(int);
+    callback set-file-filter(int);
+    callback open-file(int);
+    callback open-files-folder();
+    callback save-damaged();
+    callback repair-ecc();
 }
 
 /// Demo data of the component gallery.

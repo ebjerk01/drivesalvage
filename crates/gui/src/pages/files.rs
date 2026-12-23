@@ -30,6 +30,8 @@ pub struct View {
     rows: Rc<VecModel<TreeRow>>,
     win: Cell<(usize, usize)>,
     stop: RefCell<Option<Arc<AtomicBool>>>,
+    /// A ZFS volume is being copied out.
+    pub copying_volume: Cell<bool>,
 }
 
 fn with(app: &Rc<App>, f: fn(&App)) -> impl Fn() + 'static {
@@ -169,6 +171,15 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
         app.pages.files.state.borrow_mut().clear_marks();
         render(app);
     }));
+    s.on_copy_volume(with(app, |app| {
+        choose(
+            app,
+            Pick::Folder,
+            "Choose a new or empty folder for the volume's disk image",
+            None,
+            |app, p| copy_volume_into(app, p[0].clone()),
+        )
+    }));
     s.on_copy_selected(with(app, |app| copy(app, false)));
     s.on_copy_all(with(app, |app| copy(app, true)));
     s.on_open_out(with(app, |app| {
@@ -207,6 +218,51 @@ pub fn open_image(app: &App, p: PathBuf) {
                 pool(app);
             }
             render(app);
+        },
+    );
+    render(app);
+}
+
+/// Copy the chosen ZFS volume out as a disk image into `out` (a new or
+/// empty folder), then open that image here.
+pub fn copy_volume_into(app: &App, out: PathBuf) {
+    let v = &app.pages.files;
+    let Some(t) = v.state.borrow().volume() else {
+        return;
+    };
+    if v.state.borrow().busy() || v.copying_volume.replace(true) {
+        return;
+    }
+    let b = app.backend.clone();
+    background(
+        app,
+        "zfs volume",
+        move || b.files_copy_volume(&t, &out, &AtomicBool::new(false), &mut |_| {}),
+        |app, r| {
+            app.pages.files.copying_volume.set(false);
+            match r {
+                Ok(c) => {
+                    app.toast(&crate::backup::Notice {
+                        text: c.verdict.clone(),
+                        tone: if c.damaged {
+                            crate::backup::Tone::Warn
+                        } else {
+                            crate::backup::Tone::Good
+                        },
+                    });
+                    match c.image {
+                        Some(img) => {
+                            app.pages.files.state.borrow_mut().set_mode(Mode::Image);
+                            open_image(app, img)
+                        }
+                        None => render(app),
+                    }
+                }
+                Err(e) => {
+                    app.error_dialog("The volume was not copied", &e);
+                    render(app);
+                }
+            }
         },
     );
     render(app);
@@ -440,6 +496,10 @@ pub fn render(app: &App) {
     s.set_busy(busy);
     let blocker = st.scan_blocker();
     s.set_can_scan(blocker.is_none());
+    let copying = app.pages.files.copying_volume.get();
+    s.set_is_volume(st.volume().is_some());
+    s.set_copying_volume(copying);
+    s.set_can_copy_volume(st.volume().is_some() && !busy && !copying);
     s.set_scan_hint(ss(blocker.unwrap_or_default()));
     let (w, wt) = st.word();
     s.set_word(ss(w));

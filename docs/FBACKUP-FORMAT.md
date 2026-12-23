@@ -144,6 +144,7 @@ NUL. A node:
 | `size` | file bytes stored (the sum of its chunk lengths) |
 | `mtime`, `ctime` | nanoseconds since 1970 (UTC); `atime` is not recorded |
 | `inode`, `dev`, `nlink`, `rdev` | from lstat, to recognise unchanged files |
+| `link` | files only, when `nlink` > 1: the hard link group `[dev, inode]` (two integers) |
 | `content` | file chunks in order, each `"<id>:<length>"` |
 | `subtree` | folder: the id of its tree blob |
 | `target`, `target_hex` | symlink target (as for names) |
@@ -154,6 +155,21 @@ NUL. A node:
 A folder on another file system skipped with `--one-file-system` has an
 empty subtree.
 
+### Hard link groups
+
+`link` was added after the first release of version 1; listings without
+it read as before (no groups), and a listing without any group is written
+byte for byte as before. File nodes of the same root entry (source) with
+the same `link` were one file at backup time and are restored as hard
+links of each other; the same `link` under different root entries means
+nothing. A reader links two names only when their `size` and `content` are
+equal, and ignores `link` on anything but a file. A node may carry `link`
+while the other names of its file were not backed up (they were outside
+the source or excluded); it is then a plain file. A snapshot whose
+listings have any `link` sets snapshot flag bit 1 (below), so that readers
+from before hard link support refuse it instead of silently restoring the
+names as separate files.
+
 ## Snapshots
 
 A snapshot file is pretty-printed JSON:
@@ -161,7 +177,7 @@ A snapshot file is pretty-printed JSON:
 | Field | Meaning |
 |---|---|
 | `format` | `drivesalvage-fbackup-snapshot` |
-| `version`, `flags` | 1, 0 |
+| `version`, `flags` | 1; flags as below |
 | `time`, `time_ns` | start of the run (RFC 3339 UTC, and nanoseconds) |
 | `hostname`, `username` | where and who |
 | `paths` | the sources, absolute |
@@ -170,7 +186,14 @@ A snapshot file is pretty-printed JSON:
 | `job`, `tags` | the job name, tags |
 | `complete` | false when some source could not be read completely |
 | `errors`, `errors_total` | the first 1000 problems (`path`, `error`, `unreadable_bytes`) and their count |
-| `stats` | counters of the run (files, bytes, new and known blobs, bytes stored, seconds, ...) |
+| `stats` | counters of the run (files, bytes, new and known blobs, bytes stored, seconds, `files_linked`, ...) |
+
+Snapshot flags: bit 0 (`0x0001`) is reserved for encryption; bit 1
+(`0x0002`) means some listings of the snapshot have hard link groups
+(`link`). A reader refuses a snapshot with any bit it does not know; this
+version knows bit 1. Snapshots without hard links have flags 0 and are
+readable by every version-1 reader. Unknown fields of `stats` are ignored
+and missing ones are 0.
 
 ## Limits readers enforce
 

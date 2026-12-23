@@ -592,4 +592,32 @@ impl Pages for DemoBackend {
     fn service_status(&self) -> Option<Result<Status, String>> {
         None
     }
+
+    fn library_thumb(&self, _root: &Path, image: &str) -> Result<Vec<u8>, String> {
+        Ok(super::demo_library::demo_thumb(image))
+    }
+
+    fn library_check_timer(&self, _root: &Path) -> bool {
+        DEMO_CHECK_TIMER.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The demo never installs a timer: it only remembers the switch.
+    fn set_library_check_timer(&self, _root: &Path, on: bool) -> Result<(), String> {
+        DEMO_CHECK_TIMER.store(on, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// A made-up preview: the lower rows did not decode and are grey.
+    fn salvage_preview(&self, path: &Path) -> Result<Vec<u8>, String> {
+        let name = path.to_string_lossy();
+        Ok(super::demo_library::demo_picture(
+            &name,
+            240,
+            180,
+            Some(0.6),
+        ))
+    }
 }
+
+/// The demo's weekly library check switch (no timer is installed).
+static DEMO_CHECK_TIMER: AtomicBool = AtomicBool::new(false);

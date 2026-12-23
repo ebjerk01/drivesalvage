@@ -47,9 +47,10 @@ drivesalvage backup verify /media/backup/repo --full
   **alerts** when a scheduled backup fails, is incomplete or is overdue.
 
 What it does not do (yet): encryption (the format has room for it; see
-[FBACKUP-FORMAT.md](FBACKUP-FORMAT.md)), network repositories other than a
-mounted folder, and hard links (a hard-linked file is stored once by
-deduplication and restored as separate files).
+[FBACKUP-FORMAT.md](FBACKUP-FORMAT.md)) and network repositories other than
+a mounted folder. Hard links are kept (below), but only between names
+backed up in the same source folder; hard-linked symlinks and device nodes
+are restored as separate entries.
 
 ## Creating a repository
 
@@ -97,6 +98,14 @@ drivesalvage backup run REPO PATH... [--exclude GLOB]... [--include GLOB]...
   (nanoseconds), symlink targets, extended attributes (up to 64 KiB per
   file), names that are not UTF-8. Fifos, sockets and device nodes are
   listed but not restored.
+- **Hard links**: a file with more than one name records its link group
+  (device and inode). Its content is read once per source and stored once;
+  `restore` makes the names hard links again (see Restoring). The summary
+  counts the further names. Snapshots with hard links cannot be read by
+  drivesalvage versions before hard link support: they refuse them
+  ("not supported: snapshot flags 0x0002") rather than restore the links
+  as separate copies without saying so; snapshots without hard links stay
+  readable by them.
 - The **parent** snapshot (the newest one of the same job, or else of the
   same sources) tells which files are unchanged; `--no-parent` reads
   everything again (it still stores nothing that is already there).
@@ -123,7 +132,11 @@ drivesalvage backup diff REPO SNAPSHOT SNAPSHOT
 
 `SNAPSHOT` is an id (at least 4 hex digits of the id `list` shows),
 `latest`, or `latest:JOB`. `ls -l` marks files that were unreadable when
-they were backed up. `diff` prints `+` added, `-` removed, `M` content
+they were backed up. A hard-linked file is marked
+`[hard link group DEV:INODE, N names]`: names of one source with the same
+group are one file (N counts its names at backup time, also those outside
+the backed-up folders). `--json` has `link_group` and `nlink` on such
+entries. `diff` prints `+` added, `-` removed, `M` content
 changed, `U` only metadata changed, `T` type changed.
 
 ## Restoring
@@ -144,6 +157,15 @@ target. Every chunk is checked while it is read. Files are reported:
   restore the file from an older snapshot;
 - **damaged (source)**: the file could not be read completely when it was
   backed up; those ranges are zeros.
+
+Hard links: the names of a link group that one restore brings back
+become hard links to the first of them restored, also across several
+`--path` arguments of the same source; a name restored without the others
+(for example a single `--path`) is a plain file. Names whose recorded
+content differs are never linked (a warning says so), and when the target
+file system refuses a link the name is restored as a copy. The report
+counts them as `hard_links`. Snapshots made before hard link support
+restore the names as separate files, as they always did.
 
 Permissions, times and extended attributes are restored; owners only when
 running as root. Runs of zeros are restored as holes (sparse files).

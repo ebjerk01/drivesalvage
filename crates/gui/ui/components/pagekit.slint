@@ -108,6 +108,8 @@ export struct ListRow {
     badge: string,
     badge-tone: Tone,
     active: bool,
+    // A small picture before the title (a disc's first photo); none when empty.
+    thumb: image,
 }
 
 /// One line of a [`LogTable`]; `index` is its place in the whole log.
@@ -584,6 +586,17 @@ export component ListPane {
                 if root.lights: VerticalLayout {
                     alignment: center;
                     StatusLight { tone: r.tone; active: r.active; label: r.badge; }
+                }
+                if r.thumb.width > 0: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: root.row-h - 12px;
+                        height: root.row-h - 12px;
+                        border-radius: Theme.r-sm;
+                        clip: true;
+                        background: Theme.raised;
+                        Image { source: r.thumb; width: parent.width; height: parent.height; image-fit: cover; accessible-role: none; }
+                    }
                 }
                 VerticalLayout {
                     horizontal-stretch: 1;

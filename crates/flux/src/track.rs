@@ -26,14 +26,25 @@ pub enum Encoding {
     AmigaMfm,
     /// Apple II 6-and-2 GCR (DOS 3.3, ProDOS): 16 sectors of 256 bytes.
     Apple2Gcr,
+    /// Apple II 5-and-3 GCR (DOS 3.2 and earlier): 13 sectors of 256 bytes.
+    Apple2Gcr13,
+    /// Macintosh / Apple 3.5" GCR (400K, 800K): 6-and-2 with 12 tag bytes,
+    /// 12 to 8 sectors of 512 bytes in five speed zones.
+    MacGcr,
+    /// Commodore 1541 GCR (4-to-5): 21 to 17 sectors of 256 bytes in four
+    /// speed zones.
+    C64Gcr,
 }
 
 impl Encoding {
-    pub const ALL: [Encoding; 4] = [
+    pub const ALL: [Encoding; 7] = [
         Encoding::IbmMfm,
         Encoding::AmigaMfm,
         Encoding::IbmFm,
         Encoding::Apple2Gcr,
+        Encoding::MacGcr,
+        Encoding::C64Gcr,
+        Encoding::Apple2Gcr13,
     ];
 
     pub fn name(self) -> &'static str {
@@ -42,12 +53,18 @@ impl Encoding {
             Encoding::IbmFm => "ibm-fm",
             Encoding::AmigaMfm => "amiga-mfm",
             Encoding::Apple2Gcr => "apple2-gcr",
+            Encoding::Apple2Gcr13 => "apple2-gcr13",
+            Encoding::MacGcr => "mac-gcr",
+            Encoding::C64Gcr => "c64-gcr",
         }
     }
 
     /// Without clock bits (GCR): a cell is a data bit.
     pub fn is_gcr(self) -> bool {
-        self == Encoding::Apple2Gcr
+        matches!(
+            self,
+            Encoding::Apple2Gcr | Encoding::Apple2Gcr13 | Encoding::MacGcr | Encoding::C64Gcr
+        )
     }
 
     pub fn parse(s: &str) -> Option<Encoding> {
@@ -56,6 +73,9 @@ impl Encoding {
             "ibm-fm" | "fm" => Some(Encoding::IbmFm),
             "amiga-mfm" | "amiga" => Some(Encoding::AmigaMfm),
             "apple2-gcr" | "apple2" => Some(Encoding::Apple2Gcr),
+            "apple2-gcr13" | "apple2-13" | "apple2-53" | "dos32" => Some(Encoding::Apple2Gcr13),
+            "mac-gcr" | "mac" => Some(Encoding::MacGcr),
+            "c64-gcr" | "c64" | "commodore" | "1541" => Some(Encoding::C64Gcr),
             _ => None,
         }
     }

@@ -761,6 +761,124 @@ fn zfs_copy(
     )
 }
 
+/// What copying a ZFS volume out did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VolumeCopied {
+    /// The disk image written (`None`: nothing was written).
+    pub image: Option<PathBuf>,
+    pub bytes: u64,
+    /// Blocks that did not read are zeros; a `.damage.json` sidecar says
+    /// where.
+    pub damaged: bool,
+    pub verdict: String,
+}
+
+/// Copy the ZFS volume `t.dataset` (a zvol: a disk image of its own) out
+/// of the pool as `<name>.img`, a sparse disk image, into `out`, a new or
+/// empty folder. A damaged volume is kept with its unreadable blocks as
+/// zeros and a `.damage.json` sidecar; an existing file is never
+/// replaced. Reads the member images only. A logged job; it cannot be
+/// stopped part way (the copy is one pass over the volume).
+pub fn zfs_copy_volume(
+    t: &ZfsTarget,
+    out: &Path,
+    stop: &AtomicBool,
+    update: &mut dyn FnMut(Update),
+) -> Result<VolumeCopied> {
+    if t.dataset.is_none() {
+        return Err("Choose the volume's dataset".into());
+    }
+    if let Ok(mut d) = std::fs::read_dir(out) {
+        if d.next().is_some() {
+            return Err(format!(
+                "{} is not empty: choose a new or empty folder",
+                out.display()
+            ));
+        }
+    }
+    let src = Source::Zfs(t.clone());
+    let folder = jobs::state_job_folder("files-copy")?;
+    jobs::run(
+        "files-copy",
+        &src.label(),
+        &folder,
+        json!({"zfs_members": t.members, "txg": t.txg, "dataset": t.dataset, "out": out, "volume": true}),
+        stop,
+        update,
+        |c| {
+            let mut words = zfs_words(t, "extract");
+            words.extend([
+                "-o".into(),
+                out.to_string_lossy().into_owned(),
+                "--include-damaged".into(),
+            ]);
+            let tm = c.step("Copy the volume out", &words)?;
+            let a = zfs_args(t, Sub::Extract);
+            let mut pool = zcli::open_pool(&a)?;
+            let vol = match zcli::open_target(&a, &mut pool)? {
+                Target::Volume(v) => v,
+                Target::Fs(f) => {
+                    return Err(format!(
+                        "{} is a file system, not a volume: read its files instead",
+                        f.name
+                    ))
+                }
+            };
+            (c.update)(Update::Fraction(
+                None,
+                format!("Copying volume {} ({})…", vol.name, human::bytes(vol.size)),
+            ));
+            let rep = zr::extract::extract_volume(
+                &mut pool,
+                &vol,
+                out,
+                &zr::extract::ExtractOptions {
+                    include_damaged: true,
+                    force: false,
+                },
+            )?;
+            let image = rep
+                .written
+                .first()
+                .map(|w| out.join(zr::extract::safe_name(w.path.as_bytes())));
+            let damaged = rep.damaged_written > 0;
+            let verdict = match (&image, damaged) {
+                (None, _) => format!(
+                    "Volume {} not copied: {}",
+                    vol.name,
+                    rep.skipped
+                        .first()
+                        .map_or("nothing could be read", |s| s.reason.as_str())
+                ),
+                (Some(p), false) => format!(
+                    "Volume {} copied: {} ({})",
+                    vol.name,
+                    p.display(),
+                    human::bytes(rep.bytes)
+                ),
+                (Some(p), true) => format!(
+                    "Volume {} copied with damage: {} ({}; unreadable blocks are zeros, see its .damage.json)",
+                    vol.name,
+                    p.display(),
+                    human::bytes(rep.bytes)
+                ),
+            };
+            c.end(
+                "Copy the volume out",
+                tm,
+                &json!({"written": image.is_some(), "damaged": damaged, "bytes": rep.bytes}),
+            )?;
+            Ok(VolumeCopied {
+                image,
+                bytes: rep.bytes,
+                damaged,
+                verdict,
+            })
+        },
+        |r| r.verdict.clone(),
+    )
+}
+
 // ---- Android ----
 
 fn android_scan(

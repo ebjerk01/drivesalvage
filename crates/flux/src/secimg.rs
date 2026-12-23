@@ -69,6 +69,7 @@ impl SectorImage {
                     size_code: r.size_code,
                     status: r.status,
                     data,
+                    tags: Vec::new(),
                     deleted: r.deleted,
                     ids: 1,
                     copies: u32::from(r.status != SectorStatus::NoData),

@@ -460,8 +460,13 @@ impl<T: Transport + ?Sized, C: Clock> Scanner<'_, T, C> {
             .iter()
             .find(|(s, e, _)| *s <= lba && lba < *e)
             .map_or(0, |(s, _, p)| p + (lba - s) as u64);
+        // Zone z covers scan positions floor(z*T/n) .. floor((z+1)*T/n) (see
+        // `scan`); the zone of `pos` is the last z with floor(z*T/n) <= pos,
+        // i.e. z*T < (pos+1)*n. Plain floor(pos*n/T) disagrees with those
+        // edges when n does not divide T and counts a sector in the zone
+        // before its own.
         let n = self.zones.len() as u64;
-        ((pos * n) / self.total_sectors.max(1)).min(n - 1) as usize
+        (((pos + 1) * n - 1) / self.total_sectors.max(1)).min(n - 1) as usize
     }
 
     fn run(&mut self, lba: i64, n: u32, buf: &mut [u8]) -> Result<(Got, f64), String> {

@@ -38,6 +38,15 @@ component ImagePanel inherits Panel {
         Small { text: "Reading the image…"; horizontal-stretch: 1; }
     }
     if ImagesState.has-image: StatGrid { stats: ImagesState.stats; columns: 2; }
+    if ImagesState.has-image: HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Show in its folder";
+            compact: true;
+            hint: "Show the folder that holds the image";
+            clicked => { ImagesState.show-image-folder(); }
+        }
+    }
 }
 
 component ToolsPanel inherits Panel {

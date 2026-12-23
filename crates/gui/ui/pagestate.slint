@@ -179,6 +179,8 @@ export global AudioState {
     callback select-track(int);
     callback open-folder();
     callback verify();
+    // Verify a rip…: an earlier rip's NAME.json.
+    callback verify-earlier();
     callback map-geometry(int, int);
     pure callback map-describe(int) -> string;
     callback map-zoom-in(int);
@@ -240,6 +242,36 @@ export global LibraryState {
     in-out property <[ListRow]> entries;
     in-out property <int> entry-total;
     in-out property <int> entry-current: -1;
+    // The kind filter, a disc's thumbnails, tracks and files, Read again.
+    in-out property <[string]> kinds;
+    in-out property <int> kind;
+    in-out property <[image]> thumbs;
+    in-out property <[string]> thumb-names;
+    in-out property <[ListRow]> contents;
+    in-out property <int> contents-total;
+    in-out property <int> contents-current: -1;
+    in-out property <string> contents-note;
+    in-out property <bool> can-read-again;
+    in-out property <bool> needs-pass;
+    in-out property <string> read-again-hint;
+    // The Duplicates sheet.
+    in-out property <bool> dups-shown;
+    in-out property <string> dups-summary;
+    in-out property <[ListRow]> dups;
+    in-out property <int> dups-total;
+    // The weekly library check (a systemd user timer).
+    in-out property <bool> weekly-check;
+    in-out property <bool> weekly-busy;
+    callback set-kind(int);
+    callback contents-window(int, int);
+    callback open-content(int);
+    callback read-again();
+    callback show-duplicates();
+    callback close-duplicates();
+    callback dups-window(int, int);
+    callback open-library-folder();
+    callback open-queue(int);
+    callback set-weekly-check(bool);
     in-out property <string> entries-note;
     in-out property <bool> has-entry;
     in-out property <string> entry-title;

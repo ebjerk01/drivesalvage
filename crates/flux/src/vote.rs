@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::track::Encoding;
-use crate::{amiga, fm, mfm};
+use crate::{amiga, fm, mac, mfm};
 
 /// A data field as read once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +102,9 @@ pub struct Sector {
     /// The payload (best effort when not good).
     #[serde(skip)]
     pub data: Vec<u8>,
+    /// Tag bytes stored with the sector (Macintosh GCR: 12), else empty.
+    #[serde(skip)]
+    pub tags: Vec<u8>,
     pub deleted: bool,
     /// Times the ID was seen.
     pub ids: u32,
@@ -129,7 +132,10 @@ impl Sector {
 pub fn check_len(e: Encoding) -> usize {
     match e {
         Encoding::AmigaMfm => 4,
-        Encoding::Apple2Gcr => 0,
+        Encoding::Apple2Gcr | Encoding::Apple2Gcr13 => 0,
+        Encoding::C64Gcr => 1,
+        // 12 tag bytes and the 3-byte checksum.
+        Encoding::MacGcr => 15,
         Encoding::IbmMfm | Encoding::IbmFm => 2,
     }
 }
@@ -140,9 +146,27 @@ pub fn verify(e: Encoding, mark: u8, bytes: &[u8]) -> bool {
         Encoding::IbmMfm => mfm::verify(mark, bytes),
         Encoding::IbmFm => fm::verify(mark, bytes),
         Encoding::AmigaMfm => amiga::verify(bytes),
-        // The 6-bit checksum is too weak to accept a vote on.
-        Encoding::Apple2Gcr => false,
+        Encoding::MacGcr => mac::verify(bytes),
+        // The 5/6-bit checksums and the 8-bit XOR are too weak to accept
+        // a vote on.
+        Encoding::Apple2Gcr | Encoding::Apple2Gcr13 | Encoding::C64Gcr => false,
     }
+}
+
+/// Tag bytes after the payload of a data field.
+pub fn tag_len(e: Encoding) -> usize {
+    if e == Encoding::MacGcr {
+        mac::TAGS
+    } else {
+        0
+    }
+}
+
+fn tags_of(e: Encoding, size: usize, bytes: &[u8]) -> Vec<u8> {
+    let n = tag_len(e);
+    let mut t = bytes.get(size..size + n).unwrap_or(&[]).to_vec();
+    t.resize(n, 0);
+    t
 }
 
 type Key = (Encoding, u8, u8, u8, u8);
@@ -179,6 +203,7 @@ pub fn merge(raw: &[RawSector]) -> Vec<Sector> {
                 size_code,
                 status: SectorStatus::NoData,
                 data: vec![0; size],
+                tags: vec![0; tag_len(encoding)],
                 deleted: false,
                 ids: g.len() as u32,
                 copies: copies.len() as u32,
@@ -190,6 +215,7 @@ pub fn merge(raw: &[RawSector]) -> Vec<Sector> {
             if let Some(first) = good.first() {
                 s.status = SectorStatus::Good;
                 s.data = first.bytes[..size.min(first.bytes.len())].to_vec();
+                s.tags = tags_of(encoding, size, &first.bytes);
                 s.deleted = first.deleted;
                 s.rev = Some(first.rev);
                 s.conflicting = good.iter().any(|d| d.bytes != first.bytes);
@@ -210,6 +236,7 @@ pub fn merge(raw: &[RawSector]) -> Vec<Sector> {
                     s.status = SectorStatus::Bad;
                 }
                 s.data = voted[..size.min(voted.len())].to_vec();
+                s.tags = tags_of(encoding, size, &voted);
             }
             s.data.resize(size, 0);
             s

@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::format::{KNOWN_FLAGS, SNAPSHOT_FORMAT, VERSION};
+use crate::format::{SNAPSHOT_FORMAT, SNAPSHOT_KNOWN_FLAGS, VERSION};
 use crate::{Error, Id, Result};
 
 /// At most this many source errors are kept in a snapshot (the total is
@@ -55,6 +55,9 @@ pub struct Stats {
     pub bytes_new: u64,
     pub bytes_stored: u64,
     pub packs_written: u64,
+    /// Files recorded as another name of a file already backed up in this
+    /// run (a hard link group); not read again.
+    pub files_linked: u64,
     /// Folders on other file systems left empty (one file system).
     pub mounts_skipped: u64,
     pub excluded: u64,
@@ -142,7 +145,7 @@ impl Snapshot {
                 s.version
             )));
         }
-        if s.flags & !KNOWN_FLAGS != 0 {
+        if s.flags & !SNAPSHOT_KNOWN_FLAGS != 0 {
             return Err(Error::Unsupported(format!(
                 "snapshot flags {:#06x}",
                 s.flags
@@ -194,6 +197,14 @@ mod tests {
         assert!(Snapshot::decode(&x, Some(&id)).is_err());
         let mut v: serde_json::Value = serde_json::from_slice(&b).unwrap();
         v["flags"] = 1.into();
+        assert!(matches!(
+            Snapshot::decode(&serde_json::to_vec(&v).unwrap(), None),
+            Err(Error::Unsupported(_))
+        ));
+        // Hard link groups are known; any other new flag is refused.
+        v["flags"] = crate::format::SNAPSHOT_HARDLINKS.into();
+        assert!(Snapshot::decode(&serde_json::to_vec(&v).unwrap(), None).is_ok());
+        v["flags"] = 4.into();
         assert!(matches!(
             Snapshot::decode(&serde_json::to_vec(&v).unwrap(), None),
             Err(Error::Unsupported(_))

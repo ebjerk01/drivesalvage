@@ -596,6 +596,13 @@ pub fn human_run(r: &backup::Report) -> String {
         "  files: {} new, {} changed, {} unchanged (not read again)",
         s.files_new, s.files_changed, s.files_unchanged
     );
+    if s.files_linked > 0 {
+        let _ = writeln!(
+            o,
+            "  {} more name(s) of hard-linked files (recorded as links, not read again)",
+            s.files_linked
+        );
+    }
     let _ = writeln!(
         o,
         "  read {} in {:.1} s ({:.0} MB/s); stored {} new ({} after compression), \
@@ -791,11 +798,18 @@ fn ls(args: &[String]) -> Done {
                 entries.push(serde_json::to_value(e).unwrap_or_default());
                 return;
             }
-            let flag = if e.unreadable_bytes > 0 {
+            let mut flag = if e.unreadable_bytes > 0 {
                 format!("  [{} unreadable at backup]", hb(e.unreadable_bytes))
             } else {
                 String::new()
             };
+            if let Some(g) = &e.link_group {
+                let _ = write!(
+                    flag,
+                    "  [hard link group {g}, {} names]",
+                    e.nlink.unwrap_or(0)
+                );
+            }
             let link = e
                 .target
                 .as_ref()
@@ -917,6 +931,13 @@ fn restore_cmd(args: &[String], stop: &(dyn Fn() -> bool + Sync), live: &mut dyn
             r.symlinks,
             hb(r.bytes)
         );
+        if r.hard_links > 0 {
+            let _ = writeln!(
+                o,
+                "  {} file(s) restored as hard links to another name of the same file",
+                r.hard_links
+            );
+        }
         for d in r.damaged.iter().take(50) {
             let _ = writeln!(
                 o,

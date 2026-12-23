@@ -23,7 +23,7 @@ the Slint UI, the page state machines and a thin adapter.
 | Drives | every optical drive and disk: model, firmware, capabilities, drive database match, health, the connection from the host controller to the device; read-only probes |
 | Work log | the job index with filters and search, each job's work log, its folder |
 | Disk rescue | a failing disk (or an image file) into a job folder with its map (`appcore::rescue`): the disk list with SMART for the selected disk (`appcore::disks`; ATA, NVMe, SCSI as appcore reads them), destination folder and name or an earlier rescue to continue, read options (extra passes, no scrape, reverse, direct, wait for a disk that drops out, read timeout), the safety checks re-run after every change (same disk, ZFS member, system disk, free space: appcore's dry run) with the allow switches, the live sector map, the events, the summary and "Browse files" |
-| Files | partitions and files with intact / damaged / deleted ratings, search, deleted files on demand, a preview of the selected intact photo (`appcore::sources::photo_preview`), copy the selection, the rows marked with Space, or everything into a new or empty folder (`appcore::diskfiles`). Entry points (`appcore::sources`): disk images and rescued disks with their map, `.dsvol` RAID/LVM volumes, qcow2 / VMDK / VDI / E01 / VHD(X); a ZFS pool from its disks' images with the txg to read (rewind), the dataset or snapshot (encrypted datasets are reported, not read); Android images (super with slot A/B, sparse, EROFS, F2FS; FBE/FDE reported, not decrypted) |
+| Files | partitions and files with intact / damaged / deleted ratings, search, deleted files on demand, a preview of the selected intact photo (`appcore::sources::photo_preview`), copy the selection, the rows marked with Space, or everything into a new or empty folder (`appcore::diskfiles`). Entry points (`appcore::sources`): disk images and rescued disks with their map, `.dsvol` RAID/LVM volumes, qcow2 / VMDK / VDI / E01 / VHD(X); a ZFS pool from its disks' images with the txg to read (rewind), the dataset or snapshot (encrypted datasets are reported, not read; a volume is copied out as a disk image, then read); Android images (super with slot A/B, sparse, EROFS, F2FS; FBE/FDE reported, not decrypted) |
 | Diagnose | a drive or disk, or saved identify / log / smartctl reports (`appcore::diagnose`): state, findings, what is still recoverable, next steps with their command lines, what not to do, firmware notes, the whole report as selectable text and Copy report, and the next step's page with the device chosen |
 | Images | open a disc image (`appcore::images`): layout, map, files with intact / damaged / lost and a filter (`appcore::damage`); extract intact or all files, convert (with header repair), verify, hashes, a DAT check, a redumper import; new files always get new names; "Salvage partial files" hands the image to Salvage |
 | Salvage | partial-file salvage of an image with its map (`appcore::salvage`): every damaged file decoded as far as it goes, with previews and shortened copies, optionally the intact files and a PhotoRec carve |
@@ -33,7 +33,7 @@ the Slint UI, the page state machines and a thin adapter.
 | Error correction | ECC files for images (`appcore::ecc`): verify, repair to a new file (the image is never changed), protect (create `IMAGE.ecc`, low / normal / high), augment for a disc, repair a recovery project; live steps, stop (asks first), verdict and details. Folders are not supported by the ECC format |
 | Virtual drives | the vdrive daemon's drives and data views (`appcore::vdrives`): add an image or project (replaying damage off by default), change disc, eject or close, remove (asks first); open a data track's files; start and stop the service, start at login; the list kept current every two seconds while the page is shown; errors in plain words |
 | Tape capture | a DV camcorder over FireWire (`appcore::tape`): the camera's state (no FireWire card, no camera, no access with the udev fix and Copy commands, connected, simulated), tape status and transport, capture settings, live capture with scenes, stop (asks first), recover damaged frames, MP4 copies, open an earlier project; `DRIVESALVAGE_UI_DV_SIM` uses the simulator |
-| Settings | every setting shared with the GTK app (`appcore::settings`), saved at once, in four tabs: General (reduce motion, the GTK app's colour scheme, notifications, the language slot), Jobs (Disc backup, Disk rescue, Audio CD, Disc library and its background service), Alerts (desktop, ntfy, webhook, e-mail, passwords and tokens kept in the secrets file; save and a test alert, `appcore::alerts`), Opt-in (the grey preservation options, drive speed and retries, writing, the drive-state helper slot): each marked "off by default" |
+| Settings | every setting shared with the GTK app (`appcore::settings`), saved at once, in four tabs: General (reduce motion, the colour scheme of both apps, notifications, the language slot), Jobs (Disc backup, Disk rescue, Audio CD, Disc library and its background service), Alerts (desktop, ntfy, webhook, e-mail, passwords and tokens kept in the secrets file; save and a test alert, `appcore::alerts`), Opt-in (the grey preservation options, drive speed and retries, writing, the drive-state helper slot): each marked "off by default" |
 | About | version, licence (GPL-3.0-or-later; Slint under GPL-3.0), the project page, every third-party crate with its licence text (from `THIRD-PARTY-LICENSES.md`, searchable), and a diagnostics bundle: a new folder of plain-text facts (version and system, settings with secret-looking keys blanked, which alert channels are on, the drives, the last jobs; `appcore::diagnostics`) |
 
 Each page has a toolkit-free state machine (`src/audio.rs`,
@@ -121,7 +121,13 @@ size and font from `Theme`; none is written into a component.
 | `font-sans` / `font-mono` | Inter / JetBrains Mono | set at start from what is installed |
 | `reduced-motion` | bool | stops the spinner, pulsing lights and live map pulse (Settings page toggle, saved as `gui_reduced_motion`) |
 
-`tests/ui.rs` (`tokens_meet_wcag_aa`) reads the token values from the
+A light palette with the same roles (`src/theme.rs`, `LIGHT`: surfaces
+#f3f4f6 / #ffffff / #f9fafb / #e9ecef, text #14181d, a darker amber
+#8a5800 for the accent and focus, darker tones) is applied when Settings
+asks for light, or for "Follow the system" on a light desktop (Slint's
+`Palette.color-scheme`); `DARK` mirrors the defaults below.
+
+`tests/ui.rs` (`tokens_meet_wcag_aa`) sets each palette in the
 compiled UI and checks WCAG 2.2 AA: every text colour and tone on every
 surface at 4.5:1, text on filled buttons and badges at 4.5:1, the focus ring
 and map states at 3:1 against their background. "Not tried" cells are meant
@@ -147,7 +153,8 @@ destructive question); `Sidebar`. The gallery page (`--demo`, or
 
 Behaviour: every control is reachable with Tab in reading order and shows
 a focus ring only for keyboard focus; Return/Space activate; Ctrl+1…9 open
-pages, Ctrl+Return starts and Ctrl+. cancels the page's job, F5 checks the
+pages (the GTK app's), Ctrl+, Settings, Ctrl+O an image, Ctrl+? the
+shortcuts, Ctrl+Q quit, F10 the main menu, Ctrl+Return starts and Ctrl+. cancels the page's job, F5 checks the
 drives again, F9 opens the page drawer in the narrow layout. Below 760 px
 the sidebar becomes a drawer and the page stacks in one scrolling column
 (down to 420 px). All sizes are logical pixels, so HiDPI scales cleanly.
@@ -174,7 +181,11 @@ and `create-done`, `ecc-*` plus `ecc-repaired`, `vdrives-*`, `tape-*` plus
 `fbackup-restore`, `fbackup-check`, `fbackup-prune`, `fbackup-new`,
 `fbackup-browse`, `fbackup-edit` and `fbackup-delete`, `library-map`,
 `library-presets`, `library-notes`, `library-service`, `audio-choose`,
-`files-marked`,
+`files-marked`, `app-menu`, `app-shortcuts`, `app-close-guard`,
+`backup-files-filter`, `backup-repair-ecc`, `library-contents`,
+`library-read-again`, `library-kind`, `library-duplicates`,
+`library-weekly`, `audio-verified`, `salvage-preview`, `files-zvol`,
+`backup-light`, `library-light`, `files-light`,
 `settings-*` plus `settings-general`, `about-*`; `--only` takes a part of the name) at 1280x800 and 420x800, scale 1 and 2, to
 `DIR/NAME-WxH@Sx.png`. Demo data only: no device is opened and no file is
 written except the PNGs. `scripts/check.sh` renders one state as a smoke
@@ -206,7 +217,15 @@ test.
   restore into a non-empty folder refused, browse a snapshot and restore
   one file, edit a job, keep rules saved, delete keeps the repository, prune only after a dry run and a question, the
   schedule through the demo backend only), Settings, About, and the links
-  Drives → Diagnose → Disc backup and the one-txg rule of Files.
+  Drives → Diagnose → Disc backup and the one-txg rule of Files;
+  `tests/parity5.rs` covers the last parity pass from the keyboard: the
+  GTK page keys and their hints, the main menu, the shortcuts sheet and
+  Ctrl+Q, the close guard and the job-end notification (recorded, not
+  sent, in tests), the backup file filter, Open file, Save damaged files
+  and Repair with ECC, the library's kinds, thumbnails, contents, Read
+  again, Duplicates and the weekly check (the demo backend installs no
+  timer), Verify a rip, tape polling, salvage previews, a ZFS volume
+  copied out, Show in its folder and the colour scheme.
 - `scripts/vtest/guitest.sh` (needs vhba and xorriso): a DSTEST virtual
   drive with replayed damage; backup, retry and re-export driven from the
   keyboard with the real backend, limited to that drive; then a two-track
@@ -230,26 +249,28 @@ CD and Disc library, the work-log filters and others) are not listed.
 
 | Page | Done in Slint | Missing or different in Slint |
 | --- | --- | --- |
-| App window | sidebar with a drawer on narrow windows; Ctrl+Return, Ctrl+., Ctrl+1…9, F5; About | no question before closing while a job runs; no desktop notification when a job ends (the setting is stored only); no Ctrl+, Ctrl+O, Ctrl+?, Ctrl+Q or F10 menu; File backup sits 4th in the sidebar, so Ctrl+4…9 open other pages than in GTK |
-| Disc backup | drive, disc, eject, polling; folder, read passes, extract files, eject when finished; start, open project, cancel, read damaged areas again, re-export, open folder; live map; verdict; file list | Repair with ECC…; Save Damaged Files…; the file list's filter and Open File; the error-correction switch is in Settings only |
-| Audio CD | drive, read disc, tracks with CD-TEXT, ISRC, MCN; folder, name, mode, FLAC/WAV, read offset; AccurateRip; MusicBrainz names with a chooser for several releases; live rip, results, open folder | Verify checks the rip just made, not an earlier `NAME.json` |
-| Disc library | library folder, drives, batch name; presets (apply, save, delete); duplicates, copy protection, limits; start, stop, retry the discs that need another pass; drive cards, live map, queue; batch reports; catalogue search; disc title and notes; export HTML, rebuild; library check; service: run in the service, intake, stop batch, stop drive, eject | read passes, extract files, minutes per disc and the sound come from Settings, not the page; the catalogue's filter by kind and photo thumbnails; a disc's track/file list, opening an extracted file and Read Again for one disc; the Duplicates… dialog; Open Library Folder and a queue row's folder; the batch report does not open by itself; the weekly library-check timer |
+| App window | sidebar with a drawer on narrow windows; Ctrl+Return, Ctrl+., F5; Ctrl+1…9 open the GTK app's pages in its order (Disc backup, Audio CD, Disc library, Disk rescue, Files, Diagnose, Images, Salvage, Create image; each sidebar row shows its key, File backup has none); Ctrl+, Settings, Ctrl+O open an image, Ctrl+? the shortcuts sheet, Ctrl+Q quit, F10 and the ⋮ button the main menu (Settings, Keyboard shortcuts, About, Quit); closing or quitting while a job runs asks first ("Show the job" / "Keep running"); a desktop notification when a job ends (Settings "notify when a job ends", `drivesalvage-notify` as the GTK app); the Settings colour scheme (system, light, dark) | the sidebar keeps its own order (File backup 4th) |
+| Disc backup | drive, disc, eject, polling; folder, read passes, extract files, eject when finished, the error-correction switch; start, open project, cancel, read damaged areas again, re-export, open folder; live map; verdict; file list with a filter (all, damaged and lost, intact), Open file and Open files folder; Save damaged files… (every file, damaged ones with zeros, into a new folder); Repair with ECC… (an ECC file or the built-in data, then re-export) | — |
+| Audio CD | drive, read disc, tracks with CD-TEXT, ISRC, MCN; folder, name, mode, FLAC/WAV, read offset; AccurateRip; MusicBrainz names with a chooser for several releases; live rip, results, open folder; Verify a rip… checks an earlier rip's `NAME.json` | — |
+| Disc library | library folder, drives, batch name; presets (apply, save, delete); duplicates, copy protection, limits; start, stop, retry the discs that need another pass; drive cards, live map, queue (a row opens its disc's folder); batch reports (the report opens when a batch ends); catalogue search and filter by kind of file, photo thumbnails; a disc's tracks and files, open an extracted file, Read again for one disc; disc title and notes; Duplicates…; Open library folder; export HTML, rebuild; library check and the weekly check (the same systemd user timer as the GTK app); service: run in the service, intake, stop batch, stop drive, eject; the chip says SERVICE while the service runs a batch | read passes, extract files, minutes per disc and the sound are set in Settings (shared with the GTK app), not repeated on the page: they rarely change per batch and the page is already dense |
 | Drives | list, refresh, identity, firmware, SMART health, on to Diagnose | — |
 | Work log | jobs, a job's log, only problems, open folder, refresh | — |
 | Disk rescue | disks with SMART and marks, an image file instead; folder, name, continue a rescue; every read option; live safety checks and the allow switches; start, cancel, map, open folder, browse the files | — |
 | Files | image and map, lost partitions, read files; tree, deleted files, search; photo preview; copy the selection, several marked rows or everything; open folder | — |
 | Diagnose | device or saved reports; state, findings, recoverable, next steps, do not, firmware; the next step's page; Copy report | — |
-| Images | open an image, import a redumper dump; layout, map, files with a filter; extract, convert with repair, verify, hashes, DAT check, on to Salvage | "Show in its folder" for the opened image |
-| Salvage | image, map, results folder, previews, PhotoRec; salvage, open folder, carved files, a file's preview and shortened copy | the preview is opened outside the app, not shown inline |
+| Images | open an image, "Show in its folder", import a redumper dump; layout, map, files with a filter; extract, convert with repair, verify, hashes, DAT check, on to Salvage | — |
+| Salvage | image, map, results folder, PhotoRec; salvage, open folder, carved files; previews shown in the app (in each row and larger for the selected file) and opened outside; a file's shortened copy | — |
 | Create image | every mastering option, the live layout preview, create; percentage | — |
 | Burn | disc or stick, image or folder; test write, erase, appendable, unmount, read back; the dry run with the drive and disc checks and the identity; Writing gate, typed identity, write, progress, cancel | — |
 | Error correction | create, image for burning, verify, repair, repair a project | — |
 | Virtual drives | service, start at login; add with replayed damage; change disc, eject, close, remove, open its files, data mounts; live list | — |
-| Tape capture | camera state, hints, the udev fix with Copy commands; transport; capture settings, capture, scenes, recover, MP4 copies, projects | tape status and time code are read on page open and F5, not every few seconds |
-| Settings | every job and opt-in setting, alerts with a test | the colour scheme is stored for the GTK app (the Slint app is always dark); "notify when a job ends" has no effect yet; alerts save with one button |
+| Tape capture | camera state, hints, the udev fix with Copy commands; transport; capture settings, capture, scenes, recover, MP4 copies, projects; tape status and time code read again every two seconds while the page is shown | — |
+| Settings | every job and opt-in setting, alerts with a test; the colour scheme applied to this app (a tuned light palette, also checked for WCAG AA); "notify when a job ends" | alerts save with one Save button for all their fields (a deliberate difference of layout, same settings file) |
 
-Zvol extraction (`crates/zfs/src/zvol.rs`) has no appcore API yet, so
-neither app offers it on the Files page.
+A ZFS volume (zvol) is copied out on the Files page as a sparse disk image
+(`appcore::sources::zfs_copy_volume` over `drivesalvage-zfs`'s
+`extract_volume`; damaged blocks as zeros with a `.damage.json` sidecar),
+then opened there as an image. The GTK app does not offer this yet.
 
 ## Licence
 

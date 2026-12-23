@@ -561,8 +561,23 @@ mod tests {
         assert!(matches!(r.lock(true, false), Err(Error::Locked(_))));
         assert!(matches!(r.lock(false, false), Err(Error::Locked(_))));
         drop(l);
-        let a = r.lock(false, false).unwrap();
-        let _b = o.lock(false, false).unwrap();
+        // A child that another test in this process is spawning holds a copy
+        // of the lock's descriptor until its exec (flock locks belong to the
+        // open file description), so the first try right after the drop may
+        // still see the lock: try for a while.
+        let relock = |repo: &Repo| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match repo.lock(false, false) {
+                    Err(Error::Locked(_)) if std::time::Instant::now() < until => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    other => break other.unwrap(),
+                }
+            }
+        };
+        let a = relock(&r);
+        let _b = relock(&o);
         drop(a);
         assert!(matches!(
             Repo::open(&d.join("nothing")),

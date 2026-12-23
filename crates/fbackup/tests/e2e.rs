@@ -2,7 +2,9 @@
 //! End-to-end tests of the file backup engine on generated trees of files:
 //! backup and restore (bytes and metadata), deduplication of incremental
 //! runs (measured), verify on flipped bits, parity repair, prune,
-//! cancellation, unreadable sources and damaged repositories.
+//! cancellation, unreadable sources, damaged repositories and hard link
+//! groups (full and partial restores, snapshots made before links were
+//! recorded).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -817,4 +819,334 @@ fn hostile_repository_never_panics() {
         let _ = run_with(&r, &opts(&[&src]), &LocalFs);
         let _ = fs::remove_dir_all(&bad);
     }
+}
+
+/// A source with two hard link groups, a name whose other link is outside
+/// the source, and a plain file.
+fn make_linked_tree(base: &Path) -> PathBuf {
+    let src = base.join("data");
+    fs::create_dir_all(src.join("sub/deep")).unwrap();
+    fs::write(src.join("a.bin"), noise(11, 300_000)).unwrap();
+    fs::hard_link(src.join("a.bin"), src.join("sub/a2.bin")).unwrap();
+    fs::hard_link(src.join("a.bin"), src.join("sub/deep/a3")).unwrap();
+    fs::write(src.join("b.txt"), text(12, 50_000)).unwrap();
+    fs::hard_link(src.join("b.txt"), src.join("b-link")).unwrap();
+    fs::write(base.join("outside"), b"half in, half out").unwrap();
+    fs::hard_link(base.join("outside"), src.join("half")).unwrap();
+    fs::write(src.join("single.txt"), b"alone").unwrap();
+    src
+}
+
+fn ino(p: &Path) -> (u64, u64) {
+    let m = fs::symlink_metadata(p).unwrap();
+    (m.ino(), m.nlink())
+}
+
+#[test]
+fn hard_links_are_recorded_and_restored() {
+    let t = Tmp::new("hardlinks");
+    let src = make_linked_tree(&t.0);
+    let repo = small_repo(&t.join("repo"), None);
+    let r = run(&repo, &opts(&[&src]));
+    assert!(r.complete, "{:?}", r.errors);
+    assert_eq!(r.stats.files, 7);
+    // b-link sorts before b.txt, so b.txt, sub/a2.bin and sub/deep/a3 are
+    // recorded as further names and not read again.
+    assert_eq!(r.stats.files_linked, 3);
+    let (_, s) = repo.find_snapshot("latest").unwrap();
+    assert_ne!(
+        s.flags & drivesalvage_fbackup::format::SNAPSHOT_HARDLINKS,
+        0
+    );
+
+    let out = t.join("out");
+    let rr = restore_to(&repo, "latest", &out);
+    assert!(rr.ok(), "{:?}", rr.damaged);
+    assert!(rr.warnings.is_empty(), "{:?}", rr.warnings);
+    assert_eq!((rr.files, rr.files_intact, rr.hard_links), (7, 7, 3));
+    let o = out.join("data");
+    let a = ino(&o.join("a.bin"));
+    assert_eq!(a.1, 3);
+    assert_eq!(ino(&o.join("sub/a2.bin")), a);
+    assert_eq!(ino(&o.join("sub/deep/a3")), a);
+    let b = ino(&o.join("b.txt"));
+    assert_eq!(b.1, 2);
+    assert_eq!(ino(&o.join("b-link")), b);
+    assert_ne!(a.0, b.0);
+    // The other name of `half` was not backed up: a plain file.
+    assert_eq!(ino(&o.join("half")).1, 1);
+    assert_eq!(ino(&o.join("single.txt")).1, 1);
+    assert_eq!(fs::read(o.join("sub/deep/a3")).unwrap(), noise(11, 300_000));
+    assert_eq!(fs::read(o.join("half")).unwrap(), b"half in, half out");
+    assert_eq!(snapshot_of(&src, false), snapshot_of(&o, false));
+
+    // ls reports the groups.
+    let mut groups = BTreeMap::new();
+    browse::ls(&repo, &s, None, true, &mut |e| {
+        groups.insert(e.path.clone(), (e.link_group.clone(), e.nlink));
+    })
+    .unwrap();
+    let ga = &groups["data/a.bin"];
+    assert!(ga.0.is_some());
+    assert_eq!(ga.1, Some(3));
+    assert_eq!(&groups["data/sub/a2.bin"], ga);
+    assert_eq!(&groups["data/sub/deep/a3"], ga);
+    assert_ne!(groups["data/b.txt"].0, ga.0);
+    assert_eq!(groups["data/half"].1, Some(2));
+    assert_eq!(groups["data/single.txt"], (None, None));
+    assert_eq!(groups["data/sub"], (None, None));
+    let mut json = Vec::new();
+    browse::ls(&repo, &s, Some("data/sub"), false, &mut |e| {
+        json.push(serde_json::to_value(e).unwrap())
+    })
+    .unwrap();
+    let a2 = json
+        .iter()
+        .find(|v| v["path"] == "data/sub/a2.bin")
+        .unwrap();
+    assert_eq!(a2["link_group"], serde_json::json!(ga.0));
+    assert_eq!(a2["nlink"], 3);
+    let deep = json.iter().find(|v| v["path"] == "data/sub/deep").unwrap();
+    assert!(deep.get("link_group").is_none());
+
+    // An unchanged second run gives the same listings (dedup intact).
+    let r2 = run(&repo, &opts(&[&src]));
+    assert_eq!(r2.stats.files_linked, 3);
+    assert_eq!(r2.stats.files_unchanged, 4);
+    let (_, s2) = repo.find_snapshot(&r2.snapshot.hex()).unwrap();
+    assert_eq!(s2.tree, s.tree);
+    assert!(verify_full(&repo, false).ok());
+}
+
+#[test]
+fn partial_restore_links_only_what_it_restores() {
+    let t = Tmp::new("hardlinks-part");
+    let src = make_linked_tree(&t.0);
+    let repo = small_repo(&t.join("repo"), None);
+    run(&repo, &opts(&[&src]));
+    let (_, s) = repo.find_snapshot("latest").unwrap();
+    let part = |name: &str, paths: &[&str]| {
+        let dest = t.join(name);
+        let o = restore::Options {
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            ..restore::Options::default()
+        };
+        let r = restore::restore(&repo, &s, &dest, &o, &|| false, &mut |_| {}).unwrap();
+        assert!(r.ok() && r.warnings.is_empty(), "{:?}", r.warnings);
+        (dest.join("data"), r)
+    };
+    // Two of the three names of a.bin: linked to each other.
+    let (o, r) = part("p1", &["data/sub"]);
+    assert_eq!(r.hard_links, 1);
+    let a2 = ino(&o.join("sub/a2.bin"));
+    assert_eq!(a2.1, 2);
+    assert_eq!(ino(&o.join("sub/deep/a3")), a2);
+    assert!(!o.join("a.bin").exists());
+    // One name of a group alone: a plain file.
+    let (o, r) = part("p2", &["data/b.txt"]);
+    assert_eq!((r.files, r.hard_links), (1, 0));
+    assert_eq!(ino(&o.join("b.txt")).1, 1);
+    assert_eq!(fs::read(o.join("b.txt")).unwrap(), text(12, 50_000));
+    // Names from separate --path arguments of one source link too.
+    let (o, r) = part("p3", &["data/sub/deep", "data/a.bin", "data/b-link"]);
+    assert_eq!((r.files, r.hard_links), (3, 1));
+    let a = ino(&o.join("a.bin"));
+    assert_eq!(a.1, 2);
+    assert_eq!(ino(&o.join("sub/deep/a3")), a);
+    assert_eq!(ino(&o.join("b-link")).1, 1);
+}
+
+type Fix<'a> = &'a dyn Fn(&str, &mut drivesalvage_fbackup::tree::Node);
+
+/// Rewrites every listing below `id` with `fix` applied to each node (its
+/// path) into `w`; returns the new id.
+fn rewrite_trees(
+    repo: &Repo,
+    idx: &drivesalvage_fbackup::index::Index,
+    id: &drivesalvage_fbackup::Id,
+    base: &str,
+    fix: Fix,
+    w: &mut drivesalvage_fbackup::pack::PackWriter,
+    added: &mut std::collections::HashSet<drivesalvage_fbackup::Id>,
+) -> drivesalvage_fbackup::Id {
+    use drivesalvage_fbackup::pack::{Compression, Kind};
+    let mut tree = repo.tree(idx, id).unwrap();
+    for n in &mut tree.nodes {
+        let path = format!("{base}/{}", n.name);
+        fix(&path, n);
+        if let Some(sub) = n.subtree {
+            n.subtree = Some(rewrite_trees(repo, idx, &sub, &path, fix, w, added));
+        }
+    }
+    let b = tree.encode();
+    let new = drivesalvage_fbackup::Id::of(&b);
+    if added.insert(new) && !idx.contains(&new) {
+        w.add(new, Kind::Tree, Compression::None, b.len() as u32, &b)
+            .unwrap();
+    }
+    new
+}
+
+/// A copy of snapshot `s` with its listings rewritten by `fix` (new
+/// listings in a new pack and index); returns its root listing.
+fn rewritten(
+    repo: &Repo,
+    s: &drivesalvage_fbackup::snapshot::Snapshot,
+    fix: Fix,
+) -> drivesalvage_fbackup::Id {
+    let (idx, _) = repo.load_index().unwrap();
+    let tmp = repo.tmp_path("pack");
+    let mut w = drivesalvage_fbackup::pack::PackWriter::create(tmp.clone()).unwrap();
+    let root = rewrite_trees(
+        repo,
+        &idx,
+        &s.tree,
+        "",
+        fix,
+        &mut w,
+        &mut Default::default(),
+    );
+    let (pack_id, entries, _) = w.finish().unwrap();
+    repo.move_into_place(
+        &tmp,
+        &drivesalvage_fbackup::pack::pack_path(&repo.root, &pack_id),
+    )
+    .unwrap();
+    let locs: Vec<_> = entries
+        .into_iter()
+        .map(|entry| drivesalvage_fbackup::index::Loc {
+            pack: pack_id,
+            entry,
+        })
+        .collect();
+    repo.write_index(&locs).unwrap();
+    root
+}
+
+#[test]
+fn snapshot_without_link_groups_still_restores() {
+    let t = Tmp::new("hardlinks-old");
+    let src = make_linked_tree(&t.0);
+    let repo = small_repo(&t.join("repo"), None);
+    run(&repo, &opts(&[&src]));
+    let (_, s) = repo.find_snapshot("latest").unwrap();
+    // The same snapshot as an older version wrote it: no `link` in the
+    // listings, flags 0.
+    let root = rewritten(&repo, &s, &|_, n| n.link = None);
+    let (idx, _) = repo.load_index().unwrap();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let raw = repo.blob(&idx, &id).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("\"link\""));
+        let tree = repo.tree(&idx, &id).unwrap();
+        stack.extend(tree.nodes.iter().filter_map(|n| n.subtree));
+    }
+    let mut old = s.clone();
+    old.tree = root;
+    old.flags = 0;
+    old.time_ns += 1;
+    old.stats.files_linked = 0;
+    // An old snapshot file has no `files_linked` either.
+    let mut v: serde_json::Value = serde_json::from_slice(&old.encode()).unwrap();
+    v["stats"].as_object_mut().unwrap().remove("files_linked");
+    let mut bytes = serde_json::to_vec_pretty(&v).unwrap();
+    bytes.push(b'\n');
+    let id = drivesalvage_fbackup::Id::of(&bytes);
+    repo.write_atomic(&repo.snapshot_path(&id), &bytes).unwrap();
+    let (_, back) = repo.find_snapshot(&id.hex()).unwrap();
+    assert_eq!((back.flags, back.tree), (0, root));
+
+    let out = t.join("out");
+    let rr = restore_to(&repo, &id.hex(), &out);
+    assert!(rr.ok() && rr.warnings.is_empty(), "{:?}", rr.warnings);
+    assert_eq!((rr.files, rr.files_intact, rr.hard_links), (7, 7, 0));
+    let o = out.join("data");
+    // Restored as separate files, as before, with the right content.
+    assert_eq!(ino(&o.join("a.bin")).1, 1);
+    assert_eq!(ino(&o.join("sub/a2.bin")).1, 1);
+    assert_eq!(snapshot_of(&src, false), snapshot_of(&o, false));
+    let mut groups = 0;
+    browse::ls(&repo, &back, None, true, &mut |e| {
+        groups += usize::from(e.link_group.is_some())
+    })
+    .unwrap();
+    assert_eq!(groups, 0);
+    assert!(verify_full(&repo, false).ok());
+    // A new run with the old snapshot as parent records the groups again.
+    let o2 = Options {
+        parent: Parent::Id(id),
+        ..opts(&[&src])
+    };
+    let r = run(&repo, &o2);
+    assert_eq!(r.parent, Some(id));
+    assert_eq!(r.stats.files_linked, 3);
+}
+
+#[test]
+fn hostile_link_groups_are_not_trusted() {
+    let t = Tmp::new("hardlinks-hostile");
+    let src = make_linked_tree(&t.0);
+    let repo = small_repo(&t.join("repo"), None);
+    run(&repo, &opts(&[&src]));
+    let (_, s) = repo.find_snapshot("latest").unwrap();
+    let ga = {
+        let (idx, _) = repo.load_index().unwrap();
+        restore::lookup(&repo, &idx, &s.tree, "data/a.bin")
+            .unwrap()
+            .link
+            .unwrap()
+    };
+    // single.txt claims a.bin's group (other content), a folder and a
+    // symlink claim it too: none of them is linked.
+    let root = rewritten(&repo, &s, &move |p, n| {
+        if matches!(p, "/data/single.txt" | "/data/sub/deep") {
+            n.link = Some(ga);
+        }
+    });
+    let mut bad = s.clone();
+    bad.tree = root;
+    bad.time_ns += 1;
+    let id = repo.write_snapshot(&bad).unwrap();
+    let out = t.join("out");
+    let rr = restore_to(&repo, &id.hex(), &out);
+    assert!(rr.ok(), "{:?}", rr.damaged);
+    assert_eq!(rr.hard_links, 3);
+    assert_eq!(rr.warnings.len(), 1, "{:?}", rr.warnings);
+    assert!(
+        rr.warnings[0].contains("other content"),
+        "{:?}",
+        rr.warnings
+    );
+    let o = out.join("data");
+    assert_eq!(ino(&o.join("a.bin")).1, 3);
+    assert_eq!(ino(&o.join("single.txt")).1, 1);
+    assert_eq!(fs::read(o.join("single.txt")).unwrap(), b"alone");
+    assert!(o.join("sub/deep").is_dir());
+    // Separate sources never share a group, even with the same key and
+    // the same content.
+    let src2 = t.join("data2");
+    fs::create_dir_all(&src2).unwrap();
+    fs::write(src2.join("x"), noise(11, 300_000)).unwrap();
+    fs::hard_link(src2.join("x"), src2.join("y")).unwrap();
+    let r = run(&repo, &opts(&[&src, &src2]));
+    assert_eq!(r.stats.files_linked, 4);
+    let (_, two) = repo.find_snapshot(&r.snapshot.hex()).unwrap();
+    let mut same = two.clone();
+    same.tree = rewritten(&repo, &two, &move |p, n| {
+        if p.starts_with("/data2/") {
+            n.link = Some(ga);
+        }
+    });
+    same.time_ns += 1;
+    let id = repo.write_snapshot(&same).unwrap();
+    let out2 = t.join("out2");
+    let rr = restore_to(&repo, &id.hex(), &out2);
+    assert!(rr.ok() && rr.warnings.is_empty(), "{:?}", rr.warnings);
+    assert_eq!(rr.hard_links, 4);
+    let x = ino(&out2.join("data2/x"));
+    assert_eq!(x.1, 2);
+    assert_eq!(ino(&out2.join("data2/y")), x);
+    let a = ino(&out2.join("data/a.bin"));
+    assert_eq!(a.1, 3);
+    assert_ne!(x.0, a.0);
 }
