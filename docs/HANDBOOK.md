@@ -201,7 +201,7 @@ left with the pages in four groups:
 |---|---|
 | BACKUP | Disc backup, Audio CD, Disc library, File backup |
 | RESCUE | Disk rescue, Files, Diagnose |
-| IMAGES | Images, Salvage, Create image, Burn, Error correction, Virtual drives |
+| IMAGES | Images, Salvage, Data tapes & archives, Create image, Burn, Error correction, Virtual drives |
 | SYSTEM | Drives, Work log, Tape capture, Settings, About |
 
 Below them, **DRIVES** lists your optical drives with a light each (green:
@@ -780,6 +780,11 @@ sudo drivesalvage image /dev/sdX rescue.img rescue.map --allow-device-source --c
 - A USB disk that keeps dropping off: add `--wait-reconnect` (waits up to 600
   s for the *same* disk, recognised by model, serial and size) and
   `--read-timeout 10`. Both need root.
+- A disk whose reads hang for a long time: `--command-timeout 5000` reads
+  an sd disk (SATA, USB, UAS) with SCSI READ (16) and gives up on each
+  command after 5000 ms instead of the kernel's 30 s. A block that times
+  out is skipped and tried again in a later phase. Off by default; details
+  in [RECOVERY.md](RECOVERY.md#disks-image---command-timeout-ms).
 - `--engine ddrescue` runs GNU ddrescue (package `gddrescue`) with the same
   plan. The map is a normal GNU ddrescue mapfile either way, so you can switch
   between drivesalvage and ddrescue on the same rescue.
@@ -900,6 +905,35 @@ drivesalvage master ~/Pictures/2024 -o family-2024.iso --joliet --rock-ridge --v
 names readable on Windows and Linux. Files of 4 GiB or more need
 `--iso-level 3`, or UDF (`--udf 2.60 --bridge`). `master` never writes over an
 existing file without `--force`.
+
+### Data tapes and damaged archives (app)
+
+Open **Data tapes & archives**. On **READ A TAPE**, choose the drive (LTO,
+DDS, DLT, AIT on SAS or SCSI; the page shows the drive, the cartridge, its
+density and any TapeAlert flags such as *Clean now*), choose where the tape
+files go under *Save tape files in* (a new folder `tape-DATE` is made
+inside), and press **Read tape** (Ctrl+Return). Every tape file becomes a
+`file-NNNN.bin` with its bad blocks listed; the counts move as it reads,
+and **Stop** (Ctrl+.) asks first and keeps what was read. The tape is read
+from where it is: rewinding, loading and unloading (and *Rewind first*)
+only work after you switch on **Allow tape motion**, which is off by
+default because every pass wears an old tape. Nothing is ever written to
+the tape.
+
+When the read ends, each tape file shows its format; **Open** opens it on
+the **ARCHIVES** tab (an NTBackup / Backup Exec or LTFS tape opens as a
+whole with **Open MTF backup**). On that tab you can also open an archive
+file, a `.bkf` or a tape read folder yourself. It lists every member as
+intact, damaged, lost, encrypted or unsupported (*Show* filters them;
+selecting one shows the missing byte ranges), and NTBackup backups show
+their backup sets. A backup that goes on on another tape or file says so:
+**Add next tape/file…** reads them together. Encrypted or
+password-protected sets are listed and explained, never decrypted. Select
+a folder or mark rows with Space, then **Extract chosen** or **Extract
+all**: the files go into a new folder next to the archive (or where you
+choose), damaged files only with *Include damaged files* (missing bytes
+as zeros, with a note). The same as `drivesalvage tape read` and
+`drivesalvage unpack` ([SCSI.md](SCSI.md#tapes), [UNPACK.md](UNPACK.md)).
 
 ## 9. ECC protection for your archive
 
@@ -1066,8 +1100,11 @@ More:
 - By default the disc is finalized. `--multisession` leaves it appendable.
 - The source can never be the disc being written.
 
-Burning has been tested against a virtual recorder only, not yet on a real
-drive. Make your first burns with discs you can afford to lose. Detail:
+Burning has been tested against a virtual recorder and on one real drive
+with a CD-R: an audio session with CD-TEXT, then a data session appended
+and finalized, both verified ([HWTEST.md](HWTEST.md#real-cd-test-2026-12-22)).
+DVD, Blu-ray and rewritable discs have not been burned on a real drive yet.
+Make your first burns with discs you can afford to lose. Detail:
 [BURN.md](BURN.md).
 
 ### Writing an image to a USB stick

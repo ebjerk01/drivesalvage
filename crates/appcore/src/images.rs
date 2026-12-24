@@ -405,7 +405,7 @@ fn tool_progress<'a, F: FnMut(Update) + ?Sized>(
         if pct != last || done == total {
             last = pct;
             update(Update::Fraction(
-                (total > 0).then(|| done as f64 / total as f64),
+                (total > 0).then_some(done as f64 / total as f64),
                 title.to_owned(),
             ));
         }

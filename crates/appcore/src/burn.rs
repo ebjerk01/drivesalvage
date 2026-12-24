@@ -388,7 +388,7 @@ pub fn progress(line: &Value) -> Option<(Option<f64>, String)> {
                     p["done"].as_u64().unwrap_or(0),
                     p["total"].as_u64().unwrap_or(0),
                 );
-                let f = (t > 0).then(|| d as f64 / t as f64);
+                let f = (t > 0).then_some(d as f64 / t as f64);
                 let pct = f.map_or(String::new(), |f| format!(" ({:.0} %)", f * 100.0));
                 // Blank, format and close count in 1/65536 of the whole.
                 if matches!(phase, "blank" | "format" | "close") {
@@ -413,7 +413,7 @@ pub fn progress(line: &Value) -> Option<(Option<f64>, String)> {
         _ => "Working",
     };
     Some((
-        (t > 0).then(|| d as f64 / t as f64),
+        (t > 0).then_some(d as f64 / t as f64),
         format!(
             "{what}: {} of {} ({}/s)",
             human::bytes(d),

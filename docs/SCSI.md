@@ -165,6 +165,13 @@ the tape.
 | `tape read DEV OUTDIR` | every tape file from the current position into its own image, with a map and a report |
 | `tape rewind/load/unload DEV --allow-tape-motion` | move the tape |
 
+Also in the app: **Data tapes & archives → Read a tape** lists the tape
+drives, identifies the selected one (TapeAlert from log page 12h only),
+reads the tape as a logged job with live counts and opens each tape file
+in the Archives tab; rewind, load and unload (and rewind first) need the
+page's **Allow tape motion** switch, off by default
+(`appcore::datatape`; [GUI.md](GUI.md)).
+
 ## identify
 
 - INQUIRY, VPD 80h (serial) and 83h (WWN).
@@ -248,4 +255,6 @@ backup set on the tape; a backup spanning several tapes is read with
   block sizes and lengths written. `scsi_debug` keeps only the first 4
   bytes of a tape block, so contents and format detection are checked by
   the unit tests, and it has no cartridge memory or REPORT DENSITY SUPPORT.
+- `scripts/vtest/guitapetest.sh`: the same simulated tape read through
+  the desktop app's Data tapes & archives page (`tests/tape_e2e.rs`).
 - Not yet run on a real tape drive; see [HWTEST.md](HWTEST.md#scsi-disks-and-tapes).

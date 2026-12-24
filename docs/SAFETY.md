@@ -3,7 +3,7 @@
 
 The first rule of recovery: **do not make it worse.**
 
-## Read-only by construction (v0.x)
+## Read-only by construction
 
 Everything below holds unless the user chooses one of the two write
 policies. Those are `Policy::WriteMedium` for burning, through `burn
@@ -626,7 +626,11 @@ guide: [BURN.md](BURN.md).
   state always comes from READ DISC INFORMATION afterwards.
 - **Read-back.** Verification after the burn uses only read-only commands.
 - **Testing so far.** Tested against the writable virtual recorder (in
-  process) only; nothing has been burned on a real drive yet. The hardware
+  process and through the kernel), and on one real drive: on 2026-12-22 a
+  CD-R was burned in two sessions (audio session at once with CD-TEXT, then
+  a data session appended track at once and finalized), and both burns
+  verified ([HWTEST.md](HWTEST.md#real-cd-test-2026-12-22)). DVD, BD and
+  rewritable media have not been burned on a real drive yet. The hardware
   checklist is in BURN.md.
 
 ## Recovery engine read extensions (opt-in)

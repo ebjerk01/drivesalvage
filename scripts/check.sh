@@ -4,13 +4,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Blob guard: tracked files must not be firmware/images or larger than 512 KiB.
-# Outside a git checkout (e.g. a synced copy on a build host) fall back to find.
+# Blob guard: tracked files must not be firmware/images, Python byte code or
+# larger than 512 KiB. Outside a git checkout (e.g. a synced copy on a build
+# host) fall back to find, which skips the byte code Python leaves behind
+# (git-ignored, so it is never committed).
 list_files() {
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git ls-files -z
   else
-    find . \( -path ./target -o -path ./.git \) -prune -o -type f -printf '%P\0'
+    find . \( -path ./target -o -path ./.git -o -name __pycache__ \) -prune -o -type f -printf '%P\0'
   fi
 }
 bad=0
@@ -20,6 +22,9 @@ while IFS= read -r -d '' f; do
   esac
   if [[ "$f" =~ \.(bin|rom|img|iso|dd|e01|fw|hex|mapfile)$ ]]; then
     echo "blob guard: forbidden file type: $f"; bad=1
+  fi
+  if [[ "$f" =~ \.py[co]$ || "$f" =~ (^|/)__pycache__/ ]]; then
+    echo "blob guard: Python byte code: $f"; bad=1
   fi
   size=$(wc -c <"$f")
   limit=524288
@@ -43,7 +48,17 @@ fi
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+# --show-output keeps each passing test's output in the log, so the tests that
+# skipped some or all of their checks for want of a tool or fixture can be
+# counted (scripts/test-skips.sh, docs/TESTING.md). The console shows the
+# usual output without the passing tests' output sections.
+test_log=$(mktemp)
+trap 'rm -f "$test_log"' EXIT
+cargo test --workspace -- --show-output 2>&1 | tee "$test_log" | awk '
+  /^successes:$/ { hide = 1; next }
+  /^failures:$/ || /^test result:/ { hide = 0 }
+  !hide'
+scripts/test-skips.sh "$test_log"
 
 # The app core stays free of GUI toolkits (crates/appcore/README.md).
 scripts/check-appcore.sh

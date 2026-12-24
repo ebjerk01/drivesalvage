@@ -745,6 +745,23 @@ fn out_dir_ok(p: &Path) -> Result<(), String> {
     }
 }
 
+/// Live counts of a `tape read` (the desktop app's progress).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ReadProgress {
+    /// The tape file being read (0-based).
+    pub file: u32,
+    /// Tape files finished.
+    pub files_done: u32,
+    /// Blocks so far, bad ones included.
+    pub blocks: u64,
+    /// Bytes in the images so far.
+    pub bytes: u64,
+    /// Blocks that could not be read so far.
+    pub bad_blocks: u64,
+    /// Blocks of the current tape file.
+    pub file_blocks: u64,
+}
+
 /// `tape read`: everything from the current position (or BOT with
 /// `--rewind`) into `o.out`. `stop` is polled between commands.
 pub fn read<T: Transport>(
@@ -752,6 +769,18 @@ pub fn read<T: Transport>(
     o: &ReadOpts,
     stop: &dyn Fn() -> bool,
     live: &mut dyn Write,
+) -> Result<TapeReadReport, String> {
+    read_with_progress(t, o, stop, live, &mut |_| {})
+}
+
+/// [`read`] that also reports [`ReadProgress`] after every block and at
+/// the end of every tape file.
+pub fn read_with_progress<T: Transport>(
+    t: &mut T,
+    o: &ReadOpts,
+    stop: &dyn Fn() -> bool,
+    live: &mut dyn Write,
+    progress: &mut dyn FnMut(&ReadProgress),
 ) -> Result<TapeReadReport, String> {
     let inq = inquiry(t).map_err(|e| format!("{}: {}", e.step, e.error))?;
     if !inq.is_tape() {
@@ -818,6 +847,22 @@ pub fn read<T: Transport>(
     let mut end = String::new();
     let mut stopped_on_error = false;
     let mut empty_run = 0u32;
+    // Blocks, bytes and bad blocks of the finished tape files.
+    let mut before = (0u64, 0u64, 0u64);
+    let tell = |progress: &mut dyn FnMut(&ReadProgress),
+                index: u32,
+                done: u32,
+                before: (u64, u64, u64),
+                f: &TapeFile| {
+        progress(&ReadProgress {
+            file: index,
+            files_done: done,
+            blocks: before.0 + f.blocks,
+            bytes: before.1 + f.bytes,
+            bad_blocks: before.2 + f.bad_blocks.len() as u64,
+            file_blocks: f.blocks,
+        })
+    };
     'files: for index in 0.. {
         if o.max_files.is_some_and(|m| index >= m) {
             end = format!("--max-files {index} reached");
@@ -882,6 +927,7 @@ pub fn read<T: Transport>(
                         f.blocks += blocks;
                         f.bytes += bytes as u64;
                         here = here.map(|h| h + blocks);
+                        tell(progress, index, files.len() as u32, before, &f);
                         if overlength {
                             f.bad_blocks.push(BadBlock {
                                 block_in_file: f.blocks - 1,
@@ -945,6 +991,7 @@ pub fn read<T: Transport>(
                     });
                     f.blocks += 1;
                     push_run(&mut f.block_runs, 0, 1);
+                    tell(progress, index, files.len() as u32, before, &f);
                     here = rd.pos().or(here.map(|h| h + 1));
                     bad_run += 1;
                     let _ = writeln!(
@@ -994,7 +1041,20 @@ pub fn read<T: Transport>(
                 "tape: file {index}: {} blocks, {} bytes, {} ({})",
                 f.blocks, f.bytes, f.format.detail, f.ended_by
             );
+            before = (
+                before.0 + f.blocks,
+                before.1 + f.bytes,
+                before.2 + f.bad_blocks.len() as u64,
+            );
             files.push(f);
+            progress(&ReadProgress {
+                file: index,
+                files_done: files.len() as u32,
+                blocks: before.0,
+                bytes: before.1,
+                bad_blocks: before.2,
+                file_blocks: 0,
+            });
         }
         if finished {
             break 'files;
@@ -1150,11 +1210,38 @@ pub fn render_read(r: &TapeReadReport) -> String {
 
 // ---- command line --------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Motion {
+/// A tape movement (Effect::TapeMotion).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motion {
     Rewind,
     Load,
     Unload,
+}
+
+/// Move the tape: only with `allowed` (`--allow-tape-motion`, or the
+/// desktop app's tape-motion switch), and only on a tape drive. Returns
+/// "REWIND: done" and the like.
+pub fn move_tape<T: Transport>(t: &mut T, what: Motion, allowed: bool) -> Result<String, String> {
+    if !allowed {
+        return Err("this moves the tape (Effect::TapeMotion): add --allow-tape-motion".into());
+    }
+    inquiry(t)
+        .and_then(|q| {
+            if q.is_tape() {
+                Ok(())
+            } else {
+                Err(step("INQUIRY", "not a tape drive"))
+            }
+        })
+        .map_err(|e| format!("{}: {}", e.step, e.error))?;
+    let (c, name) = match what {
+        Motion::Rewind => (cmd::rewind(), "REWIND"),
+        Motion::Load => (cmd::load_unload(true), "LOAD"),
+        Motion::Unload => (cmd::load_unload(false), "UNLOAD"),
+    };
+    tsend(t, Policy::ReadOnlyWithTapeMotion, &c, 0, name)
+        .map(|_| format!("{name}: done"))
+        .map_err(|e| format!("{}: {}", e.step, e.error))
 }
 
 #[derive(Debug, Clone)]
@@ -1306,31 +1393,10 @@ fn exec_on<T: Transport>(
             }
             Err(e) => Done::fail(format!("tape read: {e}")),
         },
-        TapeCmd::Move { what, allowed, .. } => {
-            if !allowed {
-                return Done::fail(
-                    "this moves the tape (Effect::TapeMotion): add --allow-tape-motion",
-                );
-            }
-            if let Err(e) = inquiry(t).and_then(|q| {
-                if q.is_tape() {
-                    Ok(())
-                } else {
-                    Err(step("INQUIRY", "not a tape drive"))
-                }
-            }) {
-                return Done::fail(format!("{}: {}", e.step, e.error));
-            }
-            let (c, name) = match what {
-                Motion::Rewind => (cmd::rewind(), "REWIND"),
-                Motion::Load => (cmd::load_unload(true), "LOAD"),
-                Motion::Unload => (cmd::load_unload(false), "UNLOAD"),
-            };
-            match tsend(t, Policy::ReadOnlyWithTapeMotion, &c, 0, name) {
-                Ok(_) => Done::ok(format!("{name}: done")),
-                Err(e) => Done::fail(format!("{}: {}", e.step, e.error)),
-            }
-        }
+        TapeCmd::Move { what, allowed, .. } => match move_tape(t, *what, *allowed) {
+            Ok(s) => Done::ok(s),
+            Err(e) => Done::fail(e),
+        },
     }
 }
 

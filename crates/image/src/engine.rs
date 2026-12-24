@@ -933,7 +933,7 @@ impl<'a> Engine<'a> {
             current_rate,
             average_rate,
             run_time_s: run,
-            remaining_s: (average_rate > 0.0).then(|| remaining as f64 / average_rate),
+            remaining_s: (average_rate > 0.0).then_some(remaining as f64 / average_rate),
             since_last_good_s: now.saturating_sub(self.last_good).as_secs_f64(),
         }
     }

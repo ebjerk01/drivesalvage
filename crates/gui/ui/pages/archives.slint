@@ -1,0 +1,655 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Data tapes & archives: two tabs. Read a tape: the SCSI tape drives, a
+// drive's identity, cartridge and TapeAlert flags, the read options, the
+// tape movements behind their opt-in (off by default), the live read and
+// the tape files it made, each with Open. Archives: open an archive, an
+// NTBackup / Backup Exec .bkf, a tape read folder or one of its tape
+// files; its backup sets, further media ("Add next tape/file…"), members
+// with what was recovered, and extraction into a new folder. Nothing is
+// ever written to a tape. Narrow: one scrolling column.
+// Provenance: original design and code.
+
+import { Theme, Tone } from "../theme.slint";
+import { PagePhase } from "../pagestate.slint";
+import { ArchivesState, SetView } from "../pagestate4.slint";
+import { Button, ButtonKind, Toggle, Stepper, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel } from "../components/controls.slint";
+import { StatGrid } from "../components/statgrid.slint";
+import { TreeTable } from "../components/treetable.slint";
+import { PageTitle, PageActions, PageTab, PropList, Banner, Segmented, Chooser } from "../components/pagekit.slint";
+import { LogConsole } from "../components/logconsole.slint";
+
+component Small inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.text-dim;
+}
+
+component Mono inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-mono;
+    font-size: Theme.t-caption;
+    color: Theme.text-faint;
+    accessible-role: AccessibleRole.text;
+}
+
+component Warn inherits Text {
+    wrap: word-wrap;
+    font-family: Theme.font-sans;
+    font-size: Theme.t-small;
+    color: Theme.warn;
+    accessible-role: AccessibleRole.text;
+}
+
+/// The status line of a job: light or spinner, headline, badge.
+component Headline {
+    in property <bool> busy;
+    in property <string> word;
+    in property <Tone> word-tone;
+    in property <string> text;
+    in property <Tone> tone;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            if root.busy: Spinner { size: 14px; }
+            if !root.busy: StatusLight { tone: root.tone; label: root.word; }
+        }
+        Text {
+            text: root.text;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-body;
+            color: root.tone == Tone.neutral ? Theme.text : Theme.tone-color(root.tone);
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        VerticalLayout { alignment: start; Badge { text: root.word; tone: root.word-tone; } }
+    }
+}
+
+component Tabs {
+    HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        accessible-role: tab-list;
+        accessible-label: "Data tapes and archives";
+        PageTab { text: "READ A TAPE"; active: ArchivesState.tab == 0; activate => { ArchivesState.set-tab(0); } }
+        PageTab {
+            text: "ARCHIVES";
+            count: ArchivesState.marked > 0 ? ArchivesState.marked + " marked" : "";
+            active: ArchivesState.tab == 1;
+            activate => { ArchivesState.set-tab(1); }
+        }
+    }
+}
+
+/// The page's main button of the current tab.
+component MainButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !ArchivesState.busy && ArchivesState.tab == 0: Button {
+            text: "Read tape";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: ArchivesState.can-read;
+            hint: ArchivesState.can-read ? "Read every tape file into a new folder; the tape is only read (Ctrl+Return)" : ArchivesState.read-hint;
+            clicked => { ArchivesState.read(); }
+        }
+        if !ArchivesState.busy && ArchivesState.tab == 1: Button {
+            text: "Extract chosen";
+            kind: ButtonKind.primary;
+            shortcut: "Ctrl+↵";
+            enabled: ArchivesState.can-extract;
+            hint: ArchivesState.extract-hint + (ArchivesState.can-extract ? " (Ctrl+Return)" : "");
+            clicked => { ArchivesState.extract(false); }
+        }
+        if ArchivesState.busy: Button {
+            text: ArchivesState.tape-phase == PagePhase.stopping || ArchivesState.arch-phase == PagePhase.stopping ? "Stopping…" : "Stop";
+            kind: ButtonKind.danger;
+            shortcut: "Ctrl+.";
+            enabled: ArchivesState.tape-phase == PagePhase.working || ArchivesState.arch-phase == PagePhase.working || ArchivesState.opening;
+            hint: "Stop; what was written so far is kept";
+            clicked => { ArchivesState.stop(); }
+        }
+    }
+}
+
+// ---- Read a tape ---------------------------------------------------------
+
+component DrivePanel inherits Panel {
+    title: "TAPE DRIVE";
+    if !ArchivesState.has-drive: Small {
+        text: ArchivesState.listed ? "No SCSI tape drive was found. Connect the drive (SAS or SCSI; its st driver makes /dev/nst0) and press F5." : "Looking for tape drives…";
+    }
+    if ArchivesState.has-drive: HorizontalLayout {
+        spacing: Theme.s2;
+        Chooser {
+            horizontal-stretch: 1;
+            label: "Drive";
+            options: ArchivesState.drives;
+            current <=> ArchivesState.drive;
+            enabled: !ArchivesState.tape-busy;
+            chosen(i) => { ArchivesState.select-drive(i); }
+        }
+        VerticalLayout {
+            alignment: end;
+            Button {
+                text: ArchivesState.identifying ? "Asking…" : "Identify";
+                compact: true;
+                enabled: !ArchivesState.identifying && !ArchivesState.tape-busy;
+                hint: "Ask the drive again what it holds (read-only commands)";
+                clicked => { ArchivesState.identify(); }
+            }
+        }
+    }
+    if ArchivesState.has-drive: PropList { items: ArchivesState.drive-props; key-width: 120px; }
+    if ArchivesState.alerts-note != "": Small { text: ArchivesState.alerts-note; font-size: Theme.t-caption; }
+    for a in ArchivesState.alerts: HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout { alignment: center; StatusLight { tone: a.tone; label: a.value; } }
+        Small { text: a.value; color: Theme.tone-color(a.tone); horizontal-stretch: 1; }
+    }
+}
+
+component MotionPanel inherits Panel {
+    title: "TAPE MOTION";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout { alignment: start; Badge { text: ArchivesState.allow-motion ? "ON" : "OFF BY DEFAULT"; tone: ArchivesState.allow-motion ? Tone.warn : Tone.neutral; } }
+        Small {
+            horizontal-stretch: 1;
+            text: "Rewinding, loading and unloading move the tape. They write nothing, but a worn or damaged tape can be hurt by more passes. Leave this off to read from where the tape is.";
+        }
+    }
+    Toggle {
+        label: "Allow tape motion";
+        description: "Rewind, load and unload, and Rewind first below";
+        checked: ArchivesState.allow-motion;
+        enabled: !ArchivesState.tape-busy;
+        toggled(v) => { ArchivesState.set-flag("allow_motion", v); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Rewind";
+            compact: true;
+            enabled: ArchivesState.can-move;
+            hint: ArchivesState.allow-motion ? "Rewind to the beginning of the tape" : "Switch on Allow tape motion first";
+            clicked => { ArchivesState.move-tape(0); }
+        }
+        Button {
+            text: "Load";
+            compact: true;
+            enabled: ArchivesState.can-move;
+            hint: ArchivesState.allow-motion ? "Load the cartridge" : "Switch on Allow tape motion first";
+            clicked => { ArchivesState.move-tape(1); }
+        }
+        Button {
+            text: "Unload";
+            compact: true;
+            enabled: ArchivesState.can-move;
+            hint: ArchivesState.allow-motion ? "Rewind and eject the cartridge" : "Switch on Allow tape motion first";
+            clicked => { ArchivesState.move-tape(2); }
+        }
+    }
+}
+
+component ReadPanel inherits Panel {
+    title: "READ";
+    FilePicker {
+        label: "Save tape files in";
+        path: ArchivesState.parent;
+        enabled: !ArchivesState.tape-busy;
+        choose => { ArchivesState.choose-parent(); }
+    }
+    if ArchivesState.output != "": Mono { text: "New folder: " + ArchivesState.output; }
+    Toggle {
+        label: "Rewind first";
+        description: ArchivesState.allow-motion ? "Start at the beginning of the tape" : "Needs Allow tape motion; otherwise the read starts where the tape is";
+        checked: ArchivesState.rewind;
+        enabled: !ArchivesState.tape-busy && ArchivesState.allow-motion;
+        toggled(v) => { ArchivesState.set-flag("rewind", v); }
+    }
+    Stepper {
+        label: "Retries per bad block";
+        value: ArchivesState.retries;
+        minimum: 0;
+        maximum: 20;
+        enabled: !ArchivesState.tape-busy;
+        edited(v) => { ArchivesState.set-number("retries", v); }
+    }
+    Stepper {
+        label: "Bad blocks in a row before skipping";
+        description: "Then the rest of that tape file is spaced over";
+        value: ArchivesState.max-errors;
+        minimum: 1;
+        maximum: 1000;
+        enabled: !ArchivesState.tape-busy;
+        edited(v) => { ArchivesState.set-number("max_errors", v); }
+    }
+    Stepper {
+        label: "Tape files to read";
+        description: ArchivesState.max-files == 0 ? "0: all of them, to the end of data" : "Stop after this many";
+        value: ArchivesState.max-files;
+        minimum: 0;
+        maximum: 9999;
+        enabled: !ArchivesState.tape-busy;
+        edited(v) => { ArchivesState.set-number("max_files", v); }
+    }
+    Chooser {
+        label: "Block buffer";
+        options: ArchivesState.buffers;
+        current <=> ArchivesState.buffer;
+        enabled: !ArchivesState.tape-busy;
+        chosen(i) => { ArchivesState.set-buffer(i); }
+    }
+    Toggle {
+        label: "Variable blocks";
+        description: "Read variable-size blocks even when the drive is set to a fixed block size";
+        checked: ArchivesState.variable;
+        enabled: !ArchivesState.tape-busy;
+        toggled(v) => { ArchivesState.set-flag("variable", v); }
+    }
+    if !ArchivesState.can-read && ArchivesState.read-hint != "" && !ArchivesState.tape-busy: Warn { text: ArchivesState.read-hint; }
+}
+
+component TapeJobPanel inherits Panel {
+    title: "TAPE READ";
+    Headline {
+        busy: ArchivesState.tape-busy;
+        word: ArchivesState.tape-word;
+        word-tone: ArchivesState.tape-word-tone;
+        text: ArchivesState.tape-headline;
+        tone: ArchivesState.tape-headline-tone;
+    }
+    if ArchivesState.tape-busy: ProgressBar { progress: -1; label: "Tape read progress"; height: 8px; }
+    StatGrid { stats: ArchivesState.tape-stats; columns: 4; }
+    if ArchivesState.has-tape-folder: HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        if ArchivesState.tape-whole != "": Button {
+            text: "Open " + ArchivesState.tape-whole + " backup";
+            kind: ButtonKind.primary;
+            hint: "Open the whole tape in the Archives tab";
+            clicked => { ArchivesState.open-whole(); }
+        }
+        Button {
+            text: "Open folder";
+            hint: "Show the tape files in the file manager";
+            clicked => { ArchivesState.open-tape-folder(); }
+        }
+    }
+}
+
+/// One tape file and its Open button.
+component TapeFileRow {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> badge;
+    in property <Tone> tone;
+    in property <bool> opens;
+    in property <string> note;
+    callback open();
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout { alignment: center; StatusLight { tone: root.tone; label: root.title; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.title;
+                overflow: elide;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Small { text: root.subtitle; font-size: Theme.t-caption; }
+        }
+        VerticalLayout { alignment: center; Badge { text: root.badge; } }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Open";
+                compact: true;
+                enabled: root.opens;
+                hint: root.opens ? "Open " + root.title + " in the Archives tab" : root.note;
+                clicked => { root.open(); }
+            }
+        }
+    }
+}
+
+component TapeFilesPanel inherits Panel {
+    title: "TAPE FILES";
+    if ArchivesState.tape-files.length == 0: Small { text: "The tape files of a read appear here, each with the archive format found in it."; }
+    for f in ArchivesState.tape-files: TapeFileRow {
+        title: f.title;
+        subtitle: f.subtitle;
+        badge: f.badge;
+        tone: f.tone;
+        opens: f.active;
+        note: ArchivesState.tape-whole != "" ? "Part of the whole " + ArchivesState.tape-whole + " backup: open it above" : "Not an archive this app reads";
+        open => { ArchivesState.open-tape-file(f.index); }
+    }
+    if ArchivesState.tape-files-more != "": Small { text: ArchivesState.tape-files-more; }
+}
+
+component TapeLogPanel inherits Panel {
+    in property <bool> narrow;
+    title: "STEPS";
+    inner-padding: Theme.s3;
+    LogConsole { lines: ArchivesState.tape-log; label: "Steps of the tape read"; height: root.narrow ? 160px : 200px; }
+}
+
+// ---- Archives -------------------------------------------------------------
+
+component SourcePanel inherits Panel {
+    title: "ARCHIVE";
+    FilePicker {
+        label: "Archive, .bkf or tape file";
+        path: ArchivesState.source;
+        placeholder: "tar, cpio, zip, compressed, LTFS, NTBackup / Backup Exec .bkf, file-NNNN.bin";
+        button-text: "Open file…";
+        enabled: !ArchivesState.arch-busy;
+        choose => { ArchivesState.open-file(); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Open tape folder…";
+            compact: true;
+            enabled: !ArchivesState.arch-busy;
+            hint: "Open a tape read folder of an MTF or LTFS tape";
+            clicked => { ArchivesState.open-folder-input(); }
+        }
+    }
+    if ArchivesState.opening: ProgressBar { progress: ArchivesState.open-fraction; label: "Reading the archive"; height: 6px; }
+    if ArchivesState.has-archive: PropList { items: ArchivesState.arch-props; key-width: 140px; }
+    if ArchivesState.continues: Banner {
+        text: "This backup goes on on another tape or file. Add it to list and extract what is on it too.";
+        tone: Tone.warn;
+    }
+    if ArchivesState.has-archive && (ArchivesState.continues || ArchivesState.next-count > 0): HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Add next tape/file…";
+            kind: ArchivesState.continues ? ButtonKind.primary : ButtonKind.secondary;
+            compact: true;
+            enabled: !ArchivesState.arch-busy;
+            hint: "Choose the next .bkf or image of the backup and read them together";
+            clicked => { ArchivesState.add-next(); }
+        }
+    }
+    if ArchivesState.has-archive && (ArchivesState.continues || ArchivesState.next-count > 0): HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Add next tape folder…";
+            kind: ButtonKind.ghost;
+            compact: true;
+            enabled: !ArchivesState.arch-busy;
+            hint: "Choose the tape read folder of the next tape";
+            clicked => { ArchivesState.add-next-folder(); }
+        }
+    }
+}
+
+component SetsPanel inherits Panel {
+    title: "BACKUP SETS";
+    if ArchivesState.locked-note != "": Banner { text: ArchivesState.locked-note; tone: Tone.unknown; }
+    for s in ArchivesState.sets: VerticalLayout {
+        spacing: 1px;
+        HorizontalLayout {
+            spacing: Theme.s2;
+            VerticalLayout { alignment: center; StatusLight { tone: s.tone; label: s.title; } }
+            Text {
+                text: s.title;
+                horizontal-stretch: 1;
+                overflow: elide;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            if s.badge != "": VerticalLayout { alignment: center; Badge { text: s.badge; tone: s.tone; } }
+        }
+        Small { text: s.details; font-size: Theme.t-caption; }
+        if s.why != "": Small { text: s.why; font-size: Theme.t-caption; color: Theme.tone-color(s.tone); }
+    }
+}
+
+component MembersPanel inherits Panel {
+    in property <bool> narrow;
+    title: "MEMBERS";
+    note: ArchivesState.summary;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Segmented {
+            label: "Show";
+            options: ["All", "Problems", "Intact"];
+            current <=> ArchivesState.filter;
+            enabled: ArchivesState.has-archive;
+            chosen(i) => { ArchivesState.set-filter(i); }
+        }
+        if ArchivesState.marked > 0: VerticalLayout {
+            alignment: end;
+            Button {
+                text: "Clear marks";
+                kind: ButtonKind.ghost;
+                compact: true;
+                hint: "Unmark every row";
+                clicked => { ArchivesState.clear-marks(); }
+            }
+        }
+    }
+    TreeTable {
+        vertical-stretch: 1;
+        min-height: root.narrow ? 260px : 220px;
+        narrow: root.narrow;
+        label: "Members of the archive";
+        status-title: "State";
+        detail-title: "Modified · detail";
+        rows: ArchivesState.rows;
+        total: ArchivesState.total;
+        current <=> ArchivesState.current;
+        empty-text: ArchivesState.empty-text;
+        markable: ArchivesState.has-archive;
+        mark(i) => { ArchivesState.mark(i); }
+        window(f, c) => { ArchivesState.rows-window(f, c); }
+        toggle(i) => { ArchivesState.toggle(i); }
+        activate(i) => { ArchivesState.toggle(i); }
+        changed current => { ArchivesState.select(self.current); }
+    }
+}
+
+component DetailPanel inherits Panel {
+    title: "SELECTED";
+    if ArchivesState.explain != "": Warn { text: ArchivesState.explain; }
+    if ArchivesState.detail != "": Text {
+        text: ArchivesState.detail;
+        wrap: word-wrap;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-caption;
+        color: Theme.text-dim;
+        accessible-role: AccessibleRole.text;
+    }
+    if ArchivesState.detail == "": Small { text: "Select a member to see what was recovered of it and its damaged byte ranges."; }
+}
+
+component ExtractPanel inherits Panel {
+    title: "EXTRACT";
+    HorizontalLayout {
+        spacing: Theme.s2;
+        FilePicker {
+            horizontal-stretch: 1;
+            label: "New folder goes in";
+            path: ArchivesState.out-parent;
+            placeholder: "Next to the archive";
+            enabled: !ArchivesState.arch-busy;
+            choose => { ArchivesState.choose-out(); }
+        }
+        if ArchivesState.out-parent != "": VerticalLayout {
+            alignment: end;
+            Button {
+                text: "Clear";
+                kind: ButtonKind.ghost;
+                hint: "Put the new folder next to the archive";
+                clicked => { ArchivesState.clear-out(); }
+            }
+        }
+    }
+    if ArchivesState.arch-output != "": Mono { text: "New folder: " + ArchivesState.arch-output; }
+    Toggle {
+        label: "Include damaged files";
+        description: "Missing bytes become zeros; a .damaged note next to each file lists them. Lost and encrypted files are never written.";
+        checked: ArchivesState.include-damaged;
+        enabled: !ArchivesState.arch-busy;
+        toggled(v) => { ArchivesState.set-flag("include_damaged", v); }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        Button {
+            text: "Extract chosen";
+            enabled: ArchivesState.can-extract;
+            hint: ArchivesState.extract-hint;
+            clicked => { ArchivesState.extract(false); }
+        }
+        Button {
+            text: "Extract all";
+            enabled: ArchivesState.can-extract-all;
+            hint: ArchivesState.extract-all-hint;
+            clicked => { ArchivesState.extract(true); }
+        }
+    }
+    Small { text: "Chosen: the marked rows (Space), or else the selected row and everything under it."; font-size: Theme.t-caption; color: Theme.text-faint; }
+}
+
+component ArchJobPanel inherits Panel {
+    title: "RESULT";
+    Headline {
+        busy: ArchivesState.arch-busy;
+        word: ArchivesState.arch-word;
+        word-tone: ArchivesState.arch-word-tone;
+        text: ArchivesState.arch-headline;
+        tone: ArchivesState.arch-headline-tone;
+    }
+    if ArchivesState.arch-phase == PagePhase.working || ArchivesState.arch-phase == PagePhase.stopping: ProgressBar { progress: ArchivesState.arch-fraction; label: "Extraction progress"; height: 8px; }
+    if ArchivesState.extract-details != "": Text {
+        text: ArchivesState.extract-details;
+        wrap: word-wrap;
+        font-family: Theme.font-mono;
+        font-size: Theme.t-caption;
+        color: Theme.text-dim;
+        accessible-role: AccessibleRole.text;
+    }
+    if ArchivesState.has-output: HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Open folder";
+            hint: "Show the extracted files in the file manager";
+            clicked => { ArchivesState.open-output(); }
+        }
+    }
+}
+
+/// The current tab: two columns when wide, one when narrow.
+component TabBody {
+    in property <bool> narrow;
+    VerticalLayout {
+        if !root.narrow && ArchivesState.tab == 0: HorizontalLayout {
+            spacing: Theme.s3;
+            VerticalLayout {
+                spacing: Theme.s3;
+                alignment: start;
+                width: 400px;
+                DrivePanel { }
+                MotionPanel { }
+                ReadPanel { }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                alignment: start;
+                horizontal-stretch: 1;
+                TapeJobPanel { }
+                TapeFilesPanel { }
+                TapeLogPanel { }
+            }
+        }
+        if !root.narrow && ArchivesState.tab == 1: HorizontalLayout {
+            spacing: Theme.s3;
+            VerticalLayout {
+                spacing: Theme.s3;
+                alignment: start;
+                width: 380px;
+                SourcePanel { }
+                if ArchivesState.sets.length > 0 || ArchivesState.locked-note != "": SetsPanel { }
+                ExtractPanel { }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                alignment: start;
+                horizontal-stretch: 1;
+                ArchJobPanel { }
+                MembersPanel { height: 380px; }
+                DetailPanel { }
+            }
+        }
+        if root.narrow && ArchivesState.tab == 0: VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            DrivePanel { }
+            TapeJobPanel { }
+            TapeFilesPanel { }
+            ReadPanel { }
+            MotionPanel { }
+            TapeLogPanel { narrow: true; }
+        }
+        if root.narrow && ArchivesState.tab == 1: VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            SourcePanel { }
+            ArchJobPanel { }
+            if ArchivesState.sets.length > 0 || ArchivesState.locked-note != "": SetsPanel { }
+            MembersPanel { narrow: true; height: 340px; }
+            DetailPanel { }
+            ExtractPanel { }
+        }
+    }
+}
+
+export component ArchivesPage {
+    in property <bool> narrow;
+    VerticalLayout {
+        padding: root.narrow ? Theme.s3 : Theme.s5;
+        padding-top: Theme.s4;
+        padding-bottom: 0;
+        spacing: Theme.s3;
+        PageTitle {
+            title: "Data tapes & archives";
+            narrow: root.narrow;
+            subtitle: "Read a data tape (LTO, DDS, DLT, AIT) block by block, and list and extract what is left of damaged archives and NTBackup / Backup Exec backups. Nothing is ever written to a tape.";
+            if !root.narrow: VerticalLayout { alignment: center; MainButtons { } }
+        }
+        // Narrow: the long title leaves no room beside it.
+        if root.narrow: PageActions { MainButtons { } }
+        Tabs { }
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: body.preferred-height + Theme.s5;
+            body := TabBody {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                narrow: root.narrow;
+            }
+        }
+    }
+}

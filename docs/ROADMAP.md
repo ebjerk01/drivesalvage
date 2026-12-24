@@ -64,7 +64,7 @@ under [Needs hardware](#needs-hardware).
 | Milestone | What | Guide |
 |---|---|---|
 | M1 | `identify` and `logs`: ATA (through SAT) and NVMe identity, SMART and logs, standard commands only | [HANDBOOK](HANDBOOK.md) |
-| M2 | Disk rescue: a native engine compatible with GNU ddrescue mapfiles, safety pre-checks, reconnect handling, read timeouts, case logs | [HANDBOOK](HANDBOOK.md) |
+| M2 | Disk rescue: a native engine compatible with GNU ddrescue mapfiles, safety pre-checks, reconnect handling, read timeouts (per disk, or per command through SG_IO READ (16) with `image --command-timeout`), case logs | [HANDBOOK](HANDBOOK.md) |
 | M3 | Community database of controllers, failure modes, firmware hashes and optical drives; `diagnose` | [DIAGNOSE](DIAGNOSE.md), [DB](DB.md) |
 | M5 | Offline NAND pipeline: BCH ECC, descrambling, reconstruction from raw dumps | `drivesalvage nand --help` |
 | M7 | Optical recovery: multi-pass, multi-drive reads into `.dsr` projects, per-file damage reports, salvage of damaged photos and media, opt-in drive read speed and retry count | [RECOVERY](RECOVERY.md), [DISCFS](DISCFS.md), [SALVAGE](SALVAGE.md) |
@@ -92,8 +92,6 @@ used like any other ([DIAGNOSE](DIAGNOSE.md), `db/optical/`).
 
 ## Planned
 
-- Disk rescue reads through SG_IO READ (10)/(16) with per-command timeouts, if
-  the per-disk timeout proves too coarse.
 - More recovery workflows in the desktop app, and an optional terminal
   interface for use over SSH.
 - Virtual drives as a USB gadget (`f_mass_storage` with `cdrom=1`), so a small

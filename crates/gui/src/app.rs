@@ -40,6 +40,7 @@ pub const PAGES: &[(&str, &str, &str, bool)] = &[
     ("diagnose", "Diagnose", "", true),
     ("images", "Images", "IMAGES", true),
     ("salvage", "Salvage", "", true),
+    ("archives", "Data tapes & archives", "", true),
     ("create", "Create image", "", true),
     ("burn", "Burn", "", true),
     ("ecc", "Error correction", "", true),

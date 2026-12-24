@@ -144,7 +144,7 @@ pub fn estimate_period(flux_ns: &[u32]) -> Option<f64> {
                 w += f64::from(v);
                 sum += f64::from(v) * (k as f64 + 0.5) * BUCKET;
             }
-            return (w > 0.0).then(|| sum / w);
+            return (w > 0.0).then_some(sum / w);
         }
         i += 1;
     }

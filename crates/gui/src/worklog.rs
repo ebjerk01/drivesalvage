@@ -98,7 +98,7 @@ pub fn seconds_between(a: &str, b: &str) -> Option<f64> {
     let a: jiff::Timestamp = a.parse().ok()?;
     let b: jiff::Timestamp = b.parse().ok()?;
     let d = b.as_millisecond() - a.as_millisecond();
-    (d >= 0).then(|| d as f64 / 1000.0)
+    (d >= 0).then_some(d as f64 / 1000.0)
 }
 
 #[derive(Debug, Clone, Default)]

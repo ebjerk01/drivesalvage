@@ -504,6 +504,9 @@ const WALKS: &[&str] = &[
     "about-idle",
     "fbackup-idle",
     "fbackup-browse",
+    "archives-idle",
+    "archives-problems",
+    "archives-sets",
 ];
 
 /// Tab through every page at a short laptop window and in the narrow

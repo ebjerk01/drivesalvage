@@ -43,11 +43,14 @@ import { CreatePage } from "pages/create.slint";
 import { SettingsPage } from "pages/settings.slint";
 import { AboutPage } from "pages/about.slint";
 import { FbackupPage } from "pages/fbackup.slint";
+import { ArchivesState, SetView } from "pagestate4.slint";
+import { ArchivesPage } from "pages/archives.slint";
 
 export { Theme, Tone, CellState, FocusTrace, DriveView, Stat, LegendItem, TreeRow, LogLine, NavItem, AppState, BackupState, GalleryState, JobPhase }
 export { ListRow, LogRow, HopView, PagePhase, WorklogState, DrivesState, AudioState, TrackRow, LibraryState, DriveChoice, CardView }
 export { CheckView, StepView, RescueState, FilesState, ImagesState, SalvageState, DiagnoseState }
 export { BurnState, EccState, VdrivesState, TapeState, CreateState, SettingsState, AboutState, FbackupState }
+export { ArchivesState, SetView }
 
 component Content {
     in property <bool> narrow;
@@ -70,6 +73,7 @@ component Content {
     if AppState.page == "settings": SettingsPage { narrow: root.narrow; width: parent.width; height: parent.height; }
     if AppState.page == "about": AboutPage { narrow: root.narrow; width: parent.width; height: parent.height; }
     if AppState.page == "fbackup": FbackupPage { narrow: root.narrow; width: parent.width; height: parent.height; }
+    if AppState.page == "archives": ArchivesPage { narrow: root.narrow; width: parent.width; height: parent.height; }
     for p in AppState.pages: PlaceholderPage {
         width: parent.width;
         height: parent.height;

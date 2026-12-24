@@ -167,6 +167,24 @@ pub const STATES: &[(&str, Setup)] = &[
     ("fbackup-browse", crate::pages::shots_c::fbackup_browse),
     ("fbackup-edit", crate::pages::shots_c::fbackup_edit),
     ("fbackup-delete", crate::pages::shots_c::fbackup_delete),
+    // Data tapes & archives (src/pages/shots_d.rs).
+    ("archives-idle", crate::pages::shots_d::archives_idle),
+    ("archives-working", crate::pages::shots_d::archives_working),
+    (
+        "archives-problems",
+        crate::pages::shots_d::archives_problems,
+    ),
+    ("archives-error", crate::pages::shots_d::archives_error),
+    ("archives-motion", crate::pages::shots_d::archives_motion),
+    ("archives-nodrive", crate::pages::shots_d::archives_nodrive),
+    ("archives-open", crate::pages::shots_d::archives_open),
+    ("archives-sets", crate::pages::shots_d::archives_sets),
+    ("archives-spanned", crate::pages::shots_d::archives_spanned),
+    (
+        "archives-extracted",
+        crate::pages::shots_d::archives_extracted,
+    ),
+    ("archives-cannot", crate::pages::shots_d::archives_cannot),
     // Phase 4a: parity with the 1.0.0-rc2 desktop app.
     ("library-map", crate::pages::shots_p::library_map),
     ("library-presets", crate::pages::shots_p::library_presets),

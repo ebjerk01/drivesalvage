@@ -37,6 +37,11 @@ drivesalvage unpack extract IMAGE -o DIR [--map MAPFILE] [--include-damaged]
   blocks are absent from the image, not zero-filled);
 - for LTFS and MTF, the `tape read` folder of the tape itself.
 
+Also in the app: **Data tapes & archives → Archives** opens the same inputs
+(with **Add next tape/file…** for `--next`), shows the members, the MTF
+backup sets and the damaged ranges, and extracts the chosen members or all
+into a new folder (`appcore::archives`; [GUI.md](GUI.md)).
+
 ## What is recognised
 
 | Format | Variants | Checks | After damage |

@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at the next valid block after damage, spanning over several media
   (`--next`). Encrypted, password-protected and LZS-compressed sets are
   listed, never decrypted. `tape read` points to `unpack` for MTF tapes.
+- Desktop app: **Data tapes & archives** page. *Read a tape*: the SCSI tape
+  drives with their cartridge, density and TapeAlert flags, `tape read` as a
+  logged job with live counts (stop asks first) and each tape file's format
+  with **Open**; rewind, load and unload only with **Allow tape motion**
+  (off by default). *Archives*: open an archive, a `.bkf`, a tape read
+  folder or a tape file with its bad blocks; MTF backup sets (encrypted
+  ones explained, never decrypted), **Add next tape/file…** for spanned
+  backups, the member tree with intact / damaged / lost / encrypted and the
+  damaged byte ranges, extract the chosen members or all into a new folder
+  (`appcore::datatape`, `appcore::archives`). Nothing is written to a tape.
+
 - Desktop app: while a drive does not answer, the stall toast has a **Stop
   waiting** button, as the GTK app's banner had: the run stops waiting for
   the stalled command, saves what it has and ends (`appcore::stall`). The
@@ -37,6 +48,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `scripts/check.sh` (the CI gate) ends its test step with a count of the
+  tests that passed without checking everything because an oracle tool, a
+  fixture or a live virtual drive was missing, and lists them
+  (`scripts/test-skips.sh`); docs/TESTING.md says which tests need what.
+  The live vhba and helper tests now say when they skip. The blob guard
+  also rejects Python byte code.
+- README: screenshots of the desktop app (rendered with demo data), and the
+  licence section says that the source is GPL-3.0-or-later and the
+  `drivesalvage-gui` binary GPL-3.0-only (it links Slint).
+- docs/HANDBOOK.md section 7 mentions `image --command-timeout`.
 - docs/HWTEST.md: a new section on the disk side tested end to end on a SATA
   SSD behind a JMicron JM20337 USB bridge (identity, rescue with a USB
   disconnect, safety checks, lost partitions, file systems with damaged
@@ -51,6 +72,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Docs no longer say that nothing has been burned on a real drive:
+  docs/BURN.md, docs/SAFETY.md and the handbook now describe the two-session
+  CD-R burned and verified on 2026-12-22 (docs/HWTEST.md) and what is still
+  untried (DVD, BD, rewritable media).
+- docs/ROADMAP.md listed per-command timeouts for disk rescue as planned;
+  they ship as `image --command-timeout` (READ (16) through SG_IO).
+- docs/SAFETY.md: a stale version tag in a heading; the bug report form's
+  version placeholder no longer names a release.
+- Two Python byte-code files were committed by mistake; removed and
+  ignored.
 - `ecc repair --project` / `dsr repair` (and the app's **Repair with ECC…**)
   on a CD read raw (`optical read --mode raw`) found no ECC data: it searched
   the whole disc's 2352-byte sectors for ECC data made from a 2048-byte ISO.

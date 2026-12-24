@@ -550,7 +550,7 @@ impl Rescue {
                 if let Some(d) = o.image.parent() {
                     self.last_folder = Some(d.to_owned());
                 }
-                self.fraction = (o.domain > 0).then(|| o.rescued as f64 / o.domain as f64);
+                self.fraction = (o.domain > 0).then_some(o.rescued as f64 / o.domain as f64);
                 self.outcome = Some(o);
                 // The next run of the same options resumes: check again.
                 self.changed();

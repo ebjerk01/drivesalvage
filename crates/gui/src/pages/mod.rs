@@ -41,6 +41,9 @@ pub mod shots_c;
 pub mod shots_p;
 pub mod tape;
 pub mod vdrives;
+// Data tapes & archives.
+pub mod archives;
+pub mod shots_d;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -124,6 +127,7 @@ pub struct Pages {
     pub fbackup: fbackup::View,
     pub backup_x: backup_x::View,
     pub library_x: library_x::View,
+    pub archives: archives::View,
     timer: slint::Timer,
 }
 
@@ -218,6 +222,7 @@ pub fn install(app: &std::rc::Rc<App>, ui: &crate::ui::AppWindow) {
     fbackup::install(app, ui);
     backup_x::install(app, ui);
     library_x::install(app, ui);
+    archives::install(app, ui);
     if app.opts.probe {
         let weak = std::rc::Rc::downgrade(app);
         app.pages.timer.start(
@@ -257,6 +262,7 @@ pub fn shown(app: &App, id: &str) {
         "settings" => settings::shown(app),
         "about" => about::shown(app),
         "fbackup" => fbackup::shown(app),
+        "archives" => archives::shown(app),
         _ => {}
     }
 }
@@ -291,6 +297,7 @@ pub fn start_job(app: &App) -> bool {
         "settings" => settings::start(app),
         "about" => about::start(app),
         "fbackup" => fbackup::start(app),
+        "archives" => archives::start(app),
         "worklog" | "drives" => {}
         _ => return false,
     }
@@ -314,6 +321,7 @@ pub fn cancel_job(app: &App) -> bool {
         "settings" => settings::ask_stop(app),
         "about" => about::ask_stop(app),
         "fbackup" => fbackup::ask_stop(app),
+        "archives" => archives::ask_stop(app),
         "worklog" | "drives" | "diagnose" => {}
         _ => return false,
     }
@@ -337,6 +345,7 @@ pub fn refresh(app: &App) -> bool {
         "settings" => settings::refresh(app),
         "about" => about::refresh(app),
         "fbackup" => fbackup::refresh(app),
+        "archives" => archives::refresh(app),
         "files" | "images" | "salvage" => {}
         _ => return false,
     }
@@ -377,6 +386,7 @@ pub fn dialog_answer(app: &App, id: u32, confirmed: bool) {
         110..=119 => fbackup::answer(app, id),
         120..=129 => library::answer(app, id),
         130..=139 => backup_x::answer(app, id),
+        140..=149 => archives::answer(app, id),
         _ => {}
     }
 }

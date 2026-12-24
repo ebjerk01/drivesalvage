@@ -13,3 +13,6 @@ CLAUDE.md
 dumps/
 # release output (scripts/release.sh)
 /dist
+# Python byte code (scripts/, packaging/)
+__pycache__/
+*.pyc

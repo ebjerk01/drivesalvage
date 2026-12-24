@@ -9,12 +9,14 @@
 //! where cited.
 
 pub mod alerts;
+pub mod archives;
 pub mod audio;
 pub mod audio_names;
 pub mod backup;
 pub mod burn;
 pub mod clock;
 pub mod damage;
+pub mod datatape;
 pub mod devices;
 pub mod diagnose;
 pub mod diagnostics;

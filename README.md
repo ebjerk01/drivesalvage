@@ -36,8 +36,15 @@ Please tell us privately; see [SECURITY.md](SECURITY.md).
 The desktop app ([GUI](docs/GUI.md)) has a page for each job: disc backup,
 audio CD, disc library, disk rescue, files, diagnose, images, salvage, file
 backup, create image, burn, error correction, virtual drives and tape
-capture, plus the drives, the work log and settings.
-<!-- Screenshots: add images made with scripts/ui-screenshots.sh here. -->
+capture, plus the drives, the work log and settings. These are rendered
+with demo data by the app's own screenshot mode
+(`drivesalvage-gui --screenshot DIR --size 1280x800`).
+
+![Disc backup, ready to start: two virtual drives, the disc's details and the backup settings](docs/screenshots/backup-idle.png)
+
+![Disc backup while reading: the live sector map, failed sectors waiting for a retry and the work log](docs/screenshots/backup-reading.png)
+
+![The light theme: a finished backup with damage, the file list and the next steps](docs/screenshots/backup-light.png)
 
 ## Features
 
@@ -223,7 +230,10 @@ Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) (building,
 
 ## Licence
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). The project follows the
+The source code is GPL-3.0-or-later. See [LICENSE](LICENSE). The desktop
+app `drivesalvage-gui` as distributed is GPL-3.0-only, because it links the
+Slint toolkit, which it uses under Slint's GPL-3.0-only option
+([GUI.md](docs/GUI.md#licence)). The project follows the
 [REUSE](https://reuse.software/) specification; the licences of the Rust crates
 built into the programs are listed in
 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).

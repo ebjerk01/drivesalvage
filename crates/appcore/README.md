@@ -27,6 +27,7 @@ reached over D-Bus with `zbus` (blocking API), not gio.
 | `sources` | The Files page's entry points beyond disk images: ZFS pools from member images (txgs, datasets, snapshots, rewind), Android images, and what an input file is |
 | `rescue`, `disks`, `diagnose` | Disk rescue jobs, the machine's disks and SMART verdicts, drive diagnosis |
 | `audio`, `burn`, `tape`, `vdrives` | Audio CD rip, burn and write-image, DV tape capture, virtual drives |
+| `datatape`, `archives` | SCSI data tapes (drive list, identify, `tape read` as a job with live counts, tape motion behind its opt-in) and damaged archives (open with MTF sets and further media, extract chosen members into a new folder) |
 | `library`, `library_check`, `service_client` | Disc library batches, the library check, the background service client |
 | `udisks` | UDisks2 volume label and eject (zbus) |
 | `human`, `clock` | Human wording of sizes, durations and errors; local timestamps |

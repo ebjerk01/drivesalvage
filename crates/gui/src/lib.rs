@@ -46,3 +46,6 @@ pub mod fbackup;
 pub mod prefs;
 pub mod tape;
 pub mod vdrives;
+// Data tapes & archives.
+pub mod archives;
+pub mod archtree;

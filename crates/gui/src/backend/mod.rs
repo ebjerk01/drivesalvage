@@ -26,6 +26,10 @@ pub mod pages_b;
 pub mod appcore_pages_c;
 pub mod demo_pages_c;
 pub mod pages_c;
+// The Data tapes & archives page.
+pub mod appcore_pages_d;
+pub mod demo_pages_d;
+pub mod pages_d;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -161,7 +165,9 @@ pub enum Event {
 
 /// The engine as the pages see it. Methods block; the app calls them on a
 /// worker thread.
-pub trait Backend: pages::Pages + pages_b::PagesB + pages_c::PagesC + Send + Sync {
+pub trait Backend:
+    pages::Pages + pages_b::PagesB + pages_c::PagesC + pages_d::PagesD + Send + Sync
+{
     /// The optical drives (no device I/O).
     fn drives(&self) -> Vec<DriveInfo>;
     /// Ask the drive what disc it holds.

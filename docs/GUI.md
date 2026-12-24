@@ -4,7 +4,8 @@
 (Slint), shown in the app grid as **Drivesalvage**
 (`/usr/bin/drivesalvage-gui`, app ID `org.drivesalvage.Backup`,
 `man drivesalvage-gui`). Its pages: Disc backup, Audio CD, Disc library,
-File backup, Disk rescue, Files, Diagnose, Images, Salvage, Create image,
+File backup, Disk rescue, Files, Diagnose, Images, Salvage, Data tapes &
+archives, Create image,
 Burn, Error correction, Virtual drives, Drives, Work log, Tape capture,
 Settings and About. How to use each page: [HANDBOOK.md](HANDBOOK.md);
 this file is the developer's view.
@@ -32,6 +33,7 @@ app (`drivesalvage-ui`, removed after rc3; see History below).
 | Diagnose | a drive or disk, or saved identify / log / smartctl reports (`appcore::diagnose`): state, findings, what is still recoverable, next steps with their command lines, what not to do, firmware notes, the whole report as selectable text and Copy report, and the next step's page with the device chosen |
 | Images | open a disc image (`appcore::images`): layout, map, files with intact / damaged / lost and a filter (`appcore::damage`); extract intact or all files, convert (with header repair), verify, hashes, a DAT check, a redumper import; new files always get new names; "Salvage partial files" hands the image to Salvage |
 | Salvage | partial-file salvage of an image with its map (`appcore::salvage`): every damaged file decoded as far as it goes, with previews and shortened copies, optionally the intact files and a PhotoRec carve |
+| Data tapes & archives | two tabs. Read a tape: the SCSI tape drives (`appcore::datatape`; sysfs, the device filter applies), the drive's identity, cartridge, density and TapeAlert flags (log page 12h only, never 2Eh), the read options of `tape read` (folder, retries, bad blocks in a row, tape files, buffer, variable blocks), the read as a logged job with live counts (tape files, blocks, data, bad blocks), stop asks first, the tape files with their format and an Open button each (an MTF or LTFS tape opens as a whole); rewind, load, unload and "Rewind first" only with **Allow tape motion** (off by default, explained on the page). Archives: open an archive, an NTBackup / Backup Exec `.bkf`, a tape read folder or a `file-NNNN.bin` with its mapfile (`appcore::archives` over `drivesalvage-unpack`); what it is, its MTF backup sets (encrypted and password-protected sets listed and explained, never decrypted), **Add next tape/file…** for a backup that spans media; the member tree with intact / damaged / lost / encrypted / unsupported, a filter, marks (Space), the damaged byte ranges of the selected member; extract the chosen members or all into a new folder (damaged ones only when asked, with zeros and a note), Open folder. Nothing is ever written to a tape |
 | File backup | saved backup jobs (`appcore::filebackup` over `drivesalvage-fbackup`) with their health (ok, partial, failed, stopped, missed, never, running); Run now with progress and a verdict; the snapshots of the selected job and a browser of a snapshot's folders; restore a whole snapshot or one file or folder into a new or empty folder (damaged files named); check (quick or full) with repair; retention: dry run first (keep/remove per snapshot with the reason), then prune after a question, and the rules saved as the job's own;  the schedule switch (a systemd user timer, off by default); a new job, edit a job (sources, repository, leave-out patterns), delete a job (asks first; the repository and its snapshots are kept) |
 | Create image | a folder mastered into an ISO 9660 / Joliet / Rock Ridge / UDF image (`appcore::images`, `drivesalvage-master`): level, UDF version and bridge, El Torito BIOS/UEFI boot images you supply, hybrid MBR/GPT, a fixed date, ISO or BIN/CUE; a live preview of the layout; progress with a percentage; an existing file is never overwritten; "Burn this image" |
 | Burn | an image, a folder or an audio CD (CUE/BIN with audio tracks) to a disc, or an image to a USB stick (`appcore::burn`): the dry run first (drive and medium checks, the plan, whether the disc must be erased), speed, test write (simulation), erase, multisession, read back and compare, write offset from the drive database or a number; the write needs Writing on in Settings, the identity typed exactly and a question; progress, stop (asks first), the verify verdict. Tests use the demo backend only |
@@ -45,21 +47,25 @@ Each page has a toolkit-free state machine (`src/audio.rs`,
 `src/library.rs`, `src/drives.rs`, `src/worklog.rs`, `src/rescue.rs`,
 `src/files.rs`, `src/diagnose.rs`, `src/images.rs`, `src/salvage.rs`,
 `src/burn.rs`, `src/create.rs`, `src/ecc.rs`, `src/vdrives.rs`,
-`src/tape.rs`, `src/fbackup.rs`, `src/prefs.rs`, `src/about.rs`) and
+`src/tape.rs`, `src/fbackup.rs`, `src/prefs.rs`, `src/about.rs`,
+`src/archives.rs` with `src/archtree.rs`) and
 glue in `src/pages/` that fills its Slint global (`ui/pagestate.slint`,
-`ui/pagestate2.slint`, `ui/pagestate3.slint`). Engine work runs on worker
-threads behind the `backend::pages::Pages`, `backend::pages_b::PagesB` and
-`backend::pages_c::PagesC` traits (real: `appcore_pages.rs`,
-`appcore_pages_b.rs`, `appcore_pages_c.rs`; demo: `demo_pages.rs`,
+`ui/pagestate2.slint`, `ui/pagestate3.slint`, `ui/pagestate4.slint`).
+Engine work runs on worker
+threads behind the `backend::pages::Pages`, `backend::pages_b::PagesB`,
+`backend::pages_c::PagesC` and `backend::pages_d::PagesD` traits (real:
+`appcore_pages.rs`, `appcore_pages_b.rs`, `appcore_pages_c.rs`,
+`appcore_pages_d.rs`; demo: `demo_pages.rs`,
 `demo_audio.rs`, `demo_library.rs`, `demo_pages_b.rs`,
-`demo_pages_c.rs`); results come back
+`demo_pages_c.rs`, `demo_pages_d.rs`); results come back
 through a mailbox drained on the UI thread, job events in batches of at
 most ~12 a second (`src/pages/kit_b.rs`). Ctrl+Return starts and Ctrl+.
 stops the page's job (a running job asks first), F5 reads the page's data
 again. File and folder choosers use the XDG portal; the pages' setters
 (`pages::rescue::set_folder`, `pages::files::open_image` and the like) are
 public for tests. Disk rescue lists only disks the device filter allows
-(below) and refuses a block device outside its list.
+(below) and refuses a block device outside its list; Data tapes &
+archives does the same for tape drives.
 
 ## Build and run
 
@@ -126,6 +132,7 @@ prefix of rc1 and rc2):
 | `ui/pagestate.slint` | the other pages' globals (`AudioState`, `LibraryState`, `DrivesState`, `WorklogState`) |
 | `ui/pagestate2.slint` | Disk rescue, Files, Images, Salvage and Diagnose (`RescueState`, `FilesState`, `ImagesState`, `SalvageState`, `DiagnoseState`) |
 | `ui/pagestate3.slint` | Burn, Error correction, Virtual drives, Tape capture, Create image, Settings, About, File backup (`BurnState` … `FbackupState`) |
+| `ui/pagestate4.slint` | Data tapes & archives (`ArchivesState`, `SetView`) |
 | `src/pages/` | the other pages' glue, the mailbox, their screenshot states |
 | `src/app.rs` | wires the window to the state machine and the worker |
 | `src/backup.rs` | the Disc backup state machine (no toolkit) |
@@ -223,7 +230,9 @@ and `create-done`, `ecc-*` plus `ecc-repaired`, `vdrives-*`, `tape-*` plus
 `library-read-again`, `library-kind`, `library-duplicates`,
 `library-weekly`, `audio-verified`, `salvage-preview`, `files-zvol`,
 `backup-light`, `library-light`, `files-light`,
-`settings-*` plus `settings-general`, `about-*`; `--only` takes a part of the name) at 1280x800 and 420x800 (or each `--size`,
+`settings-*` plus `settings-general`, `about-*`, `archives-*` plus
+`archives-motion`, `archives-nodrive`, `archives-open`, `archives-sets`,
+`archives-spanned`, `archives-extracted` and `archives-cannot`; `--only` takes a part of the name) at 1280x800 and 420x800 (or each `--size`,
 e.g. `--size 2560x1440 --size 420x2400` for a large window and the whole
 narrow column), scale 1 and 2, to `DIR/NAME-WxH@Sx.png`. Demo data only: no device is opened and no file is
 written except the PNGs. `scripts/check.sh` renders one state as a smoke
@@ -258,6 +267,15 @@ runs it on the installed package).
   one file, edit a job, keep rules saved, delete keeps the repository, prune only after a dry run and a question, the
   schedule through the demo backend only), Settings, About, and the links
   Drives → Diagnose → Disc backup and the one-txg rule of Files;
+  `tests/pages_d.rs` covers Data tapes & archives: a demo tape read from
+  the keyboard (tape motion off by default, Rewind first refused without
+  it, the switch reached with Tab), stop asks first, a tape file opened in
+  the Archives tab, an NTBackup set that is encrypted (explained, not
+  extracted) and spans two files (Add next), marks and extraction, a
+  tape read folder that does not open as a whole; then the appcore
+  backend on a fake sysfs (a tape drive outside the list refused, tape
+  motion refused without the opt-in before anything is opened, the
+  vendor filter) and a generated tar listed and extracted for real;
   `tests/parity5.rs` covers the last parity pass from the keyboard: the
   page keys and their hints, the main menu, the shortcuts sheet and
   Ctrl+Q, the close guard and the job-end notification (recorded, not
@@ -300,6 +318,12 @@ runs it on the installed package).
   (`tests/ecc_e2e.rs`); then a File backup job of a scratch folder is run
   and its snapshot restored through File backup (`tests/fbackup_e2e.rs`),
   compared with `diff -r`. No timer is installed and nothing is burned.
+- `scripts/vtest/guitapetest.sh` (root, scsi_debug): a simulated tape
+  (`ptype=1`, found by its sysfs vendor/model) with three tape files
+  written through st; `tests/tape_e2e.rs` then drives Data tapes &
+  archives with the real backend, limited to vendor `Linux`: the drive
+  identified, tape motion refused until switched on, a rewind, the read
+  from the keyboard; the tape files' sizes match `dd` reading the tape.
 
 ## History: parity with the GTK app
 
@@ -308,6 +332,7 @@ runs it on the installed package).
 removed after rc3. The table below is the parity check made before the
 removal (December 2026): what the GTK app did, page by page, and how the
 Slint app does it. Features only the Slint app has (File backup, About,
+Data tapes & archives,
 ZFS and Android sources in Files, the sector maps of Audio CD and Disc
 library, the work-log filters and others) are not listed. The GTK app's
 source is in the git history (the 1.0.0-rc3 release).

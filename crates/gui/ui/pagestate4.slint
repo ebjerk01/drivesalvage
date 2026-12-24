@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The state the Rust side fills for the Data tapes & archives page
+// (src/pages/archives.rs) and the actions it answers.
+// Provenance: original code.
+
+import { Tone } from "theme.slint";
+import { Stat, TreeRow, LogLine } from "data.slint";
+import { ListRow } from "components/pagekit.slint";
+import { PagePhase } from "pagestate.slint";
+
+/// An MTF backup set: title, details, a badge ("ENCRYPTED", ...) and what
+/// it means.
+export struct SetView {
+    title: string,
+    details: string,
+    badge: string,
+    tone: Tone,
+    why: string,
+}
+
+// ==== archives (begin) ====
+export global ArchivesState {
+    // 0: Read a tape, 1: Archives.
+    in-out property <int> tab;
+    in-out property <bool> busy;
+
+    // ---- Read a tape
+    in-out property <bool> tape-busy;
+    in-out property <[string]> drives;
+    in-out property <int> drive: -1;
+    in-out property <bool> has-drive;
+    in-out property <bool> listed;
+    in-out property <bool> identifying;
+    in-out property <[Stat]> drive-props;
+    in-out property <[Stat]> alerts;
+    in-out property <string> alerts-note;
+    in-out property <string> parent;
+    in-out property <string> output;
+    in-out property <bool> allow-motion;
+    in-out property <bool> rewind;
+    in-out property <bool> variable;
+    in-out property <int> retries;
+    in-out property <int> max-errors: 1;
+    in-out property <int> max-files;
+    in-out property <[string]> buffers;
+    in-out property <int> buffer;
+    in-out property <bool> can-read;
+    in-out property <string> read-hint;
+    in-out property <bool> can-move;
+    in-out property <bool> moving;
+    in-out property <PagePhase> tape-phase;
+    in-out property <string> tape-word;
+    in-out property <Tone> tape-word-tone;
+    in-out property <string> tape-headline;
+    in-out property <Tone> tape-headline-tone;
+    in-out property <[Stat]> tape-stats;
+    in-out property <[LogLine]> tape-log;
+    // The tape files of the last read; `active`: the Archives tab opens it.
+    in-out property <[ListRow]> tape-files;
+    in-out property <string> tape-files-more;
+    // "MTF" or "LTFS": the whole folder is one archive.
+    in-out property <string> tape-whole;
+    in-out property <bool> has-tape-folder;
+    callback set-tab(int);
+    callback refresh();
+    callback select-drive(int);
+    callback identify();
+    callback choose-parent();
+    callback set-flag(string, bool);
+    callback set-number(string, int);
+    callback set-buffer(int);
+    callback read();
+    callback stop();
+    // 0 rewind, 1 load, 2 unload.
+    callback move-tape(int);
+    callback open-tape-file(int);
+    callback open-whole();
+    callback open-tape-folder();
+
+    // ---- Archives
+    in-out property <bool> arch-busy;
+    in-out property <string> source;
+    in-out property <bool> opening;
+    in-out property <float> open-fraction: -1;
+    in-out property <bool> has-archive;
+    // An MTF backup goes on on another tape or file.
+    in-out property <bool> continues;
+    in-out property <int> next-count;
+    in-out property <[Stat]> arch-props;
+    in-out property <[SetView]> sets;
+    in-out property <string> locked-note;
+    in-out property <[TreeRow]> rows;
+    in-out property <int> total;
+    in-out property <int> current;
+    in-out property <int> filter;
+    in-out property <string> summary;
+    in-out property <int> marked;
+    in-out property <string> empty-text;
+    in-out property <string> detail;
+    in-out property <string> explain;
+    in-out property <bool> include-damaged;
+    in-out property <string> out-parent;
+    in-out property <string> arch-output;
+    in-out property <bool> can-extract;
+    in-out property <string> extract-hint;
+    in-out property <bool> can-extract-all;
+    in-out property <string> extract-all-hint;
+    in-out property <PagePhase> arch-phase;
+    in-out property <string> arch-word;
+    in-out property <Tone> arch-word-tone;
+    in-out property <string> arch-headline;
+    in-out property <Tone> arch-headline-tone;
+    in-out property <float> arch-fraction: -1;
+    in-out property <[LogLine]> arch-log;
+    in-out property <string> extract-details;
+    in-out property <bool> has-output;
+    callback open-file();
+    callback open-folder-input();
+    callback add-next();
+    callback add-next-folder();
+    callback set-filter(int);
+    callback rows-window(int, int);
+    callback toggle(int);
+    callback mark(int);
+    callback select(int);
+    callback clear-marks();
+    callback choose-out();
+    callback clear-out();
+    // true: every member.
+    callback extract(bool);
+    callback open-output();
+}
+// ==== archives (end) ====

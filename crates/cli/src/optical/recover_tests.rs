@@ -446,6 +446,7 @@ fn old_multisession_project_exports_and_mounts() {
 #[test]
 fn multisession_project_mounts_as_a_live_drive() {
     if !drivesalvage_vhba::harness::live_enabled() {
+        eprintln!("skipped: set DS_VHBA_LIVE=1 (docs/VTEST.md)");
         return;
     }
     let dir = TempDir::new("ms-live");

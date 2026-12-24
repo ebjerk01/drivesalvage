@@ -109,6 +109,7 @@ fn live_helper() {
         child(Path::new(&sg));
     }
     if !enabled() {
+        eprintln!("skipped: set DS_VHBA_LIVE=1 and DS_HELPER_LIVE=1 (docs/HELPER.md)");
         return;
     }
     // A hang (a helper that never answers) aborts the run instead of holding it.

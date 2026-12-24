@@ -73,7 +73,7 @@ pub fn job_event(u: Update) -> Option<JobEvent> {
                 .collect(),
         ),
         Update::Progress { done, total, .. } => JobEvent::Fraction(
-            (total > 0).then(|| done as f64 / total as f64),
+            (total > 0).then_some(done as f64 / total as f64),
             String::new(),
         ),
         Update::Audio(_) => return None,

@@ -1163,7 +1163,11 @@ mod live {
     const SECTORS: usize = 1500;
 
     fn live() -> bool {
-        std::env::var("DS_VHBA_LIVE").as_deref() == Ok("1")
+        let on = std::env::var("DS_VHBA_LIVE").as_deref() == Ok("1");
+        if !on {
+            eprintln!("skipped: set DS_VHBA_LIVE=1 (docs/VTEST.md)");
+        }
+        on
     }
 
     /// A Mode 1 CUE/BIN of generated sectors.

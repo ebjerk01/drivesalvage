@@ -94,6 +94,10 @@ pub fn running(app: &App) -> Vec<&'static str> {
     add("ecc", p.ecc.state.borrow().busy());
     add("tape", p.tape.state.borrow().busy());
     add("fbackup", p.fbackup.state.borrow().busy());
+    {
+        let a = p.archives.state.borrow();
+        add("archives", a.tape.phase.busy() || a.arch.phase.busy());
+    }
     v
 }
 
@@ -159,6 +163,7 @@ fn ended(app: &App, id: &str) -> (bool, String) {
             let s = p.fbackup.state.borrow();
             end_of(&s.phase, &s.error)
         }
+        "archives" => p.archives.state.borrow().job_end(),
         _ => (true, String::new()),
     }
 }

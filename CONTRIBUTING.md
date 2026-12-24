@@ -29,7 +29,8 @@ The licence and REUSE steps run when `cargo-deny`
 (`cargo install --locked cargo-deny`) and `reuse` (`pipx install reuse`) are
 installed. Some interoperability tests compare against other tools (xorriso,
 GNU ddrescue, qemu-img, ffmpeg and others); they are skipped when the tool is
-missing.
+missing, and the gate ends its test step with a count of them. Which tests
+need which tool or variable: [docs/TESTING.md](docs/TESTING.md).
 
 Tests use generated data only. Never test against a real drive you care about:
 the test suite and [docs/VTEST.md](docs/VTEST.md) use in-process and virtual

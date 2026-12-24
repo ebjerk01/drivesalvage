@@ -34,6 +34,97 @@ use serde::Serialize;
 
 pub use config::{Config, Secrets};
 
+pub use event::{Alert, Event, Sink};
+
+/// Errors are plain, actionable messages.
+pub type Result<T> = std::result::Result<T, String>;
+
+/// What one sink did with an alert.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Outcome {
+    pub sink: Sink,
+    pub ok: bool,
+    /// What happened, in plain words (never a secret).
+    pub detail: String,
+}
+
+/// Where alerts go: the settings plus test hooks.
+#[derive(Debug, Clone, Default)]
+pub struct Target {
+    pub config: Config,
+    pub secrets: Secrets,
+    /// Extra trusted CA certificates (DER), for local test servers.
+    pub extra_roots: Vec<Vec<u8>>,
+    /// A D-Bus address to use instead of the session bus (tests).
+    pub dbus_address: Option<String>,
+}
+
+impl Target {
+    /// The settings from the configuration folder.
+    pub fn load(dir: &std::path::Path) -> Result<Target> {
+        Ok(Target {
+            config: Config::load(&dir.join(config::CONFIG_FILE))?,
+            secrets: Secrets::load(&dir.join(config::SECRETS_FILE))?,
+            ..Target::default()
+        })
+    }
+
+    /// Sends `alert` to every sink that is on and wants this event. Sinks
+    /// that are off are not listed.
+    pub fn send(&self, alert: &Alert) -> Vec<Outcome> {
+        if !self.config.wants(alert.event) {
+            return Vec::new();
+        }
+        Sink::ALL
+            .into_iter()
+            .filter(|s| self.config.sink_on(*s))
+            .map(|s| self.send_to(s, alert))
+            .collect()
+    }
+
+    /// Sends `alert` to one sink, on or not (for a test of its settings).
+    pub fn send_to(&self, sink: Sink, alert: &Alert) -> Outcome {
+        let r = match sink {
+            Sink::Desktop => desktop::send(alert, self.dbus_address.as_deref()),
+            Sink::Ntfy => ntfy::send(alert, &self.config.ntfy, &self.secrets, &self.extra_roots),
+            Sink::Webhook => webhook::send(
+                alert,
+                &self.config.webhook,
+                &self.secrets,
+                &self.extra_roots,
+            ),
+            Sink::Email => smtp::send(alert, &self.config.email, &self.secrets, &self.extra_roots),
+        };
+        match r {
+            Ok(detail) => Outcome {
+                sink,
+                ok: true,
+                detail,
+            },
+            Err(detail) => Outcome {
+                sink,
+                ok: false,
+                detail,
+            },
+        }
+    }
+}
+
+/// Sends an alert with the user's settings (`dir`: the configuration
+/// folder, see [`config::dir`]). Problems with the settings files are
+/// returned as one failed outcome; nothing panics or blocks for long (each
+/// network sink has a time limit).
+pub fn send(dir: &std::path::Path, alert: &Alert) -> Vec<Outcome> {
+    match Target::load(dir) {
+        Ok(t) => t.send(alert),
+        Err(e) => vec![Outcome {
+            sink: Sink::Desktop,
+            ok: false,
+            detail: format!("alert settings: {e}"),
+        }],
+    }
+}
+
 /// A local HTTP server for the sink tests.
 #[cfg(test)]
 pub(crate) mod testserver {
@@ -124,95 +215,5 @@ pub(crate) mod testserver {
                 tcp,
             )
         }
-    }
-}
-pub use event::{Alert, Event, Sink};
-
-/// Errors are plain, actionable messages.
-pub type Result<T> = std::result::Result<T, String>;
-
-/// What one sink did with an alert.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Outcome {
-    pub sink: Sink,
-    pub ok: bool,
-    /// What happened, in plain words (never a secret).
-    pub detail: String,
-}
-
-/// Where alerts go: the settings plus test hooks.
-#[derive(Debug, Clone, Default)]
-pub struct Target {
-    pub config: Config,
-    pub secrets: Secrets,
-    /// Extra trusted CA certificates (DER), for local test servers.
-    pub extra_roots: Vec<Vec<u8>>,
-    /// A D-Bus address to use instead of the session bus (tests).
-    pub dbus_address: Option<String>,
-}
-
-impl Target {
-    /// The settings from the configuration folder.
-    pub fn load(dir: &std::path::Path) -> Result<Target> {
-        Ok(Target {
-            config: Config::load(&dir.join(config::CONFIG_FILE))?,
-            secrets: Secrets::load(&dir.join(config::SECRETS_FILE))?,
-            ..Target::default()
-        })
-    }
-
-    /// Sends `alert` to every sink that is on and wants this event. Sinks
-    /// that are off are not listed.
-    pub fn send(&self, alert: &Alert) -> Vec<Outcome> {
-        if !self.config.wants(alert.event) {
-            return Vec::new();
-        }
-        Sink::ALL
-            .into_iter()
-            .filter(|s| self.config.sink_on(*s))
-            .map(|s| self.send_to(s, alert))
-            .collect()
-    }
-
-    /// Sends `alert` to one sink, on or not (for a test of its settings).
-    pub fn send_to(&self, sink: Sink, alert: &Alert) -> Outcome {
-        let r = match sink {
-            Sink::Desktop => desktop::send(alert, self.dbus_address.as_deref()),
-            Sink::Ntfy => ntfy::send(alert, &self.config.ntfy, &self.secrets, &self.extra_roots),
-            Sink::Webhook => webhook::send(
-                alert,
-                &self.config.webhook,
-                &self.secrets,
-                &self.extra_roots,
-            ),
-            Sink::Email => smtp::send(alert, &self.config.email, &self.secrets, &self.extra_roots),
-        };
-        match r {
-            Ok(detail) => Outcome {
-                sink,
-                ok: true,
-                detail,
-            },
-            Err(detail) => Outcome {
-                sink,
-                ok: false,
-                detail,
-            },
-        }
-    }
-}
-
-/// Sends an alert with the user's settings (`dir`: the configuration
-/// folder, see [`config::dir`]). Problems with the settings files are
-/// returned as one failed outcome; nothing panics or blocks for long (each
-/// network sink has a time limit).
-pub fn send(dir: &std::path::Path, alert: &Alert) -> Vec<Outcome> {
-    match Target::load(dir) {
-        Ok(t) => t.send(alert),
-        Err(e) => vec![Outcome {
-            sink: Sink::Desktop,
-            ok: false,
-            detail: format!("alert settings: {e}"),
-        }],
     }
 }

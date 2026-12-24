@@ -198,6 +198,10 @@ UJ272 slim drive in a Buffalo BRXL-PT6U2V USB 2.0 enclosure (USB
 `0411:028e`; the enclosure answers INQUIRY with "BUFFALO / Optical Drive",
 not the drive's own name). What it showed, and what changed:
 
+- **The burn.** Session 1: SAO, `--multisession`, 16x, CD-TEXT, 171,345
+  blocks. Session 2: TAO with `--append-at` and `--ecc`, finalized, 176,757
+  blocks. Both burns verified.
+
 - **Read offset.** The UJ272 is +103 samples, as on the public AccurateRip
   list, measured against the ASUS (+6). It is in `db/optical/drives.yaml`,
   matched by its own INQUIRY, by the enclosure's USB id, or (a guess, other

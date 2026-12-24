@@ -16,7 +16,11 @@ use drivesalvage_vhba::drive::RunningDrive;
 use drivesalvage_vhba::{paths, sysfs, DriveSpec, TEST_VENDOR};
 
 fn live() -> bool {
-    std::env::var("DS_VHBA_LIVE").as_deref() == Ok("1")
+    let on = std::env::var("DS_VHBA_LIVE").as_deref() == Ok("1");
+    if !on {
+        eprintln!("skipped: set DS_VHBA_LIVE=1 (docs/VTEST.md)");
+    }
+    on
 }
 
 fn tmp(name: &str) -> PathBuf {

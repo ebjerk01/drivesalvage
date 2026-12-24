@@ -330,8 +330,13 @@ inserted. Eject and reload (`eject DEV; eject -t DEV`) before mounting or
 
 ## Hardware validation checklist (BW-16D1HT or similar)
 
-Nothing here has been burned on a real drive. The following points are this
-implementation's reading of the standards. Each one needs a real disc to
+Burned on a real drive so far (2026-12-22, [HWTEST.md](HWTEST.md#real-cd-test-2026-12-22)):
+one CD-R in two sessions. Session 1: audio, session at once, `--multisession`,
+16x, with CD-TEXT, 171,345 blocks. Session 2: data, track at once with
+`--append-at` and `--ecc`, finalized, 176,757 blocks. Both burns verified.
+DVD and BD media, rewritable media and stopping a burn have not been tried
+on a real drive yet. The following points are this implementation's reading
+of the standards. Each one not covered by that CD-R needs a real disc to
 confirm:
 
 1. **Cue sheet times in binary**, not BCD (`cue.rs`). A BCD-expecting

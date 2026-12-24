@@ -863,7 +863,7 @@ pub fn scan<T: Transport + ?Sized, C: Clock>(
     };
     for z in &mut zones {
         let read = z.sectors - z.unreadable_sectors - z.skipped_sectors;
-        z.speed_x = (z.seconds > 0.0 && read > 0).then(|| read as f64 / z.seconds / one);
+        z.speed_x = (z.seconds > 0.0 && read > 0).then_some(read as f64 / z.seconds / one);
         t.sectors += z.sectors;
         t.c2_bytes += z.c2_bytes;
         t.c2_sectors += z.c2_sectors;
@@ -875,7 +875,7 @@ pub fn scan<T: Transport + ?Sized, C: Clock>(
         t.seconds += z.seconds;
     }
     let readable = t.sectors - t.unreadable_sectors - t.skipped_sectors;
-    t.speed_x = (t.seconds > 0.0 && readable > 0).then(|| readable as f64 / t.seconds / one);
+    t.speed_x = (t.seconds > 0.0 && readable > 0).then_some(readable as f64 / t.seconds / one);
     let slow = if method == Method::Speed {
         slow_zones(&zones)
     } else {
