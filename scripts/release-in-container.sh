@@ -63,6 +63,8 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 fi
 : "${DRIVESALVAGE_GIT_COMMIT:?not a git checkout: set DRIVESALVAGE_GIT_COMMIT}"
 : "${SOURCE_DATE_EPOCH:?not a git checkout: set SOURCE_DATE_EPOCH}"
+# `-e NAME` below passes only exported variables into the container.
+export DRIVESALVAGE_GIT_COMMIT SOURCE_DATE_EPOCH
 
 dist=${DIST_DIR:-dist}
 mkdir -p "$dist"
