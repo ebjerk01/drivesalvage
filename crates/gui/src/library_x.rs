@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The Disc library's catalogue extras, free of any toolkit: a disc's
-//! audio tracks and files (the GTK app's disc details), the duplicates of
-//! the library (`drivesalvage_archive::search::duplicates`, the GTK app's
-//! Duplicates… dialog) and a disc's thumbnails.
+//! audio tracks and files (the disc's details), the duplicates of the
+//! library (`drivesalvage_archive::search::duplicates`, the Duplicates…
+//! sheet) and a disc's thumbnails.
 //!
-//! Provenance: original code; the content and wording follow the GTK app's
-//! Disc library page (`crates/ui/src/pages/library.rs`).
+//! Provenance: original code; the content and wording are those of the
+//! 1.0.0-rc2 desktop app's Disc library page (its
+//! `crates/ui/src/pages/library.rs`).
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ use drivesalvage_archive::Entry;
 use crate::backup::Tone;
 use crate::human;
 
-/// The most files listed for one disc (as the GTK app).
+/// The most files listed for one disc.
 pub const MAX_FILES: usize = 300;
 /// The most duplicate files listed.
 pub const MAX_DUP_FILES: usize = 300;

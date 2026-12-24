@@ -125,11 +125,16 @@ image file:
 
 ```
 photorec /log /logname DIR/photorec/photorec.log /d DIR/photorec/recup \
-         /cmd IMAGE partition_none,options,paranoid,fileopt,everything,enable,wholespace,search
+         /cmd IMAGE partition_none,options,paranoid,wholespace,search
 ```
 
 The options mean: no partition table, PhotoRec's own checks of recovered files
-(paranoid), every file type PhotoRec enables by default, and the whole image.
+(paranoid), the file types PhotoRec enables by default, and the whole image.
+Until December 2026 drivesalvage also passed `fileopt,everything,enable`; that
+enables types PhotoRec leaves off because they match too easily, and on a wiped
+SSD partition one of them carved every 80 KiB of zero-filled space as a file
+(12,810 of them) and lost 21 of 24 photos inside them; with the default types
+all 24 JPEGs and 8 PNGs came back byte for byte ([HWTEST.md](HWTEST.md)).
 PhotoRec only reads the image, and `disc salvage` never passes it a device.
 The recovered files end up in `DIR/photorec/recup.1/` (PhotoRec numbers the
 directories), with PhotoRec's log and its terminal output

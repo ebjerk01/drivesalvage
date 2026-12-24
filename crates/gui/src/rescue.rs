@@ -6,7 +6,7 @@
 //! map, SMART health, and the summary at the end.
 //!
 //! Provenance: original code over appcore's `rescue` and `disks`; the
-//! feature set follows the GTK app's Disk rescue page.
+//! feature set is that of the 1.0.0-rc2 desktop app's Disk rescue page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

@@ -167,7 +167,7 @@ pub const STATES: &[(&str, Setup)] = &[
     ("fbackup-browse", crate::pages::shots_c::fbackup_browse),
     ("fbackup-edit", crate::pages::shots_c::fbackup_edit),
     ("fbackup-delete", crate::pages::shots_c::fbackup_delete),
-    // Phase 4a: parity with the GTK app.
+    // Phase 4a: parity with the 1.0.0-rc2 desktop app.
     ("library-map", crate::pages::shots_p::library_map),
     ("library-presets", crate::pages::shots_p::library_presets),
     ("library-notes", crate::pages::shots_p::library_notes),

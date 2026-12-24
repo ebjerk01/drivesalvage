@@ -35,6 +35,12 @@ done < <(list_files)
 # Provenance guard: every non-test source file names what it was written from.
 scripts/check-provenance.sh
 
+# The Slint app's layout tests run with Inter and with the fallback fonts
+# (crates/gui/tests/layout.rs); without Inter only the fallbacks run.
+if command -v fc-list >/dev/null 2>&1 && ! fc-list : family | grep -qx 'Inter'; then
+  echo "check.sh: font Inter not installed (apt install fonts-inter fonts-jetbrains-mono): the layout tests check the fallback fonts only"
+fi
+
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

@@ -9,8 +9,8 @@
 //! Only one worker operation runs at a time: a start, retry, export or
 //! eject is refused while a job runs.
 //!
-//! Provenance: original code; the behaviour follows the GTK app's Disc
-//! backup page (docs/GUI.md, History).
+//! Provenance: original code; the behaviour is that of the 1.0.0-rc2
+//! desktop app's Disc backup page (docs/GUI.md, History).
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

@@ -79,8 +79,14 @@ engine only, and for block-device sources only (an image file is refused).
   matches the `/dev/disk/by-id` link names and size instead (weaker: some USB
   bridges put their own serial number there); the override is in the case log.
   Partitions are refused (only whole disks can come back).
-- While waiting, same-size disks are sent IDENTIFY (once each while the list of
-  disks does not change). Nothing else is sent to any disk.
+- While waiting, same-size disks on the source's transport are sent IDENTIFY
+  (once each while the list of disks does not change). A disk on the other
+  transport is ignored by its kernel name without any command: an NVMe
+  namespace when the source was a SATA, SCSI or USB disk (`sdX`), and the
+  reverse. (Common capacities repeat: a 256 GB NVMe system disk has exactly
+  the size of a 256 GB USB SSD; on real hardware it was sent the ATA
+  identify ioctl, which the NVMe driver refused.) Nothing else is sent to
+  any disk.
 - Every pre-flight check runs again with the new node as the source (not mounted,
   not in a ZFS pool unless allowed, outputs not on it, mapfile matches). A
   refusal stops the run, as at the start. A desktop automounter that mounts the
@@ -786,9 +792,10 @@ only to a disk node.
   a native SCSI disk refuses it with ILLEGAL REQUEST.
 
 Tested on the kernel's `scsi_debug` (disks with injected medium errors, a
-disk deleted and rescanned mid-run, a tape) and, read-only, on a JMicron
-JM20337 USB bridge with a SATA SSD. **Not yet run on a native SCSI/SAS disk
-or a real tape drive.**
+disk deleted and rescanned mid-run, a tape) and on a JMicron JM20337 USB
+bridge with a SATA SSD (imaging, a real USB disconnect and reconnect;
+[HWTEST.md](HWTEST.md#usb-sata-bridge-and-ssd-december-2026)). **Not yet run
+on a native SCSI/SAS disk or a real tape drive.**
 
 ## Android images and dumps (`android`)
 

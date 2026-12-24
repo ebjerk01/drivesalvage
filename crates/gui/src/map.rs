@@ -3,8 +3,9 @@
 //! waiting for a retry or not tried yet, as runs of equal state, and its
 //! reduction to a grid of cells that each show the worst state they cover.
 //!
-//! Provenance: original code. The states are those of the GTK app's map
-//! (`crates/ui/src/sectormap.rs`, read for the feature set only); ddrescue
+//! Provenance: original code. The states are those of the 1.0.0-rc2
+//! desktop app's map (its `crates/ui/src/sectormap.rs`, read for the
+//! feature set only); ddrescue
 //! mapfile states per the GNU ddrescue manual, chapter 8, through
 //! `drivesalvage-image`.
 #![forbid(unsafe_code)]

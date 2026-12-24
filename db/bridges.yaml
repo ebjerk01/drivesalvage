@@ -17,6 +17,8 @@ usb_bridges:
       - SCSI / ATA Translation works through it - ATA IDENTIFY DEVICE and SMART through ATA PASS-THROUGH (identify --type scsi shows the path "scsi+sat").
       - Reads run at about 45 MB/s (USB 2.0).
       - A read of an unreadable sector holds the bridge for about 30 seconds; the kernel's command timeout then resets the USB device, which can re-enumerate under a new node. Image failing disks behind it with short timeouts and a mapfile, or connect them directly.
+      - The kernel sends no TRIM through it (discard is off for the device), so deleted data on an SSD is not trimmed while it is attached this way.
+      - INQUIRY splits the ATA model over vendor and product ("WXC-R1-2" / "56GB" for WXC-R1-256GB); the ATA model comes from IDENTIFY DEVICE through SAT. LOG SENSE is refused.
     seed: false
     confidence: medium
     sources:
@@ -24,11 +26,11 @@ usb_bridges:
         title: "The USB ID repository: 152d JMicron Technology Corp., 2338 JM20337 Hi-Speed USB to SATA & PATA Combo Bridge"
         kind: registry
         accessed: 2026-12-23
-      - url: docs/HWTEST.md#real-cd-test-2026-12-22
+      - url: docs/HWTEST.md#usb-sata-bridge-and-ssd-december-2026
         title: "drivesalvage hardware test: an SSD behind a JM20337 bridge"
         kind: observation
         accessed: 2026-12-23
-        note: our own adapter; SAT, speed and the timeout and reset measured there
+        note: our own adapter; SAT, speed, the INQUIRY split, LOG SENSE, discard and a USB disconnect observed there; the timeout and reset measured earlier
 
   - id: buffalo-brxl-pt6u2v
     name: Buffalo BRXL-PT6U2V USB 2.0 Blu-ray enclosure

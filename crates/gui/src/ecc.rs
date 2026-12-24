@@ -6,8 +6,8 @@
 //! sectors from it. Files only: no device is opened, the image itself is
 //! never changed and new files never replace old ones without asking.
 //!
-//! Provenance: original code over appcore's `ecc`; the feature set follows
-//! the GTK app's Error correction page.
+//! Provenance: original code over appcore's `ecc`; the feature set is that
+//! of the 1.0.0-rc2 desktop app's Error correction page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

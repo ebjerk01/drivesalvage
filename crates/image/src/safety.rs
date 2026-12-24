@@ -17,6 +17,10 @@
 //!   block ABI documentation (`/sys/dev/block/MAJ:MIN`, the `dev`, `size`,
 //!   `partition`, `slaves` and `queue/logical_block_size` attributes; `size` is in
 //!   512-byte sectors), `proc_pid_mountinfo(5)` and `statvfs(3)`.
+//! - OpenZFS `zpool-list(8)` (`-v` lists the vdevs, `-H` tab-separated output
+//!   without headers, `-P` full device paths) and the kernel's btrfs sysfs ABI
+//!   (`Documentation/ABI/testing/sysfs-fs-btrfs`: `/sys/fs/btrfs/<UUID>/devices/`
+//!   links to the member devices).
 //! - drivesalvage docs/SAFETY.md: images, mapfiles and case logs go on a different
 //!   physical disk from the source.
 //!
@@ -39,9 +43,17 @@
 //! Two partitions of the same disk count as the same disk, so imaging `sdb1` to
 //! `sdb2` is refused.
 //!
+//! **Filesystems without a block device of their own.** A file on ZFS or btrfs
+//! has an anonymous `st_dev`. Its disks are found through the mount table: for
+//! ZFS the pool's leaf vdevs from `zpool list -vHP`, for btrfs the devices listed
+//! under `/sys/fs/btrfs/FSID/devices` for the filesystem whose mount source is
+//! one of them. Every member must resolve to a block device, or the placement
+//! counts as unverifiable.
+//!
 //! **Unverifiable placement.** When the source is a device and the physical disk
-//! behind an output cannot be found (a file on ZFS, btrfs, tmpfs or a network
-//! filesystem; a device whose members cannot be resolved), or the disks behind the
+//! behind an output cannot be found (a file on tmpfs or a network filesystem, on
+//! ZFS or btrfs whose devices cannot be listed; a device whose members cannot be
+//! resolved), or the disks behind the
 //! source itself cannot be found, nothing proves the output is off the source
 //! drive. The output's check then refuses, unless
 //! [`ImageOptions::allow_unverified_placement`](crate::plan::ImageOptions) is set,
@@ -156,6 +168,63 @@ pub trait Probe {
     fn zfs_membership(&self, _path: &Path, _dev: u64) -> ZfsMembership {
         ZfsMembership::none()
     }
+    /// The block devices under a filesystem that has no block device of its
+    /// own (`fs_dev` is its `st_dev`, `path` a file or folder in it): the vdevs
+    /// of a ZFS pool, the devices of a btrfs filesystem. `None` when unknown or
+    /// not such a filesystem. The default knows none; [`LinuxProbe`] reads the
+    /// mount table, `zpool list` and `/sys/fs/btrfs`.
+    fn filesystem_members(&self, _path: &Path, _fs_dev: u64) -> Option<FsMembers> {
+        None
+    }
+    /// Whether block device `dev` is a partition (sysfs `partition` attribute).
+    /// `None` when unknown; the default knows nothing.
+    fn is_partition(&self, _dev: u64) -> Option<bool> {
+        None
+    }
+}
+
+/// The block devices a ZFS or btrfs filesystem is stored on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FsMembers {
+    /// What the filesystem is, for the report (`ZFS pool tank`, `btrfs`).
+    pub what: String,
+    /// Device numbers of its block devices (vdevs, btrfs devices); every one
+    /// must be known, or the probe returns `None`.
+    pub devices: Vec<u64>,
+}
+
+/// One line of the mount table with the fields [`MountEntry`] leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountSource {
+    /// Device number of the mount (`st_dev` of files in it).
+    pub dev: u64,
+    /// Filesystem type (`zfs`, `btrfs`, `ext4`, ...).
+    pub fs_type: String,
+    /// Mount source (`pool/dataset` for ZFS, a device path for btrfs).
+    pub source: String,
+}
+
+/// Parse `/proc/PID/mountinfo` text into the filesystem type and source of each
+/// mount (the fields after the ` - ` separator). Malformed lines are skipped.
+pub fn parse_mount_sources(text: &str) -> Vec<MountSource> {
+    text.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split(' ').collect();
+            let dash = f.iter().position(|x| *x == "-")?;
+            if dash < 6 {
+                return None;
+            }
+            Some(MountSource {
+                dev: parse_dev(f.get(2)?)?,
+                fs_type: unescape_mount_path(f.get(dash + 1)?)
+                    .to_string_lossy()
+                    .into_owned(),
+                source: unescape_mount_path(f.get(dash + 2)?)
+                    .to_string_lossy()
+                    .into_owned(),
+            })
+        })
+        .collect()
 }
 
 /// Major number of a Linux `dev_t`.
@@ -361,6 +430,80 @@ impl Probe for LinuxProbe {
             Err(e) => m.notes.push(format!("cannot run zpool: {e}")),
         }
         m
+    }
+
+    fn is_partition(&self, dev: u64) -> Option<bool> {
+        self.dev_dir(dev).ok().map(|d| d.join("partition").exists())
+    }
+
+    fn filesystem_members(&self, _path: &Path, fs_dev: u64) -> Option<FsMembers> {
+        let text = fs::read_to_string(&self.mountinfo).ok()?;
+        let m = parse_mount_sources(&text)
+            .into_iter()
+            .find(|m| m.dev == fs_dev)?;
+        match m.fs_type.as_str() {
+            "zfs" => {
+                let pool = m.source.split('/').next().unwrap_or("");
+                if !pool.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    return None;
+                }
+                let o = Command::new("zpool")
+                    .args(["list", "-vHP"])
+                    .env("LC_ALL", "C")
+                    .stdin(Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())?;
+                let vdevs: Vec<String> =
+                    zfs::parse_zpool_vdevs(&String::from_utf8_lossy(&o.stdout))
+                        .into_iter()
+                        .filter(|(p, _)| p == pool)
+                        .map(|(_, v)| v)
+                        .collect();
+                if vdevs.is_empty() {
+                    return None;
+                }
+                let mut devices = Vec::new();
+                for v in vdevs {
+                    // A file vdev or a missing device: the pool's disks are unknown.
+                    let md = fs::metadata(&v).ok()?;
+                    if !md.file_type().is_block_device() {
+                        return None;
+                    }
+                    devices.push(md.rdev());
+                }
+                Some(FsMembers {
+                    what: format!("ZFS pool {pool}"),
+                    devices,
+                })
+            }
+            "btrfs" => {
+                let md = fs::metadata(&m.source).ok()?;
+                if !md.file_type().is_block_device() {
+                    return None;
+                }
+                let mounted = md.rdev();
+                // /sys/fs/btrfs/FSID/devices/NAME links to each device's sysfs
+                // directory; the filesystem is the one that lists the mounted one.
+                for fsid in fs::read_dir(self.sysfs.join("fs/btrfs")).ok()?.flatten() {
+                    let Ok(entries) = fs::read_dir(fsid.path().join("devices")) else {
+                        continue;
+                    };
+                    let mut devices = Vec::new();
+                    for e in entries.flatten() {
+                        devices.push(LinuxProbe::read_dev_file(&e.path().join("dev")).ok()?);
+                    }
+                    if devices.contains(&mounted) {
+                        return Some(FsMembers {
+                            what: "btrfs".into(),
+                            devices,
+                        });
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
     }
 }
 
@@ -898,16 +1041,67 @@ fn check_placement(
                 );
             }
         }
-        _ => unverified(
-            name,
-            allow_unverified,
-            format!(
-                "cannot tell which disk holds {shown} (filesystem device {}; ZFS, btrfs, tmpfs and \
-                 network filesystems hide it)",
-                dev_name(fs_dev)
-            ),
-            r,
-        ),
+        _ => {
+            let fs_path = if path.exists() {
+                path.to_path_buf()
+            } else {
+                parent_dir(path)
+            };
+            if let Some(fm) = probe
+                .filesystem_members(&fs_path, fs_dev)
+                .filter(|fm| !fm.devices.is_empty())
+            {
+                let mut disks = BTreeSet::new();
+                let mut known = true;
+                for d in &fm.devices {
+                    disks.insert(*d);
+                    match probe.backing_disks(*d) {
+                        Ok(b) if !b.is_empty() => disks.extend(b),
+                        _ => known = false,
+                    }
+                }
+                let what = &fm.what;
+                if !src.disks.is_disjoint(&disks) {
+                    r.push(
+                        name,
+                        Outcome::Refuse,
+                        format!("{shown} is on {what}, which is stored on the source drive"),
+                    );
+                } else if !known || !src.topology_known {
+                    unverified(
+                        name,
+                        allow_unverified,
+                        format!(
+                            "{shown} is on {what} (disk(s) {}), but {}",
+                            disk_list(&disks),
+                            if known {
+                                "the physical disk behind the source is unknown"
+                            } else {
+                                "not every disk under it could be found"
+                            }
+                        ),
+                        r,
+                    );
+                } else {
+                    r.push(
+                        name,
+                        Outcome::Pass,
+                        format!("{shown}: on {what}, disk(s) {}", disk_list(&disks)),
+                    );
+                }
+                return;
+            }
+            unverified(
+                name,
+                allow_unverified,
+                format!(
+                    "cannot tell which disk holds {shown} (filesystem device {}; tmpfs, network \
+                     filesystems and ZFS or btrfs whose devices cannot be listed hide it)",
+                    dev_name(fs_dev)
+                ),
+                r,
+            )
+        }
     }
 }
 

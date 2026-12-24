@@ -319,7 +319,7 @@ impl App {
 
     /// "drive not answering for N s ..." while a watched command is
     /// stalled, as a toast with "Stop waiting" that stays while it lasts
-    /// (`appcore::stall`; the GTK app's banner). The window polls this
+    /// (`appcore::stall`). The window polls this
     /// every second.
     pub fn poll_stall(&self) {
         let view = self.stall.borrow_mut().poll();

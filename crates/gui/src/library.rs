@@ -85,7 +85,7 @@ pub const DUPLICATES: [(&str, OnDuplicate); 3] = [
     ("Copy", OnDuplicate::Copy),
 ];
 
-/// The catalogue's kind filter, as in the GTK app.
+/// The catalogue's kind filter.
 pub const KINDS: [(&str, Option<FileKind>); 6] = [
     ("All files", None),
     ("Photos", Some(FileKind::Photo)),
@@ -285,7 +285,7 @@ impl Library {
             return;
         }
         let entries = self.entries();
-        // As the GTK app: the archive's search (every word in the disc or
+        // The archive's search (every word in the disc or
         // its file names; with a kind, discs with such files).
         let mut v: Vec<(usize, (usize, Vec<String>))> =
             drivesalvage_archive::search::search(entries, &words, kind)

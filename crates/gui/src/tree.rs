@@ -59,7 +59,7 @@ struct Node {
     any_intact: bool,
 }
 
-/// Which files the tree shows (the GTK app's "Show" choice).
+/// Which files the tree shows (the "Show" choice).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Filter {
     #[default]

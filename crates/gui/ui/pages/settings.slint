@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Settings: every setting the app shares with the GTK app, in four tabs.
+// Settings: every setting in the shared settings file, in four tabs.
 // General (appearance, notifications, language), Jobs (Disc backup, Disk
 // rescue, Audio CD, Disc library and its background service), Alerts
 // (desktop, ntfy, webhook, e-mail; a test alert) and Opt-in (the grey
@@ -7,8 +7,8 @@
 // everything under Opt-in is off by default and marked so. A change is
 // saved at once; alert fields are saved together with "Save alerts".
 // Narrow: one scrolling column.
-// Provenance: original design and code; the groups follow the GTK app's
-// Settings page.
+// Provenance: original design and code; the groups are those of the
+// 1.0.0-rc2 desktop app's Settings page.
 
 import { Theme, Tone } from "../theme.slint";
 import { AppState } from "../state.slint";
@@ -444,53 +444,58 @@ component Tabs {
 /// The current tab's panels: two columns when wide, one when narrow.
 component TabBody {
     in property <bool> narrow;
-    if !root.narrow: HorizontalLayout {
-        spacing: Theme.s3;
-        alignment: start;
-        VerticalLayout {
+    // A layout root: the page's Flickable scrolls as far as the preferred
+    // height, which a plain root with only `if` children does not have
+    // (the narrow column did not scroll at all).
+    VerticalLayout {
+        if !root.narrow: HorizontalLayout {
             spacing: Theme.s3;
             alignment: start;
-            horizontal-stretch: 1;
+            VerticalLayout {
+                spacing: Theme.s3;
+                alignment: start;
+                horizontal-stretch: 1;
+                if SettingsState.tab == 0: AppearancePanel { }
+                if SettingsState.tab == 1: BackupPanel { }
+                if SettingsState.tab == 1: AudioPanel { }
+                if SettingsState.tab == 2: ChannelsPanel { }
+                if SettingsState.tab == 2: WebhookPanel { }
+                if SettingsState.tab == 3: PreservePanel { }
+                if SettingsState.tab == 3: WritingPanel { }
+                if SettingsState.tab == 3: HelperPanel { }
+            }
+            VerticalLayout {
+                spacing: Theme.s3;
+                alignment: start;
+                horizontal-stretch: 1;
+                if SettingsState.tab == 0: NotifyPanel { }
+                if SettingsState.tab == 0: LanguagePanel { }
+                if SettingsState.tab == 1: RescuePanel { }
+                if SettingsState.tab == 1: LibraryPanel { }
+                if SettingsState.tab == 2: AlertActions { }
+                if SettingsState.tab == 2: EmailPanel { }
+                if SettingsState.tab == 3: DriveStatePanel { }
+            }
+        }
+        if root.narrow: VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
             if SettingsState.tab == 0: AppearancePanel { }
+            if SettingsState.tab == 0: NotifyPanel { }
+            if SettingsState.tab == 0: LanguagePanel { }
             if SettingsState.tab == 1: BackupPanel { }
+            if SettingsState.tab == 1: RescuePanel { }
             if SettingsState.tab == 1: AudioPanel { }
+            if SettingsState.tab == 1: LibraryPanel { }
+            if SettingsState.tab == 2: AlertActions { }
             if SettingsState.tab == 2: ChannelsPanel { }
             if SettingsState.tab == 2: WebhookPanel { }
+            if SettingsState.tab == 2: EmailPanel { }
             if SettingsState.tab == 3: PreservePanel { }
+            if SettingsState.tab == 3: DriveStatePanel { }
             if SettingsState.tab == 3: WritingPanel { }
             if SettingsState.tab == 3: HelperPanel { }
         }
-        VerticalLayout {
-            spacing: Theme.s3;
-            alignment: start;
-            horizontal-stretch: 1;
-            if SettingsState.tab == 0: NotifyPanel { }
-            if SettingsState.tab == 0: LanguagePanel { }
-            if SettingsState.tab == 1: RescuePanel { }
-            if SettingsState.tab == 1: LibraryPanel { }
-            if SettingsState.tab == 2: AlertActions { }
-            if SettingsState.tab == 2: EmailPanel { }
-            if SettingsState.tab == 3: DriveStatePanel { }
-        }
-    }
-    if root.narrow: VerticalLayout {
-        spacing: Theme.s3;
-        alignment: start;
-        if SettingsState.tab == 0: AppearancePanel { }
-        if SettingsState.tab == 0: NotifyPanel { }
-        if SettingsState.tab == 0: LanguagePanel { }
-        if SettingsState.tab == 1: BackupPanel { }
-        if SettingsState.tab == 1: RescuePanel { }
-        if SettingsState.tab == 1: AudioPanel { }
-        if SettingsState.tab == 1: LibraryPanel { }
-        if SettingsState.tab == 2: AlertActions { }
-        if SettingsState.tab == 2: ChannelsPanel { }
-        if SettingsState.tab == 2: WebhookPanel { }
-        if SettingsState.tab == 2: EmailPanel { }
-        if SettingsState.tab == 3: PreservePanel { }
-        if SettingsState.tab == 3: DriveStatePanel { }
-        if SettingsState.tab == 3: WritingPanel { }
-        if SettingsState.tab == 3: HelperPanel { }
     }
 }
 

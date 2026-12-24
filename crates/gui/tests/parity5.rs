@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! UI tests of the last parity pass with the GTK app (docs/GUI.md, "Parity
-//! with the GTK app"), with Slint's testing backend and the demo backend:
+//! UI tests of the last parity pass with the 1.0.0-rc2 desktop app
+//! (docs/GUI.md, History), with Slint's testing backend and the demo backend:
 //! the window's shortcuts, main menu and shortcuts sheet, the close guard
 //! while a job runs, job-end notifications, and the Disc backup page's
 //! file list (filter, Open file, Save damaged files) and Repair with ECC;
@@ -107,11 +107,11 @@ fn page(ui: &AppWindow) -> String {
     ui.global::<AppState>().get_page().to_string()
 }
 
-/// Ctrl+1 … 9 open the GTK app's first nine pages (File backup has no
-/// key), Ctrl+, Settings, Ctrl+O the Images page; the sidebar shows the
+/// Ctrl+1 … 9 open the first nine pages, in the 1.0.0-rc2 order (File
+/// backup has no key), Ctrl+, Settings, Ctrl+O the Images page; the sidebar shows the
 /// same keys.
 #[test]
-fn page_keys_follow_the_gtk_app() {
+fn page_keys_open_the_first_nine_pages() {
     let (ui, _app, dir) = setup(Duration::ZERO, "keys");
     let want = [
         ("1", "backup"),

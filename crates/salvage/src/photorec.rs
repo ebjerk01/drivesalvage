@@ -6,8 +6,8 @@
 //! only (`photorec /help`, the photorec(8) man page, and the CGSecurity wiki
 //! page "Scripted run": `/log`, `/logname`, `/d recup_dir` with PhotoRec
 //! appending `.1`, `.2`, ...; `/cmd <image> <commands>` with
-//! `partition_none`, `options`, `paranoid`, `fileopt`, `everything,enable`,
-//! `wholespace`, `search`). PhotoRec's source was not read; it is only run.
+//! `partition_none`, `options`, `paranoid`, `wholespace`, `search`).
+//! PhotoRec's source was not read; it is only run.
 //!
 //! PhotoRec is given a regular image file, never a device, and opens it for
 //! reading. It runs in its own directory with a timeout; cancellation kills it.
@@ -22,9 +22,11 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 /// The commands passed after `/cmd <image>`: no partition table, paranoid
-/// checks, every file type PhotoRec knows by default, the whole space.
-pub const COMMANDS: &str =
-    "partition_none,options,paranoid,fileopt,everything,enable,wholespace,search";
+/// checks, the whole space, and PhotoRec's default file types. Not
+/// `fileopt,everything,enable`: that also enables types PhotoRec leaves off
+/// because they match too easily; one of them carved every 80 KiB of zeros as
+/// a file and lost the photos between them (docs/HWTEST.md).
+pub const COMMANDS: &str = "partition_none,options,paranoid,wholespace,search";
 
 /// Files carved with one extension.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The Disc backup page's file list actions and repairs, as in the GTK app
-//! (`crates/ui/src/widgets.rs` FilesPanel, `crates/ui/src/pages/backup.rs`):
+//! The Disc backup page's file list actions and repairs (as in the
+//! 1.0.0-rc2 desktop app's FilesPanel and Disc backup page):
 //!
 //! - the file list's filter (all files, damaged and lost, intact);
 //! - Open file (Return on a file, or the button) from the extracted files,

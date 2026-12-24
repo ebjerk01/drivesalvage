@@ -6,8 +6,8 @@
 // damaged or deleted, and copy them out into a new folder. On the left
 // where the files come from and where copies go; on the right the job and
 // the file tree. Narrow: one scrolling column.
-// Provenance: original design and code; the feature set follows the GTK
-// app's Files page.
+// Provenance: original design and code; the feature set is that of the
+// 1.0.0-rc2 desktop app's Files page.
 
 import { Theme, Tone } from "../theme.slint";
 import { PagePhase } from "../pagestate.slint";
@@ -15,7 +15,7 @@ import { FilesState } from "../pagestate2.slint";
 import { Button, ButtonKind, Toggle, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel, Overline } from "../components/controls.slint";
 import { StatGrid } from "../components/statgrid.slint";
 import { TreeTable } from "../components/treetable.slint";
-import { PageTitle, Banner, Segmented, Chooser, SearchField } from "../components/pagekit.slint";
+import { PageTitle, PageActions, Banner, Segmented, Chooser, SearchField } from "../components/pagekit.slint";
 
 component Small inherits Text {
     wrap: word-wrap;
@@ -185,10 +185,13 @@ component CopyPanel inherits Panel {
     }
 }
 
+/// The header's buttons; `part` 1: the main one only, 2: the others only
+/// (the narrow layout's two rows).
 component ScanButtons {
+    in property <int> part;
     HorizontalLayout {
         spacing: Theme.s2;
-        if !FilesState.busy: Button {
+        if root.part != 2 && !FilesState.busy: Button {
             text: FilesState.has-tree ? "Read again" : "Read files";
             kind: ButtonKind.primary;
             shortcut: "Ctrl+↵";
@@ -196,13 +199,13 @@ component ScanButtons {
             hint: FilesState.can-scan ? "Read the partitions and files (Ctrl+Return)" : FilesState.scan-hint;
             clicked => { FilesState.scan(); }
         }
-        if FilesState.is-volume && !FilesState.busy: Button {
+        if root.part != 1 && FilesState.is-volume && !FilesState.busy: Button {
             text: FilesState.copying-volume ? "Copying…" : "Copy out volume…";
             enabled: FilesState.can-copy-volume;
             hint: "Copy the volume out as a disk image into a new or empty folder, then read its files";
             clicked => { FilesState.copy-volume(); }
         }
-        if FilesState.busy: Button {
+        if root.part != 2 && FilesState.busy: Button {
             text: FilesState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
             kind: ButtonKind.danger;
             shortcut: "Ctrl+.";
@@ -386,7 +389,10 @@ export component FilesPage {
             width: parent.width;
             padding: Theme.s3;
             spacing: Theme.s3;
-            PageTitle { title: "Files"; narrow: true; ScanButtons { } }
+            // The title row has room for the main button only (420 px,
+            // wider fallback fonts): Copy out volume goes on a row of its own.
+            PageTitle { title: "Files"; narrow: true; ScanButtons { part: 1; } }
+            if FilesState.is-volume && !FilesState.busy: PageActions { ScanButtons { part: 2; } }
             SourcePanel { }
             JobPanel { }
             TreePanel { height: 460px; narrow: true; }

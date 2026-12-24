@@ -565,6 +565,9 @@ fn live_facts(dev: &Path, kind: Option<Kind>, timeout_s: u32) -> Result<DriveFac
     f.inputs = vec![name];
     if kind != Kind::Optical {
         f.usb = Some(usb);
+        if usb {
+            f.usb_id = crate::optical::usb_id_of(dev);
+        }
     }
     Ok(f)
 }
@@ -731,7 +734,22 @@ pub fn render_diagnosis(device: &str, d: &Diagnosis) -> String {
         line(&mut o, "Power-on hours", h);
     }
     if f.usb == Some(true) {
-        line(&mut o, "Connection", "USB (through a bridge)");
+        match &d.usb_bridge {
+            Some(b) => {
+                line(&mut o, "Connection", format!("USB, through the {b}"));
+                for n in &d.usb_bridge_notes {
+                    indent(&mut o, "      ", n);
+                }
+            }
+            None => line(
+                &mut o,
+                "Connection",
+                match &f.usb_id {
+                    Some(u) => format!("USB (through a bridge, USB {u}, not in the database)"),
+                    None => "USB (through a bridge)".to_string(),
+                },
+            ),
+        }
     }
     let verdict = match d.state {
         State::NoProblemFound => "NO PROBLEM FOUND",

@@ -11,7 +11,7 @@ import { Theme, Tone } from "../theme.slint";
 import { PagePhase } from "../pagestate.slint";
 import { FbackupState } from "../pagestate3.slint";
 import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel } from "../components/controls.slint";
-import { PageTitle, Banner, ListPane, PageTab, PropList } from "../components/pagekit.slint";
+import { PageTitle, PageActions, Banner, ListPane, PageTab, PropList } from "../components/pagekit.slint";
 
 component Small inherits Text {
     wrap: word-wrap;
@@ -28,16 +28,19 @@ component Hint inherits Text {
     accessible-role: AccessibleRole.text;
 }
 
+/// The header's buttons; `part` 1: the main one only, 2: the others only
+/// (the narrow layout's two rows).
 component TopButtons {
+    in property <int> part;
     HorizontalLayout {
         spacing: Theme.s2;
-        if !FbackupState.busy: Button {
+        if root.part != 1 && !FbackupState.busy: Button {
             text: "New job…";
             enabled: !FbackupState.new-open;
             hint: "Save a new backup job: what to back up and where to";
             clicked => { FbackupState.open-new(true); }
         }
-        if !FbackupState.busy: Button {
+        if root.part != 2 && !FbackupState.busy: Button {
             text: "Run now";
             kind: ButtonKind.primary;
             shortcut: "Ctrl+↵";
@@ -45,7 +48,7 @@ component TopButtons {
             hint: FbackupState.can-run ? "Back up the selected job now (Ctrl+Return)" : FbackupState.run-hint;
             clicked => { FbackupState.run(); }
         }
-        if FbackupState.busy: Button {
+        if root.part != 2 && FbackupState.busy: Button {
             text: FbackupState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
             kind: ButtonKind.danger;
             shortcut: "Ctrl+.";
@@ -131,6 +134,17 @@ component NewJobPanel inherits Panel {
         enabled: !FbackupState.new-busy;
         choose => { FbackupState.add-new-paths(); }
     }
+    // Under the folders it clears (a row of its own: with Cancel and Save
+    // changes it was wider than the panel with a wider fallback font).
+    if FbackupState.new-paths != "": HorizontalLayout {
+        alignment: end;
+        Button {
+            text: "Clear folders";
+            compact: true;
+            enabled: !FbackupState.new-busy;
+            clicked => { FbackupState.clear-new-paths(); }
+        }
+    }
     Field {
         label: "Leave out (patterns, comma-separated)";
         placeholder: "*.tmp, cache/";
@@ -143,12 +157,6 @@ component NewJobPanel inherits Panel {
     HorizontalLayout {
         spacing: Theme.s2;
         alignment: end;
-        if FbackupState.new-paths != "": Button {
-            text: "Clear folders";
-            compact: true;
-            enabled: !FbackupState.new-busy;
-            clicked => { FbackupState.clear-new-paths(); }
-        }
         Button {
             text: "Cancel";
             compact: true;
@@ -507,7 +515,10 @@ export component FbackupPage {
             width: parent.width;
             padding: Theme.s3;
             spacing: Theme.s3;
-            PageTitle { title: "File backup"; narrow: true; TopButtons { } }
+            // The title row has room for the main button only (420 px,
+            // wider fallback fonts): New job goes on a row of its own.
+            PageTitle { title: "File backup"; narrow: true; TopButtons { part: 1; } }
+            if !FbackupState.busy: PageActions { TopButtons { part: 2; } }
             if FbackupState.new-open: NewJobPanel { }
             JobsPanel { list-height: 220px; }
             JobPanel { }

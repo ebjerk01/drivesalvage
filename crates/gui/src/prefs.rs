@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The Settings page's state machine, free of any toolkit. Every setting of
-//! appcore's `settings::Settings` (the file the GTK app shares), grouped in
+//! appcore's `settings::Settings` (the shared settings file), grouped in
 //! four tabs: General (appearance, notifications, language), Jobs (Disc
 //! backup, Disk rescue, Audio CD, Disc library and its background
 //! service), Alerts (appcore `alerts`) and Opt-in (the grey preservation
@@ -12,8 +12,9 @@
 //! fields are kept as typed until "Save alerts" sends them to appcore,
 //! which refuses values that do not check out.
 //!
-//! Provenance: original code; the groups and texts follow the GTK app's
-//! Settings page (crates/ui/src/pages/settings.rs, settings_alerts.rs).
+//! Provenance: original code; the groups and texts are those of the
+//! 1.0.0-rc2 desktop app's Settings page (its crates/ui/src/pages/settings.rs,
+//! settings_alerts.rs).
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;
@@ -25,7 +26,7 @@ use drivesalvage_appcore::settings::Scheme;
 use crate::backup::Tone;
 use crate::settings::Settings;
 
-/// The colour schemes of the GTK app, in chooser order.
+/// The colour schemes, in chooser order.
 pub const SCHEMES: [(&str, Scheme); 3] = [
     ("Follow the system", Scheme::System),
     ("Light", Scheme::Light),

@@ -27,6 +27,13 @@ formatted as one volume). When the table is wiped or damaged, a search finds
 the volumes by their boot sectors and superblocks
 ([diskfs/fat.md](diskfs/fat.md#partition-tables)).
 
+Which file system a volume holds: the readers are tried in the order of the
+table above, first by their primary structure only (boot sector, primary
+superblock, volume header), then by backup copies. A disk reformatted
+without TRIM often still holds backups of the old file system inside the
+new one (an ext4 backup superblock at 128 MiB under a new XFS, say); the new
+file system's valid primary structure wins.
+
 Images: raw images (`.img`, `.dd`), and VHD, VHDX, DMG or ISZ containers.
 The image and the map are only read, never written.
 

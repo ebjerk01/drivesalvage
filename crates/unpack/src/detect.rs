@@ -8,7 +8,8 @@
 //! Format" 1.2.1, 2.1.1.1: FD 37 7A 58 5A 00), zstd (RFC 8878 3.1.1:
 //! 28 B5 2F FD), zip (APPNOTE.TXT 4.3.7, 4.3.16: `PK\3\4`, `PK\5\6`), cpio
 //! (cpio(5): `070701`, `070702`, `070707`, binary 070707 in either byte
-//! order) and tar (POSIX ustar: the header checksum).
+//! order), tar (POSIX ustar: the header checksum) and MTF (Microsoft Tape
+//! Format 1.00a, 5.1: a descriptor block type and its header checksum).
 
 use std::collections::VecDeque;
 use std::io;
@@ -17,7 +18,7 @@ use serde::Serialize;
 
 use crate::input::{Input, Run};
 use crate::stream::{Piece, Stream};
-use crate::{tar, zip, Layer, Options};
+use crate::{mtf, tar, zip, Layer, Options};
 
 /// Archive format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -29,6 +30,8 @@ pub enum Format {
     Cpio,
     /// zip.
     Zip,
+    /// Microsoft Tape Format (NTBackup, Backup Exec).
+    Mtf,
     /// No archive: one compressed file.
     Raw,
 }
@@ -40,6 +43,7 @@ impl Format {
             Format::Tar => "tar",
             Format::Cpio => "cpio",
             Format::Zip => "zip",
+            Format::Mtf => "mtf",
             Format::Raw => "raw",
         }
     }
@@ -50,6 +54,7 @@ impl Format {
             "tar" => Format::Tar,
             "cpio" => Format::Cpio,
             "zip" => Format::Zip,
+            "mtf" | "bkf" => Format::Mtf,
             "raw" => Format::Raw,
             _ => return None,
         })
@@ -154,6 +159,9 @@ pub fn format_magic(b: &[u8]) -> Option<Format> {
     if b.len() >= 26 && (b[..2] == [0xc7, 0x71] || b[..2] == [0x71, 0xc7]) {
         return Some(Format::Cpio);
     }
+    if mtf::known_header_ok(b) {
+        return Some(Format::Mtf);
+    }
     if b.len() >= 512 && tar::header_ok(&b[..512]) {
         return Some(Format::Tar);
     }
@@ -186,6 +194,8 @@ fn name_hint(name: &str) -> (Option<Container>, Option<Format>) {
         Some(Format::Cpio)
     } else if n.ends_with(".zip") || n.ends_with(".jar") {
         Some(Format::Zip)
+    } else if n.ends_with(".bkf") {
+        Some(Format::Mtf)
     } else {
         None
     };
@@ -245,6 +255,12 @@ pub fn detect(input: &Input, opts: &Options) -> Found {
                 }
                 let mut i = ((512 - pos % 512) % 512) as usize;
                 while i + 512 <= b.len() {
+                    if mtf::known_header_ok(&b[i..i + 512]) {
+                        return Found {
+                            container: Container::None,
+                            format: Some(Format::Mtf),
+                        };
+                    }
                     if tar::header_ok(&b[i..i + 512]) {
                         return Found {
                             container: Container::None,

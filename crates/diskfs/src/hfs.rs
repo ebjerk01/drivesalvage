@@ -33,7 +33,26 @@ fn be32(b: &[u8], o: usize) -> u32 {
 /// The kind of volume whose header is at byte 1024, or behind an Apple
 /// partition map at byte 0.
 pub fn kind<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
-    if let Ok(b) = img.read_meta(1024, 512) {
+    header_kind(img, 1024).or_else(|| apm_kind(img))
+}
+
+/// The kind of volume whose alternate header (1024 bytes before the end of
+/// `img`) is valid while byte 1024 holds none: the start of the volume was
+/// overwritten. Only for a region known to be one volume (a partition, or an
+/// image with no partition table): on a whole disk the last partition's
+/// alternate header can sit there too.
+pub fn alternate_kind<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
+    let size = img.size();
+    if size < 3 * 1024 || header_kind(img, 1024).is_some() {
+        return None;
+    }
+    header_kind(img, size - 1024)
+}
+
+/// The kind of volume whose header (or HFS master directory block) is at
+/// byte `at`.
+fn header_kind<R: Read + Seek>(img: &mut DiscImage<R>, at: u64) -> Option<FsKind> {
+    if let Ok(b) = img.read_meta(at, 512) {
         match &b[0..2] {
             // HFS+ version 4, HFSX version 5; a power-of-two block size.
             b"H+" | b"HX" => {
@@ -58,6 +77,11 @@ pub fn kind<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
             _ => {}
         }
     }
+    None
+}
+
+/// The kind of volume behind an Apple partition map at byte 0.
+fn apm_kind<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
     // A whole Mac disk: Driver Descriptor Record and a partition map entry
     // in the next block (512 bytes on disks; 2048 on CDs and on the disk
     // images macOS makes, `sbBlkSize`).

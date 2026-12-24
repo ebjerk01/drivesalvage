@@ -80,6 +80,7 @@ fn phase_title(p: &str) -> &'static str {
         "repair" => "Repairing",
         "copy" => "Copying",
         "write" => "Writing",
+        "view" => "Reading the data track",
         _ => "Working",
     }
 }
@@ -203,8 +204,15 @@ pub fn describe_verify(r: &Value) -> (String, String) {
 
 /// Human summary of an `ecc repair` result.
 pub fn describe_repair(r: &Value) -> (String, String) {
-    let fixed = r["repaired_blocks"].as_u64().unwrap_or(0);
-    let left = r["unrepaired_blocks"].as_u64().unwrap_or(0);
+    // drivesalvage ECC reports count blocks; dvdisaster ones sectors.
+    let fixed = r["repaired_blocks"]
+        .as_u64()
+        .or(r["repaired"].as_u64())
+        .unwrap_or(0);
+    let left = r["unrepaired_blocks"]
+        .as_u64()
+        .or(r["unrepaired"].as_u64())
+        .unwrap_or(0);
     let verdict = match r["status"].as_str().unwrap_or("") {
         "nothing-to-do" => "Nothing to repair: every block checks out".to_owned(),
         "repaired" => format!("Repaired {fixed} blocks; the image checks out"),
@@ -424,6 +432,10 @@ pub fn repair_project_in(ctx: &mut Ctx<'_>, project: &Path, ecc: Option<&Path>) 
     let (mut verdict, details) = describe_repair(&r["repair"]);
     if let Some(n) = r["project"]["derived"]["recovered"].as_u64() {
         verdict = format!("{n} unreadable sectors rebuilt from the error-correction data");
+    }
+    // Raw CD projects: the data track that holds the error-correction data.
+    if let Some(t) = r["project"]["track"]["track"].as_u64() {
+        verdict.push_str(&format!(" (data track {t})"));
     }
     if let Some(n) = r["project"]["note"].as_str() {
         verdict.push_str(&format!(" ({n})"));

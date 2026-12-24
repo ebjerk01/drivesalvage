@@ -289,4 +289,6 @@ of unchanged folders only read metadata.
 repository folder (and, for restores, into the new target folder). It
 sends nothing to any device, so [SAFETY.md](SAFETY.md) is unchanged. Two
 runs can not write a repository at the same time (a lock file, `flock`);
-readers (list, ls, restore, verify) can run while a backup runs.
+readers (list, ls, restore, verify) can run while a backup runs. Readers
+also work on a repository they cannot write, such as a backup disk mounted
+read-only (`mount -o ro`), which is the careful way to restore from it.

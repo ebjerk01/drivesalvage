@@ -12,7 +12,9 @@ use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use common::TempDir;
-use drivesalvage_image::safety::{makedev, MountEntry, NodeInfo, NodeKind};
+use drivesalvage_image::safety::{
+    makedev, parse_mount_sources, FsMembers, MountEntry, NodeInfo, NodeKind,
+};
 use drivesalvage_image::zfs::ZfsMembership;
 use drivesalvage_image::{
     preflight, prepare, ImageOptions, ImagePlan, LinuxProbe, Outcome, PreflightReport, Probe,
@@ -46,6 +48,8 @@ struct Fake {
     mounts: Vec<MountEntry>,
     /// What the ZFS queries report for any device.
     zfs: ZfsMembership,
+    /// The devices under the temp dir's filesystem, as for a ZFS pool.
+    members: Option<FsMembers>,
 }
 
 fn block(rdev: u64) -> NodeInfo {
@@ -105,6 +109,7 @@ impl Fake {
             free: 1 << 50,
             mounts: Vec::new(),
             zfs: ZfsMembership::none(),
+            members: None,
         }
     }
 }
@@ -145,6 +150,9 @@ impl Probe for Fake {
     }
     fn zfs_membership(&self, _path: &Path, _dev: u64) -> ZfsMembership {
         self.zfs.clone()
+    }
+    fn filesystem_members(&self, _path: &Path, _fs_dev: u64) -> Option<FsMembers> {
+        self.members.clone()
     }
 }
 
@@ -433,6 +441,73 @@ fn unknown_filesystem_disk_is_refused_unless_allowed() {
     // The warning is part of the serialised report that goes into the case log.
     let json = serde_json::to_string(&r).unwrap();
     assert!(json.contains("allow_unverified_placement"), "{json}");
+}
+
+#[test]
+fn output_on_zfs_or_btrfs_is_placed_through_its_member_devices() {
+    // The temp dir's filesystem has no block device (ZFS, btrfs), but the
+    // probe lists the pool's devices: a partition of the other disk.
+    let tmp = TempDir::new("poolfs");
+    let mut fake = Fake::new(&tmp, None);
+    fake.members = Some(FsMembers {
+        what: "ZFS pool tank".into(),
+        devices: vec![sdy1()],
+    });
+    let r = preflight(&plan_in(&tmp, "/fake/dev/sdx"), &fake);
+    assert!(!r.is_refused(), "{r}");
+    for name in ["dest", "mapfile", "case-log"] {
+        assert_eq!(outcome(&r, name), Outcome::Pass, "{name}\n{r}");
+    }
+    assert!(
+        r.checks.iter().any(|c| c.detail.contains("ZFS pool tank")),
+        "{r}"
+    );
+
+    // The pool is on the source drive: refused, even with the override.
+    fake.members = Some(FsMembers {
+        what: "ZFS pool tank".into(),
+        devices: vec![sdy1(), sdx1()],
+    });
+    let opts = ImageOptions {
+        allow_unverified_placement: true,
+        ..ImageOptions::default()
+    };
+    let r = preflight(&plan_in(&tmp, "/fake/dev/sdx").with_options(opts), &fake);
+    assert_eq!(outcome(&r, "dest"), Outcome::Refuse, "{r}");
+    assert!(r
+        .refusals()
+        .any(|c| c.detail.contains("stored on the source drive")));
+
+    // A member whose disk cannot be found: unverifiable, as before.
+    fake.members = Some(FsMembers {
+        what: "btrfs".into(),
+        devices: vec![makedev(259, 99)],
+    });
+    let r = preflight(&plan_in(&tmp, "/fake/dev/sdx"), &fake);
+    assert_eq!(outcome(&r, "dest"), Outcome::Refuse, "{r}");
+    assert!(r
+        .refusals()
+        .any(|c| c.detail.contains("--allow-unverified-placement")));
+}
+
+#[test]
+fn mount_sources_are_parsed() {
+    let text = "59 43 0:48 / /srv/tank rw,noatime shared:123 - zfs tank rw,xattr\n\
+                63 59 0:49 / /srv/a\\040b rw - zfs tank/a\\040b rw\n\
+                70 1 0:51 /@home /home rw,relatime - btrfs /dev/sdy1 rw,space_cache\n\
+                garbage line\n\
+                1 2 x:y / / rw - ext4 /dev/sda1 rw\n";
+    let m = parse_mount_sources(text);
+    assert_eq!(m.len(), 3, "{m:?}");
+    assert_eq!(
+        (m[0].dev, m[0].fs_type.as_str(), m[0].source.as_str()),
+        (makedev(0, 48), "zfs", "tank")
+    );
+    assert_eq!(m[1].source, "tank/a b");
+    assert_eq!(
+        (m[2].fs_type.as_str(), m[2].source.as_str()),
+        ("btrfs", "/dev/sdy1")
+    );
 }
 
 #[test]

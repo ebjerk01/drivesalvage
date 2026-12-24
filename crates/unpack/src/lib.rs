@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Damaged archive recovery: the files inside a tar, cpio, zip or LTFS
-//! archive, possibly compressed with gzip, bzip2, xz or zstd, read from an
-//! image with holes.
+//! Damaged archive recovery: the files inside a tar, cpio, zip, LTFS or
+//! MTF (NTBackup, Backup Exec) archive, possibly compressed with gzip,
+//! bzip2, xz or zstd, read from an image with holes.
 //!
 //! An [`Input`] is a file plus what is known to be missing from it: the
 //! unrescued ranges of a GNU ddrescue mapfile (bytes present but not valid)
@@ -10,7 +10,7 @@
 //! [`stream::Stream`] that carries holes of known or unknown length; the
 //! archive readers ([`tar`], [`cpio`]) walk such a stream once, resyncing to
 //! the next valid header after damage. [`zip`] and [`ltfs`] read the input
-//! at random. Every member gets a [`Status`] and, when damaged, the byte
+//! at random; [`mtf`] walks descriptor blocks across tape files and media. Every member gets a [`Status`] and, when damaged, the byte
 //! ranges of the file that could not be recovered.
 //!
 //! Members and their data go to a [`Sink`]: [`NullSink`] for listing,
@@ -23,7 +23,8 @@
 //! `pax` (ustar and pax interchange formats), the GNU tar manual's format
 //! chapter, the cpio(5) manual pages, PKWARE APPNOTE.TXT 6.3.10, RFC 1951
 //! and RFC 1952, the bzip2/xz/zstd container descriptions (RFC 8878, the
-//! .xz file format 1.2.1) and the SNIA LTFS Format Specification 2.5. No
+//! .xz file format 1.2.1), the SNIA LTFS Format Specification 2.5 and the
+//! Microsoft Tape Format Specification 1.00a. No
 //! source of GNU tar, libarchive/bsdtar, cpio, Info-ZIP, 7-Zip or the LTFS
 //! reference implementation was read; those tools were run only as black
 //! boxes to make test archives.
@@ -43,12 +44,15 @@ pub mod extract;
 pub mod gzip;
 pub mod input;
 pub mod ltfs;
+pub mod mtf;
 pub mod stream;
 pub mod tape;
 pub mod tar;
 pub mod time;
 pub mod zip;
 
+#[cfg(test)]
+mod mtf_tests;
 #[cfg(test)]
 mod tests;
 
@@ -408,6 +412,9 @@ pub struct Report {
     /// Archive-level notes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// MTF: media, data sets and volumes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mtf: Option<mtf::MtfInfo>,
     /// The archive was read to its end (false: interrupted or a limit hit).
     pub complete: bool,
 }
@@ -453,6 +460,9 @@ pub struct Options {
     pub ltfs_index: Option<std::path::PathBuf>,
     /// LTFS: the tape read folder of the other partition.
     pub ltfs_other: Option<std::path::PathBuf>,
+    /// MTF: the next media of a backup that spans media, in order (tape
+    /// read folders or `.bkf`/image files).
+    pub mtf_next: Vec<std::path::PathBuf>,
 }
 
 /// Progress of a read.
@@ -595,11 +605,24 @@ pub fn read_path(
     opts: &Options,
     sink: &mut dyn Sink,
 ) -> Result<Report, Error> {
+    let mtf_wanted = opts.format == Some(Format::Mtf) || !opts.mtf_next.is_empty();
+    if (path.is_dir() && !ltfs::is_ltfs_dir(path) && (mtf_wanted || mtf::is_mtf_dir(path)))
+        || (path.is_file() && mtf_wanted)
+    {
+        let mut report = Report {
+            complete: true,
+            ..Report::default()
+        };
+        mtf::read_media(path, map, opts, sink, &mut report)?;
+        report.summary = Summary::of(&report.members);
+        report.detail = detail(&report);
+        return Ok(report);
+    }
     if path.is_dir() {
         if !ltfs::is_ltfs_dir(path) {
             return Err(Error(format!(
-                "{}: a folder that is not an LTFS tape read; give one of its files \
-                 (file-NNNN.bin) instead",
+                "{}: a folder that is neither an LTFS nor an MTF tape read; give one of \
+                 its files (file-NNNN.bin) instead",
                 path.display()
             )));
         }
@@ -635,8 +658,8 @@ pub fn read(input: &Input, opts: &Options, sink: &mut dyn Sink) -> Result<Report
                 Some(f) => f,
                 None => {
                     return Err(Error(format!(
-                        "{}: not a recognised archive (tar, cpio, zip, gzip, bzip2, xz, zstd); \
-                         try --format",
+                        "{}: not a recognised archive (tar, cpio, zip, MTF, gzip, bzip2, xz, \
+                         zstd); try --format",
                         input.name()
                     )))
                 }
@@ -644,6 +667,14 @@ pub fn read(input: &Input, opts: &Options, sink: &mut dyn Sink) -> Result<Report
             report.format = format.name().to_string();
             match format {
                 Format::Zip => zip::read(input, opts, sink, &mut report),
+                Format::Mtf => {
+                    let part = mtf::Part {
+                        input: input.clone(),
+                        label: input.name().to_string(),
+                        medium: 0,
+                    };
+                    mtf::read(&[part], opts, sink, &mut report);
+                }
                 Format::Tar | Format::Cpio => {
                     let mut s = stream::RawStream::new(input.clone());
                     read_stream(&mut s, format, opts, sink, &mut report, input.len());
@@ -672,10 +703,11 @@ pub fn read(input: &Input, opts: &Options, sink: &mut dyn Sink) -> Result<Report
                 format!("{}.{}", format.name(), c.ext())
             };
             match format {
-                Format::Zip => {
-                    report.notes.push(
-                        "a zip inside a compression layer is not read (decompress it first)".into(),
-                    );
+                Format::Zip | Format::Mtf => {
+                    report.notes.push(format!(
+                        "a {} inside a compression layer is not read (decompress it first)",
+                        format.name()
+                    ));
                     report.complete = false;
                 }
                 Format::Raw => {
@@ -695,6 +727,15 @@ fn detail(r: &Report) -> String {
     let mut s = r.format.clone();
     if let Some(v) = &r.variant {
         s.push_str(&format!(" [{v}]"));
+    }
+    if let Some(m) = &r.mtf {
+        let n = m.sets.len();
+        s.push_str(&format!(
+            " ({n} backup set{}, {} medi{})",
+            if n == 1 { "" } else { "s" },
+            m.media.len(),
+            if m.media.len() == 1 { "um" } else { "a" }
+        ));
     }
     if let Some(l) = &r.layer {
         let what = match l.kind.as_str() {

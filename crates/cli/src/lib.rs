@@ -32,6 +32,7 @@ pub mod disk;
 pub mod dsr;
 pub mod dv;
 pub mod ecc;
+pub mod ecc_track;
 pub mod fbackup;
 mod files;
 pub mod floppy;
@@ -330,8 +331,13 @@ pub(crate) fn open_and_execute(
         _ => {}
     }
     let mut dev = LinuxDevice::open(&t.device, kind).map_err(|e| {
+        let hint = if e.kind() == std::io::ErrorKind::PermissionDenied {
+            " (run it as root: the device node and the passthrough commands need it)"
+        } else {
+            ""
+        };
         (
-            format!("cannot open {} read-only: {e}", t.device.display()),
+            format!("cannot open {} read-only: {e}{hint}", t.device.display()),
             1,
         )
     })?;
@@ -346,7 +352,36 @@ pub(crate) fn open_and_execute(
         r.transport = scsidisk::node_name(&t.device)
             .and_then(|n| scsidisk::transport_path(std::path::Path::new("/sys"), &n));
     }
+    if let Ok(Report::AtaIdentify(r)) = &mut outcome {
+        r.connection = usb_connection(&t.device, r.identify.trim_supported);
+    }
     Ok((iface, outcome))
+}
+
+/// The USB bridge in front of a disk, named from `db/bridges.yaml` by its USB
+/// ID, and whether this system sends TRIM through it (sysfs
+/// `queue/discard_max_bytes`, 0 when the kernel will not). `None` when the
+/// disk is not on USB.
+#[cfg(target_os = "linux")]
+fn usb_connection(dev: &std::path::Path, trim_supported: bool) -> Option<String> {
+    let id = optical::usb_id_of(dev)?;
+    let bridge = match drivesalvage_diag::db::Db::builtin().usb_bridge(&id) {
+        Some(b) => format!("USB, through the {} (USB {id})", b.name),
+        None => format!("USB, through a bridge (USB {id}, not in the database)"),
+    };
+    let no_discard = scsidisk::node_name(dev)
+        .and_then(|n| {
+            std::fs::read_to_string(format!("/sys/class/block/{n}/queue/discard_max_bytes")).ok()
+        })
+        .is_some_and(|s| s.trim() == "0");
+    Some(if trim_supported && no_discard {
+        format!(
+            "{bridge}; the kernel sends no TRIM to the disk this way (discard is off for \
+             the device), so deleted data is not trimmed while it is attached here"
+        )
+    } else {
+        bridge
+    })
 }
 
 #[cfg(target_os = "linux")]

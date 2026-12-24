@@ -89,6 +89,11 @@ pub fn probe<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
     find_boot(img).is_some()
 }
 
+/// Whether sector 0 itself holds the boot sector (not only the backup).
+pub(crate) fn probe_primary<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
+    matches!(find_boot(img), Some((_, BootFrom::Primary)))
+}
+
 /// Where the boot sector came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BootFrom {

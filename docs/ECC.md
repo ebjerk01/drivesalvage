@@ -16,7 +16,7 @@ drivesalvage ecc augment IMAGE -o OUT (--medium cd74|cd|dvd|dvd-dl|bd|bd-dl | --
 drivesalvage ecc augment IMAGE -o OUT --method rs02 (--medium NAME | --capacity SECTORS) [--roots N]
 drivesalvage ecc verify  IMAGE [--ecc FILE] [--map MAPFILE] [--scan]
 drivesalvage ecc repair  IMAGE [--ecc FILE] [--map MAPFILE] (-o OUT | --in-place) [--map-out MAPFILE] [--scan]
-drivesalvage ecc repair  --project DIR.dsr [--ecc FILE]      (same as: dsr repair DIR.dsr --ecc FILE)
+drivesalvage ecc repair  --project DIR.dsr [--ecc FILE] [--track N] [--scan]   (same as: dsr repair DIR.dsr ...)
 drivesalvage ecc info    FILE [--scan]
 ```
 
@@ -83,12 +83,51 @@ the input mapfile with the repaired blocks marked finished.
 ### repair --project (`dsr repair`)
 
 Fills the unrecovered sectors of a `.dsr` recovery project from the ECC data
-(sidecar via `--ecc`, else the ECC area inside the resolved image). The
-project's sector size must equal the ECC block size (2048 for data discs).
-The rebuilt sectors are added as a pass of kind `ecc-repair` (drive identity
-`ecc:<file name>` or `ecc:augmented`, method `ecc-rs`), resolved into a new
-generation, and marked `"ecc_recovered": true` in the report with an
-`ecc_recovered` count in the summary. Running it again reports nothing to do.
+(sidecar via `--ecc`, else the ECC area inside the resolved image, or
+dvdisaster RS02 data). The rebuilt sectors are added as a pass of kind
+`ecc-repair` (drive identity `ecc:<file name>`, `ecc:augmented` or
+`ecc:dvdisaster-rs02`, method `ecc-rs`), resolved into a new generation, and
+marked `"ecc_recovered": true` in the report with an `ecc_recovered` count in
+the summary. Running it again reports nothing to do. When no row can be
+repaired (more unreadable blocks in each damaged row than the ECC data has
+roots), the report says so with the row counts, the exit status is 1 and the
+project is not changed.
+
+**Projects of 2048-byte sectors** (DVD, BD, a cooked CD read): the resolved
+image is the image the ECC data protects, from LBA 0.
+
+**Raw CD reads** (`optical read --mode raw`, 2352-byte sectors): ECC data made
+from an ISO (an augmented ISO burned as a data track, an RS02 image, or a
+`ecc create` file of the ISO) protects the 2048-byte blocks of one data track,
+while the project holds raw sectors of the whole disc: audio tracks, other
+sessions, the gaps between them. So each data track of the project's layout
+(the tracks the BIN/CUE export writes; a project without a layout is one data
+track) is turned into a 2048-byte view: the user data of each resolved sector
+(bytes 16..2064 of a Mode 1 sector, 24..2072 of a Mode 2 Form 1 sector), and a
+mapfile in which a block is good only if the resolution counts the sector
+recovered and it passes the `cd-edc-ecc` check (EDC, ECC P/Q, header address).
+This is the same image as `dsr export --format cue` cut to the track with
+unreadable sectors as zeros. The ECC data is looked for in the view of each
+data track in turn (`--track N` names one); with `--ecc FILE` and several data
+tracks, the track must hold as many blocks as the file protects, or be named.
+Each rebuilt block is made into a full raw sector again: sync, header with the
+sector's address and mode, user data, EDC and ECC P/Q, then checked with the
+same `cd-edc-ecc` check before it is added. A Mode 2 Form 1 sector also needs
+its subheader, which the ECC data does not hold: it takes the one its nearest
+readable neighbours on both sides agree on, and is left out (`not_reencoded`
+in the JSON, a note in the text) when they differ. The view is a temporary
+file `.ecc-view-*.iso` in the project directory (about 2048 bytes per sector
+of the track), removed afterwards. The JSON result's `project.track` names the
+track used (number, session, LBAs, mode, unreadable sectors).
+
+Unreadable sectors inside the ECC area itself are not rebuilt in the project
+(only the protected data is); export the track and run `ecc repair IMAGE`
+for a complete augmented image.
+
+When no ECC data is found, the message names each track searched (LBAs, mode,
+how much of it is unreadable). The quick search looks where the header copies
+normally are (after the ISO volume, at the end of the track); if those
+sectors are unreadable, `--scan` searches every sector for a surviving copy.
 
 ## dvdisaster ecc data
 
@@ -114,6 +153,8 @@ with dvdisaster 0.79.10 (no dvdisaster code read):
   except for the header's version fields (we record 0.66, the RS02 format
   level) and the development-release flag.
 * RS03 augmented images: `ecc verify IMAGE` when no drivesalvage area exists.
+* RS02 data in a raw CD project's data track is found and repaired through
+  the track view described under `repair --project`.
 * Not supported: RS01/RS03 data in `repair --project`; RS03 recovery when the
   CRC layer itself is lost (those sectors are reported `unverified`;
   dvdisaster uses extra heuristics there).

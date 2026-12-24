@@ -67,6 +67,9 @@ pub enum EccCmd {
         dir: PathBuf,
         ecc: Option<PathBuf>,
         scan: bool,
+        /// Raw CD projects: the data track holding the ECC data (default:
+        /// the one where it is found).
+        track: Option<u8>,
     },
     Info {
         file: PathBuf,
@@ -138,6 +141,7 @@ fn parse_sub<'a>(
     let (mut roots, mut block_size, mut capacity) = (None, None, None);
     let (mut in_place, mut scan, mut only_pos) = (false, false, false);
     let mut rs02 = false;
+    let mut track: Option<u8> = None;
     while let Some(w) = it.next() {
         if only_pos || !w.starts_with('-') || w == "-" {
             pos.push(w);
@@ -212,6 +216,13 @@ fn parse_sub<'a>(
             ("repair", "--map-out") => map_out = Some(PathBuf::from(value("--map-out")?)),
             ("repair", "--in-place") => in_place = switch("--in-place")?,
             ("repair", "--project") if !dsr => project = Some(PathBuf::from(value("--project")?)),
+            ("repair", "--track") => {
+                let n: u8 = num("--track", &value("--track")?)?;
+                if !(1..=99).contains(&n) {
+                    return Err("--track must be 1 to 99".into());
+                }
+                track = Some(n);
+            }
             ("verify" | "repair" | "info", "--scan") => scan = switch("--scan")?,
             ("create" | "augment", "--method") => {
                 rs02 = match value("--method")?.to_ascii_lowercase().as_str() {
@@ -303,7 +314,15 @@ fn parse_sub<'a>(
                      do not apply"
                 ));
             }
-            EccCmd::RepairProject { dir, ecc, scan }
+            EccCmd::RepairProject {
+                dir,
+                ecc,
+                scan,
+                track,
+            }
+        }
+        "repair" if track.is_some() => {
+            return Err("ecc repair: --track applies to a project (--project DIR.dsr)".into())
         }
         "repair" => {
             if out.is_some() == in_place {
@@ -421,7 +440,7 @@ fn envelope<T: Serialize>(command: &str, result: T) -> String {
     })
 }
 
-fn e2s(e: Error) -> String {
+pub(crate) fn e2s(e: Error) -> String {
     match e {
         Error::Dvdisaster => "this is a dvdisaster ecc file".into(),
         e => e.to_string(),
@@ -440,7 +459,7 @@ fn load_map(map: &Option<PathBuf>) -> Result<Option<Mapfile>, String> {
     }
 }
 
-fn is_dvdisaster(p: &Path) -> bool {
+pub(crate) fn is_dvdisaster(p: &Path) -> bool {
     let mut b = [0u8; 12];
     std::fs::File::open(p)
         .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))
@@ -689,55 +708,49 @@ pub fn execute(c: &EccCmd, common: &Common, ctl: &Control) -> Result<Done, Strin
                 code: exit_for(r.status),
             })
         }
-        EccCmd::RepairProject { dir, ecc, scan } => {
+        EccCmd::RepairProject {
+            dir,
+            ecc,
+            scan,
+            track,
+        } => {
+            // Raw CD reads: the ECC data protects one data track's 2048-byte
+            // blocks; repair through a view of each data track.
+            if crate::ecc_track::applies(dir, ecc.as_deref()) {
+                use crate::ecc_track::Outcome;
+                let (o, extra) =
+                    crate::ecc_track::repair_project(dir, ecc.as_deref(), *scan, *track, ctl)?;
+                let code = exit_for(o.status());
+                return Ok(match o {
+                    Outcome::Ds(r) => project_done(common, &*r, render_repair(&r), &extra, code),
+                    Outcome::Rs02(r) => {
+                        project_done(common, &*r, dvd::render_repair(&r), &extra, code)
+                    }
+                });
+            }
+            if track.is_some() {
+                return Err(
+                    "--track applies to projects of raw 2352-byte CD sectors (with ECC data made \
+                     from an ISO)"
+                        .into(),
+                );
+            }
             if ecc.is_none() {
                 if let Some(res) = repair_project_rs02(dir, *scan, ctl) {
                     let (r, extra) = res?;
-                    return Ok(Done {
-                        out: if common.json {
-                            envelope("ecc repair", json!({ "repair": &r, "project": extra }))
-                        } else {
-                            let mut s = dvd::render_repair(&r);
-                            if let Some(d) = extra.get("derived") {
-                                line(&mut s, "project pass", d["pass"].clone());
-                                line(
-                                    &mut s,
-                                    "new resolution",
-                                    format!("generation {}", d["generation"]),
-                                );
-                                line(&mut s, "ECC-recovered sectors", d["recovered"].clone());
-                            }
-                            s
-                        },
-                        err: String::new(),
-                        code: exit_for(r.status),
-                    });
+                    let code = exit_for(r.status);
+                    return Ok(project_done(
+                        common,
+                        &r,
+                        dvd::render_repair(&r),
+                        &extra,
+                        code,
+                    ));
                 }
             }
             let (r, extra) = repair_project(dir, ecc.as_deref(), *scan, ctl)?;
-            let name = "ecc repair";
-            Ok(Done {
-                out: if common.json {
-                    envelope(name, json!({ "repair": &r, "project": extra }))
-                } else {
-                    let mut s = render_repair(&r);
-                    if let Some(d) = extra.get("derived") {
-                        line(&mut s, "project pass", d["pass"].clone());
-                        line(
-                            &mut s,
-                            "new resolution",
-                            format!("generation {}", d["generation"]),
-                        );
-                        line(&mut s, "ECC-recovered sectors", d["recovered"].clone());
-                    }
-                    if let Some(n) = extra.get("note").and_then(Value::as_str) {
-                        s.push_str(&format!("note: {n}\n"));
-                    }
-                    s
-                },
-                err: String::new(),
-                code: exit_for(r.status),
-            })
+            let code = exit_for(r.status);
+            Ok(project_done(common, &r, render_repair(&r), &extra, code))
         }
         EccCmd::Info { file, scan } => {
             regular_input("file", file)?;
@@ -850,6 +863,59 @@ pub fn execute(c: &EccCmd, common: &Common, ctl: &Control) -> Result<Done, Strin
     }
 }
 
+/// The output of a project repair: the repair report, then the data track
+/// used (raw CD projects), the new pass and resolution, and notes.
+fn project_done<T: Serialize>(
+    common: &Common,
+    r: &T,
+    text: String,
+    extra: &Value,
+    code: u8,
+) -> Done {
+    let out = if common.json {
+        envelope("ecc repair", json!({ "repair": r, "project": extra }))
+    } else {
+        let mut s = String::new();
+        if let Some(t) = extra.get("track") {
+            line(
+                &mut s,
+                "data track",
+                format!(
+                    "{} (session {}, LBA {}-{}, 2048-byte user data of {} sectors)",
+                    t["track"],
+                    t["session"],
+                    t["first_lba"],
+                    t["end_lba"].as_i64().unwrap_or(0) - 1,
+                    if t["mode"] == "mode2-form1" {
+                        "Mode 2 Form 1"
+                    } else {
+                        "Mode 1"
+                    }
+                ),
+            );
+        }
+        s.push_str(&text);
+        if let Some(d) = extra.get("derived") {
+            line(&mut s, "project pass", d["pass"].clone());
+            line(
+                &mut s,
+                "new resolution",
+                format!("generation {}", d["generation"]),
+            );
+            line(&mut s, "ECC-recovered sectors", d["recovered"].clone());
+        }
+        if let Some(n) = extra.get("note").and_then(Value::as_str) {
+            s.push_str(&format!("note: {n}\n"));
+        }
+        s
+    };
+    Done {
+        out,
+        err: String::new(),
+        code,
+    }
+}
+
 fn ok(b: bool) -> &'static str {
     if b {
         "intact"
@@ -858,7 +924,7 @@ fn ok(b: bool) -> &'static str {
     }
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -923,10 +989,36 @@ pub fn repair_project(
         }
         None => EccSource::Augmented { scan },
     };
-    let header = drivesalvage_ecc::check::open(&image, &src)
-        .map_err(e2s)?
-        .header;
     let ss = p.sector_size();
+    let header =
+        match drivesalvage_ecc::check::open(&image, &src) {
+            Ok(e) => e.header,
+            Err(Error::NotFound(_)) if ecc.is_none() => {
+                let unread: u64 = map
+                    .blocks
+                    .iter()
+                    .filter(|b| b.status != drivesalvage_image::BlockStatus::Finished)
+                    .map(|b| b.size)
+                    .sum::<u64>()
+                    / ss.max(1) as u64;
+                return Err(format!(
+                "no ECC data found: looked for a drivesalvage ECC area and dvdisaster RS02 data \
+                 in the resolved image ({ss}-byte sectors, LBA {}-{}, {unread} sectors \
+                 unreadable){}",
+                resolved.first_lba,
+                resolved.end_lba - 1,
+                match (scan, unread > 0) {
+                    (false, true) => ". The ECC data may be in an unreadable area; try --scan \
+                                      (searches every sector)",
+                    (false, false) => ". Try --scan to search every sector",
+                    (true, true) => ". A search of every sector found no ECC header either; \
+                                     both header copies may be in the unreadable areas",
+                    (true, false) => ". A search of every sector found no ECC header either",
+                }
+            ));
+            }
+            Err(e) => return Err(e2s(e)),
+        };
     if header.params.block_size as usize != ss {
         return Err(format!(
             "the ECC data has {}-byte blocks, the project {}-byte sectors; they must match \

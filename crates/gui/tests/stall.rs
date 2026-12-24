@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The stall toast's "Stop waiting" (the GTK app's stall banner), with
+//! The stall toast's "Stop waiting", with
 //! Slint's testing backend: a watched mock drive whose READ never returns
 //! stalls, the toast says so and stays, "Stop waiting" ends the wait (the
 //! command is abandoned, as `drivesalvage::stall` does for Ctrl-C), and the

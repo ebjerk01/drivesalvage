@@ -79,9 +79,14 @@ Build dependencies on Debian/Ubuntu: `libfontconfig-dev` and `pkg-config`
 Slint winit backend loads xkbcommon, fontconfig/FreeType, the Wayland or X11
 client libraries and OpenGL (EGL/GLX) from the system; the package depends
 on them (`crates/cli/Cargo.toml`, `[package.metadata.deb]`). Fonts come from the system by family name, nothing is bundled:
-`fonts-inter` and `fonts-jetbrains-mono`, falling back to Cantarell / Noto
-Sans / DejaVu Sans and Noto Sans Mono / DejaVu Sans Mono / Liberation Mono
-(`src/theme.rs`). The folder chooser uses the XDG desktop portal (`rfd`
+`fonts-inter` and `fonts-jetbrains-mono` (recommended by the package),
+falling back to Cantarell / Noto Sans / DejaVu Sans and Noto Sans Mono /
+DejaVu Sans Mono / Liberation Mono (`src/theme.rs`), the narrowest sans
+first (a line of button labels at 14 px: Cantarell 524 px, Noto Sans 561,
+Inter 569, DejaVu Sans 606). Every layout is tested with Inter and with
+each fallback (below). `DRIVESALVAGE_GUI_FONT_SANS` /
+`DRIVESALVAGE_GUI_FONT_MONO` set the families by name instead (screenshots
+with a fallback font, or a font of your choice). The folder chooser uses the XDG desktop portal (`rfd`
 with its `xdg-portal` backend; no toolkit library).
 
 Which drives the app sees (sysfs, no device I/O):
@@ -90,6 +95,7 @@ Which drives the app sees (sysfs, no device I/O):
 | --- | --- |
 | `DRIVESALVAGE_GUI_VENDOR` | only drives whose INQUIRY vendor is this (e.g. `DSTEST`) |
 | `DRIVESALVAGE_GUI_DRIVES` | only these device nodes, colon-separated |
+| `DRIVESALVAGE_GUI_FONT_SANS`, `DRIVESALVAGE_GUI_FONT_MONO` | the font families to use, in place of the first installed of the list above |
 
 The backend refuses a probe, read or eject of any device outside that list.
 
@@ -147,7 +153,7 @@ size and font from `Theme`; none is written into a component.
 | `s1` … `s6` | 4, 8, 12, 16, 24, 32 px | spacing |
 | `r-sm` / `r-md` / `r-lg` | radii | |
 | `t-caption` … `t-display` | 11 … 28 px | type scale |
-| `font-sans` / `font-mono` | Inter / JetBrains Mono | set at start from what is installed |
+| `font-sans` / `font-mono` | Inter / JetBrains Mono | set at start from what is installed (or `DRIVESALVAGE_GUI_FONT_SANS` / `_MONO`) |
 | `reduced-motion` | bool | stops the spinner, pulsing lights and live map pulse (Settings page toggle, saved as `gui_reduced_motion`) |
 
 A light palette with the same roles (`src/theme.rs`, `LIGHT`: surfaces
@@ -262,7 +268,22 @@ runs it on the installed package).
   copied out, Show in its folder and the colour scheme;
   `tests/layout.rs` checks that the Disc library's catalogue (the list,
   the disc's record, its contents and buttons) stays inside its panel at
-  1280x800, 1366x700, 2560x1440 and in the narrow layout; `tests/stall.rs` stalls a
+  1280x800, 1366x700, 2560x1440 and in the narrow layout, that every
+  page's header (title, buttons) and the top bar stay inside a 420 px
+  window in every screenshot state, that every button stays inside its
+  panel in every screenshot state at 1366x700 and 420x800, and that Tab keeps the focused
+  control in view in every scrolling column of every page at 1366x700
+  and 420x700 (Settings on each tab). Each check runs once per font:
+  Inter and every installed fallback the app may pick without it (DejaVu
+  Sans, Noto Sans, Cantarell), set explicitly, so the result does not
+  depend on the build machine's default font; a font that is not
+  installed is skipped with a note, and the tests fail when no fallback is
+  installed. `DRIVESALVAGE_GUI_LAYOUT_FONTS="DejaVu Sans,Noto Sans"`
+  runs only those (e.g. the fallbacks alone). `fallbacks_go_narrowest_first`
+  measures a line of button labels in each family and checks that the
+  fallback order is narrowest first. CI installs `fonts-inter
+  fonts-jetbrains-mono fonts-dejavu-core fonts-noto-core`; `scripts/check.sh`
+  says when Inter is missing locally. `tests/stall.rs` stalls a
   watched mock drive and checks the stall toast, "Stop waiting" (the read
   is abandoned) and that the toast and the stop request go with the
   stall.

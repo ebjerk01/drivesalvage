@@ -770,7 +770,10 @@ sudo drivesalvage image /dev/sdX rescue.img rescue.map --allow-device-source --c
 ```
 
 - `rescue.img` and `rescue.map` must be on another disk than `/dev/sdX`. The
-  pre-checks refuse otherwise.
+  pre-checks refuse otherwise. On ZFS and btrfs they find the disks through
+  the pool's devices (`zpool list`) or `/sys/fs/btrfs`; where no disk can be
+  found (tmpfs, a network share), the check refuses until you add
+  `--allow-unverified-placement`.
 - **Resume:** Ctrl-C saves the map. Run the same command again to continue.
 - Phases: copying (skipping over trouble), trimming, sweeping, scraping, then
   retrying (`--retry-passes N`; default 0 with the built-in engine).

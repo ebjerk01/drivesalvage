@@ -12,7 +12,8 @@
 //! first (active) copy is used as is, otherwise every sector is taken from
 //! the first copy that has it rescued. Entries in sectors no copy has are
 //! unknown (`None`). The page cache is bounded, so a huge FAT never sits in
-//! memory whole.
+//! memory whole. A free entry met while following an in-use chain is looked
+//! up in the other copies too (a zeroed but readable FAT sector).
 
 use std::collections::HashMap;
 use std::io::{Read, Seek};
@@ -78,6 +79,9 @@ pub(crate) struct FatTable {
     pub(crate) fallback_sectors: u64,
     /// Sectors rescued in no copy.
     pub(crate) unknown_sectors: u64,
+    /// Links of in-use chains that were free in the active copy and taken
+    /// from a later copy ([`FatTable::next_in_chain`]).
+    pub(crate) free_links_from_copy: u64,
     /// Pages loaded (for statistics).
     seen_pages: std::collections::HashSet<u64>,
 }
@@ -116,6 +120,7 @@ impl FatTable {
             last: None,
             fallback_sectors: 0,
             unknown_sectors: 0,
+            free_links_from_copy: 0,
             seen_pages: Default::default(),
         }
     }
@@ -176,11 +181,7 @@ impl FatTable {
         if n >= self.entries {
             return None;
         }
-        let (pos, len) = match self.width {
-            Width::Fat12 => (n + n / 2, 2),
-            Width::Fat16 => (n * 2, 2),
-            Width::Fat32 | Width::ExFat => (n * 4, 4),
-        };
+        let (pos, len) = self.entry_pos(n);
         if pos + len > self.bytes {
             return None;
         }
@@ -202,7 +203,20 @@ impl FatTable {
             return None;
         }
         let b = page.data.get(off..off + len as usize)?;
-        Some(match self.width {
+        Some(self.decode(n, b))
+    }
+
+    /// Byte position and length of cluster `n`'s entry in a copy.
+    fn entry_pos(&self, n: u64) -> (u64, u64) {
+        match self.width {
+            Width::Fat12 => (n + n / 2, 2),
+            Width::Fat16 => (n * 2, 2),
+            Width::Fat32 | Width::ExFat => (n * 4, 4),
+        }
+    }
+
+    fn decode(&self, n: u64, b: &[u8]) -> u32 {
+        match self.width {
             Width::Fat12 => {
                 let v = u16::from_le_bytes([b[0], b[1]]);
                 u32::from(if n % 2 == 1 { v >> 4 } else { v & 0x0FFF })
@@ -210,20 +224,57 @@ impl FatTable {
             Width::Fat16 => u32::from(u16::from_le_bytes([b[0], b[1]])),
             Width::Fat32 => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) & 0x0FFF_FFFF,
             Width::ExFat => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
-        })
+        }
     }
 
-    /// What the entry of cluster `n` says. `max` is the highest valid
-    /// cluster number.
-    pub(crate) fn next<R: Read + Seek>(
+    /// The raw entry of cluster `n` in copy `copy` alone (not cached; `None`
+    /// when unreadable or out of range).
+    fn raw_in_copy<R: Read + Seek>(
+        &self,
+        img: &mut DiscImage<R>,
+        copy: usize,
+        n: u64,
+    ) -> Option<u32> {
+        if n >= self.entries {
+            return None;
+        }
+        let (pos, len) = self.entry_pos(n);
+        if pos + len > self.bytes {
+            return None;
+        }
+        let base = *self.copies.get(copy)?;
+        let b = img.read_meta(base + pos, len).ok()?;
+        (b.len() as u64 == len).then(|| self.decode(n, &b))
+    }
+
+    /// What the entry of cluster `n` of an in-use chain says. A chain never
+    /// runs into a free cluster, so a free entry in the active copy is a
+    /// damaged FAT (zeroed sectors read back fine and are not "unrescued"):
+    /// then a later copy that has a cluster or an end of chain there is
+    /// believed, and counted in `free_links_from_copy`.
+    pub(crate) fn next_in_chain<R: Read + Seek>(
         &mut self,
         img: &mut DiscImage<R>,
         n: u64,
         max: u64,
     ) -> Next {
-        let Some(v) = self.raw(img, n) else {
-            return Next::Unknown;
-        };
+        let first = self.next(img, n, max);
+        if first != Next::Free {
+            return first;
+        }
+        for copy in 1..self.copies.len() {
+            if let Some(v) = self.raw_in_copy(img, copy, n) {
+                let alt = self.classify(v, max);
+                if matches!(alt, Next::Cluster(_) | Next::End) {
+                    self.free_links_from_copy += 1;
+                    return alt;
+                }
+            }
+        }
+        Next::Free
+    }
+
+    fn classify(&self, v: u32, max: u64) -> Next {
         let (bad, eoc) = match self.width {
             Width::Fat12 => (0xFF7, 0xFF8),
             Width::Fat16 => (0xFFF7, 0xFFF8),
@@ -241,6 +292,20 @@ impl FatTable {
         } else {
             Next::Invalid(v)
         }
+    }
+
+    /// What the entry of cluster `n` says. `max` is the highest valid
+    /// cluster number.
+    pub(crate) fn next<R: Read + Seek>(
+        &mut self,
+        img: &mut DiscImage<R>,
+        n: u64,
+        max: u64,
+    ) -> Next {
+        let Some(v) = self.raw(img, n) else {
+            return Next::Unknown;
+        };
+        self.classify(v, max)
     }
 
     /// Compare the copies where both are rescued: returns (differing

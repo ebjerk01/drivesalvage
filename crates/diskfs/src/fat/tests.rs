@@ -261,6 +261,40 @@ fn fat_copies_that_disagree_are_reported() {
 }
 
 #[test]
+fn zeroed_active_fat_sectors_are_read_from_the_other_copy() {
+    // Found on a real USB SSD: the first 64 KiB of FAT 1 overwritten with
+    // zeros (readable, so not "unrescued"); every chain then ran into a free
+    // cluster and 42 of 45 files came out damaged. FAT 2 still has them.
+    let mut f = FatImage::new(FsKind::Fat32, 140_000, 1);
+    let root = f.root();
+    let sub = f.mkdir(root, "DCIM").0;
+    let a = noise(70, 9000);
+    let b = noise(71, 20_000);
+    f.file(sub, "IMG_0001.JPG", &a);
+    f.file(root, "notes.txt", &b);
+    let reserved = f.reserved;
+    let mut img = f.finish();
+    let fat1 = (reserved * 512) as usize;
+    img[fat1..fat1 + 4096].fill(0);
+    let mut di = open(img, BadRanges::new());
+    let r = analyze(&mut di, FsOptions::default());
+    assert_eq!(r.summary.intact_files, 2, "{:?}", r.issues);
+    assert_eq!(r.summary.damaged_files, 0, "{:?}", r.issues);
+    assert!(
+        r.issues
+            .iter()
+            .any(|i| i.message.contains("taken from the other copy")),
+        "{:?}",
+        r.issues
+    );
+    for (path, want) in [("/DCIM/IMG_0001.JPG", &a), ("/notes.txt", &b)] {
+        let e = find(&r, path);
+        let out = read_entry_data(&mut di, e, 1 << 20).unwrap();
+        assert!(out == *want, "{path}");
+    }
+}
+
+#[test]
 fn fat32_boot_sector_lost_uses_the_backup() {
     let mut f = FatImage::new(FsKind::Fat32, 140_000, 1);
     let root = f.root();

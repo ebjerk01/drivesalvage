@@ -81,6 +81,26 @@ pub enum IdentityMethod {
     ByIdLink,
 }
 
+impl IdentityMethod {
+    /// Why the disk at `path` cannot be the source, judged by its kernel name
+    /// alone (nothing is sent): an ATA or SCSI identity comes from a SCSI disk
+    /// (`sdX`: SATA, SAS and USB bridges), an NVMe identity from an NVMe
+    /// namespace (`nvmeXnY`). Other names are not judged.
+    pub fn cannot_be(self, path: &Path) -> Option<&'static str> {
+        let name = path.file_name()?.to_str()?;
+        let (sd, nvme) = (name.starts_with("sd"), name.starts_with("nvme"));
+        match self {
+            IdentityMethod::AtaIdentify | IdentityMethod::ScsiVpd if nvme => {
+                Some("an NVMe namespace, and the source was a SATA or SCSI disk")
+            }
+            IdentityMethod::NvmeIdentify if sd => {
+                Some("a SATA or SCSI disk, and the source was an NVMe namespace")
+            }
+            _ => None,
+        }
+    }
+}
+
 /// What makes a drive the same drive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DriveIdentity {
@@ -321,6 +341,14 @@ impl<'f> Reconnector<'f> {
                     "ignoring {shown}: {} bytes, the source has {} (not asked who it is)",
                     c.size, self.size
                 );
+                self.once(ctx, EventKind::SourceIgnored, msg);
+                continue;
+            }
+            // A disk of the same size on the other transport (a 256 GB NVMe
+            // system disk while a 256 GB USB SSD is away, seen on real
+            // hardware): never send it the source's identify commands.
+            if let Some(why) = self.want.method.cannot_be(&c.path) {
+                let msg = format!("ignoring {shown}: {why} (not asked who it is)");
                 self.once(ctx, EventKind::SourceIgnored, msg);
                 continue;
             }

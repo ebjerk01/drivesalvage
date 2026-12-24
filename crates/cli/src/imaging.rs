@@ -24,7 +24,7 @@ use serde::Serialize;
 use drivesalvage_image::plan::PlanRecord;
 use drivesalvage_image::safety::NodeKind;
 use drivesalvage_image::{
-    prepare, CaseEvent, CaseLog, ImageOptions, ImagePlan, Outcome, PreflightReport, Probe,
+    prepare, CaseEvent, CaseLog, Check, ImageOptions, ImagePlan, Outcome, PreflightReport, Probe,
 };
 
 use crate::args::ImageArgs;
@@ -152,7 +152,25 @@ pub(crate) fn plan_for(a: &ImageArgs) -> ImagePlan {
 /// `image --dry-run`, with the given probe (the real system in `main`, a fake in
 /// tests).
 pub fn dry_run(a: &ImageArgs, probe: &dyn Probe) -> Done {
-    let (plan, report) = prepare(plan_for(a), probe);
+    let (plan, mut report) = prepare(plan_for(a), probe);
+    // The real run refuses --wait-reconnect on a partition before reading (a
+    // partition cannot be recognised when its disk comes back): say so here.
+    if a.run.wait_reconnect.is_some()
+        && probe.stat(&a.source).is_ok_and(|n| {
+            n.kind == NodeKind::BlockDevice && probe.is_partition(n.rdev) == Some(true)
+        })
+    {
+        report.checks.push(Check {
+            name: "wait-reconnect".into(),
+            outcome: Outcome::Refuse,
+            detail: format!(
+                "--wait-reconnect needs a whole-disk source (such as /dev/sdb or /dev/nvme0n1); \
+                 {} is a partition. Image the whole disk, with --input-position and --size for \
+                 a part of it, or leave out --wait-reconnect",
+                a.source.display()
+            ),
+        });
+    }
     let record = plan.record();
     let refused = report.is_refused();
     let case_log = a
@@ -389,6 +407,13 @@ mod tests {
         fn mounts(&self) -> io::Result<Vec<MountEntry>> {
             Ok(Vec::new())
         }
+        fn is_partition(&self, dev: u64) -> Option<bool> {
+            Some(dev == sdx1())
+        }
+    }
+
+    fn sdx1() -> u64 {
+        makedev(8, 17)
     }
 
     fn args(tmp: &TempDir, source: &str) -> ImageArgs {
@@ -548,6 +573,33 @@ mod tests {
             assert!(d.out.contains("--engine ddrescue refuses"), "{}", d.out);
             assert!(d.out.contains("--input-position"), "{}", d.out);
         }
+    }
+
+    #[test]
+    fn dry_run_refuses_wait_reconnect_on_a_partition() {
+        // Found on a real USB SSD: the dry run said OK, the real run then
+        // refused --wait-reconnect for a partition source.
+        let tmp = TempDir::new("img-reconnect-part");
+        let mut fake = Fake::new(&tmp, Some(makedev(8, 32)));
+        let mut node = fake.nodes[&PathBuf::from("/fake/dev/sdx")];
+        node.rdev = sdx1();
+        fake.nodes.insert(PathBuf::from("/fake/dev/sdx1"), node);
+        fake.disks.insert(sdx1(), BTreeSet::from([sdx()]));
+        let mut a = ImageArgs {
+            case_log: None,
+            ..args(&tmp, "/fake/dev/sdx1")
+        };
+        a.run.allow_device_source = true;
+        let d = dry_run(&a, &fake);
+        assert_eq!(d.code, 0, "{}", d.out);
+        a.run.wait_reconnect = Some(600);
+        let d = dry_run(&a, &fake);
+        assert_eq!(d.code, 1, "{}", d.out);
+        assert!(d.out.contains("[REFUSE] wait-reconnect"), "{}", d.out);
+        assert!(d.out.contains("Result: REFUSED"), "{}", d.out);
+        // The whole disk is fine.
+        a.source = "/fake/dev/sdx".into();
+        assert_eq!(dry_run(&a, &fake).code, 0);
     }
 
     #[test]

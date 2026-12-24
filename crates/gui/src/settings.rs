@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The settings the new app uses, kept in the same file as the GTK app's
-//! (`$XDG_CONFIG_HOME/drivesalvage/settings.json`), so both share every
-//! setting (appcore's `settings::Settings`). Keys this app does not know are kept as
-//! they are when it saves.
+//! The settings the app uses, kept in the shared settings file
+//! (`$XDG_CONFIG_HOME/drivesalvage/settings.json`, appcore's
+//! `settings::Settings`, which the command line reads too). Keys this app
+//! does not know are kept as they are when it saves.
 //!
-//! Provenance: original code; key names are those of the GTK app's settings
-//! file (docs/GUI.md, History).
+//! Provenance: original code; key names are those of the 1.0.0-rc2 desktop
+//! app's settings file (docs/GUI.md, History).
 #![forbid(unsafe_code)]
 
 use std::fs;
@@ -103,7 +103,7 @@ impl Settings {
         }
     }
 
-    /// Save atomically, keeping the keys of the GTK app.
+    /// Save atomically, keeping the keys this app does not know.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let mut m = read(path);
         let mut core = self.core.clone();

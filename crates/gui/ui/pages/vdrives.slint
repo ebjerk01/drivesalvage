@@ -3,13 +3,13 @@
 // that every program sees as a real one (DSTEST-style vhba drives run by
 // the vdrive service), its disc and tray, a data track's files without a
 // drive, and the service itself. Narrow: one scrolling column.
-// Provenance: original design and code; the feature set follows the GTK
-// app's Virtual drives page.
+// Provenance: original design and code; the feature set is that of the
+// 1.0.0-rc2 desktop app's Virtual drives page.
 
 import { Theme, Tone } from "../theme.slint";
 import { VdrivesState } from "../pagestate3.slint";
 import { Button, ButtonKind, Toggle, FilePicker, Badge, StatusLight, Spinner, Panel } from "../components/controls.slint";
-import { PageTitle, ListPane } from "../components/pagekit.slint";
+import { PageTitle, PageActions, ListPane } from "../components/pagekit.slint";
 
 component Small inherits Text {
     wrap: word-wrap;
@@ -101,10 +101,13 @@ component ServicePanel inherits Panel {
     }
 }
 
+/// The header's buttons; `part` 1: the main one only, 2: the others only
+/// (the narrow layout's two rows).
 component VdButtons {
+    in property <int> part;
     HorizontalLayout {
         spacing: Theme.s2;
-        Button {
+        if root.part != 1: Button {
             text: "Refresh";
             compact: true;
             kind: ButtonKind.ghost;
@@ -112,7 +115,7 @@ component VdButtons {
             hint: "Ask the service again (F5)";
             clicked => { VdrivesState.refresh(); }
         }
-        Button {
+        if root.part != 2: Button {
             text: "Add drive";
             kind: ButtonKind.primary;
             shortcut: "Ctrl+↵";
@@ -268,7 +271,10 @@ export component VdrivesPage {
             width: parent.width;
             padding: Theme.s3;
             spacing: Theme.s3;
-            PageTitle { title: "Virtual drives"; narrow: true; VdButtons { } }
+            // The title row has room for the main button only (420 px,
+            // wider fallback fonts): Refresh goes on a row of its own.
+            PageTitle { title: "Virtual drives"; narrow: true; VdButtons { part: 1; } }
+            PageActions { VdButtons { part: 2; } }
             StatusPanel { }
             DrivesPanel { list-h: 170px; }
             ViewsPanel { height: 170px; }

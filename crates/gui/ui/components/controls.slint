@@ -73,8 +73,14 @@ export component Button {
                 : root.kind == ButtonKind.danger ? Theme.on-danger
                 : Theme.text;
         }
+        // The key hint gives way first: without room for all of it (a
+        // wider fallback font, a tight column) it is not shown, and the
+        // button is no wider than its label.
         if root.shortcut != "" && !root.compact: Text {
             text: root.shortcut;
+            min-width: 0px;
+            max-width: self.preferred-width;
+            visible: self.width >= self.preferred-width - 0.5px;
             vertical-alignment: center;
             font-family: Theme.font-mono;
             font-size: Theme.t-caption;
@@ -315,8 +321,11 @@ export component Field {
     forward-focus: input;
     VerticalLayout {
         spacing: Theme.s1;
+        // Wraps, so a long label never makes the field wider than its
+        // room (a wider fallback font).
         if root.label != "": Text {
             text: root.label;
+            wrap: word-wrap;
             font-family: Theme.font-sans;
             font-size: Theme.t-small;
             color: Theme.text-dim;
@@ -380,6 +389,7 @@ export component FilePicker {
         spacing: Theme.s1;
         Text {
             text: root.label;
+            wrap: word-wrap;
             font-family: Theme.font-sans;
             font-size: Theme.t-small;
             color: Theme.text-dim;

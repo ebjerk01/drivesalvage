@@ -76,6 +76,13 @@ pub fn probe<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
     sb::read_all(img).iter().any(|s| s.csum_ok)
 }
 
+/// Whether the primary superblock (64 KiB) is valid, not only a copy.
+pub(crate) fn probe_primary<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
+    sb::read_all(img)
+        .iter()
+        .any(|s| s.csum_ok && s.pos == sb::SB_OFFSETS[0])
+}
+
 /// Read the volume.
 pub fn analyze<R: Read + Seek>(img: &mut DiscImage<R>, opts: FsOptions) -> FsReport {
     analyze_devices(

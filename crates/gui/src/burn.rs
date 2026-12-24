@@ -9,7 +9,7 @@
 //! away.
 //!
 //! Provenance: original code over appcore's `burn`; the feature set
-//! follows the GTK app's Burn page.
+//! is that of the 1.0.0-rc2 desktop app's Burn page.
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;

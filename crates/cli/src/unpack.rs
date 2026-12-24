@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `drivesalvage unpack`: files out of damaged tar, cpio, zip, gzip, bzip2,
-//! xz, zstd and LTFS images, with per-file damage.
+//! xz, zstd, LTFS and MTF (NTBackup, Backup Exec) images, with per-file
+//! damage.
 //!
 //! Provenance: original code (command line and output); the formats are in
 //! `drivesalvage-unpack`, which names its public sources.
@@ -27,12 +28,13 @@ Usage:
                            [--progress text|jsonl|none] [OPTIONS]
 
 Files out of a damaged archive: tar (v7, ustar, GNU, pax), cpio (binary,
-odc, newc, crc) and zip, also inside gzip, bzip2, xz or zstd, and LTFS
-tapes. IMAGE is the archive or an image of it: a file rescued with holes
-(its GNU ddrescue mapfile: --map, or IMAGE.map next to it), a
+odc, newc, crc) and zip, also inside gzip, bzip2, xz or zstd, LTFS tapes,
+and Microsoft Tape Format backups (NTBackup and Backup Exec: .bkf files
+and tapes). IMAGE is the archive or an image of it: a file rescued with
+holes (its GNU ddrescue mapfile: --map, or IMAGE.map next to it), a
 file-NNNN.bin of a `drivesalvage tape read` folder (its bad blocks are
-taken from report.json there), or, for LTFS, the `tape read` folder of a
-partition itself.
+taken from report.json there), or, for LTFS and MTF tapes, the `tape
+read` folder itself.
 
 info      The format, compression layer and counts.
 list      Every member: intact, damaged (with the byte ranges not
@@ -46,17 +48,23 @@ extract   Write the members into DIR (created if missing). Intact files
           under PREFIX.
 
 After damage the reader resyncs at the next valid header (tar, cpio), the
-next gzip member or bzip2/xz stream or zstd frame, or scans for zip local
-headers when the central directory is gone. Deflate data after a hole is
-lost (it cannot be resumed).
+next gzip member or bzip2/xz stream or zstd frame, the next MTF block
+(checksum-verified), or scans for zip local headers when the central
+directory is gone. Deflate data after a hole is lost (it cannot be
+resumed). MTF members are SET/VOLUME/PATH (set-1/C/Users/...); NTFS
+alternate data streams are members FILE:STREAM; encrypted, password
+protected and software-compressed (LZS) sets are listed, not extracted.
 
 Options:
-    --format tar|cpio|zip|raw     the archive format (default: detected)
+    --format tar|cpio|zip|mtf|raw the archive format (default: detected)
     --layer none|gzip|bzip2|xz|zstd
                                   the compression layer (default: detected)
     --no-map                      ignore IMAGE.map next to the image
     --index FILE                  LTFS: use this index XML
     --ltfs-other DIR              LTFS: the other partition's tape read folder
+    --next PATH                   MTF: the next medium of a backup that spans
+                                  media (a tape read folder or a .bkf);
+                                  repeat in order
     --max-output BYTES            extract: stop after this many bytes
                                   (default 64 GiB)
     --max-decoded BYTES           stop decompressing after this many bytes
@@ -178,7 +186,7 @@ pub fn parse(args: &[String]) -> Result<Option<UnpackArgs>, String> {
                 let v = value("--format")?;
                 a.opts.format = Some(
                     Format::parse(&v)
-                        .ok_or_else(|| format!("--format: '{v}' (tar, cpio, zip or raw)"))?,
+                        .ok_or_else(|| format!("--format: '{v}' (tar, cpio, zip, mtf or raw)"))?,
                 );
             }
             "--layer" => {
@@ -190,6 +198,7 @@ pub fn parse(args: &[String]) -> Result<Option<UnpackArgs>, String> {
             }
             "--index" => a.opts.ltfs_index = Some(PathBuf::from(value("--index")?)),
             "--ltfs-other" => a.opts.ltfs_other = Some(PathBuf::from(value("--ltfs-other")?)),
+            "--next" => a.opts.mtf_next.push(PathBuf::from(value("--next")?)),
             "--max-output" => a.max_output = number("--max-output", &value("--max-output")?)?,
             "--max-decoded" => {
                 a.opts.limits.max_decoded = number("--max-decoded", &value("--max-decoded")?)?
@@ -410,6 +419,9 @@ fn info_text(a: &UnpackArgs, o: &Outcome) -> String {
         human(r.missing_bytes)
     );
     let _ = writeln!(t, "{:<16}{}", "Format:", r.detail);
+    if let Some(m) = &r.mtf {
+        mtf_text(&mut t, m);
+    }
     let _ = writeln!(
         t,
         "{:<16}{} ({} intact, {} damaged, {} lost, {} encrypted, {} unsupported)",
@@ -477,6 +489,96 @@ fn info_text(a: &UnpackArgs, o: &Outcome) -> String {
         );
     }
     t
+}
+
+/// MTF media and backup sets, for people.
+fn mtf_text(t: &mut String, m: &drivesalvage_unpack::mtf::MtfInfo) {
+    for md in &m.media {
+        let _ = writeln!(
+            t,
+            "{:<16}#{} {}{}{}",
+            "Medium:",
+            md.sequence,
+            md.name.as_deref().unwrap_or("(no name)"),
+            md.date
+                .as_ref()
+                .map(|d| format!(", written {d}"))
+                .unwrap_or_default(),
+            if md.continues {
+                ", continues on the next medium"
+            } else {
+                ""
+            }
+        );
+    }
+    for s in &m.sets {
+        let mut flags = Vec::new();
+        if s.encrypted {
+            flags.push("ENCRYPTED: not extracted");
+        }
+        if s.password {
+            flags.push("password protected: not extracted");
+        }
+        if s.compressed {
+            flags.push("software compression");
+        }
+        if !s.ended {
+            flags.push("no end-of-set block");
+        }
+        if s.aborted {
+            flags.push("aborted");
+        }
+        if s.continued {
+            flags.push("continued from an earlier medium");
+        }
+        let _ = writeln!(
+            t,
+            "{:<16}{} \"{}\" ({}), {} by {}, {}{}",
+            "Backup set:",
+            s.number,
+            s.name.as_deref().unwrap_or(""),
+            s.backup_type.as_deref().unwrap_or("?"),
+            s.date.as_deref().unwrap_or("undated"),
+            s.user.as_deref().unwrap_or("?"),
+            s.software
+                .as_deref()
+                .map(|x| format!("{x} (version {})", s.software_version))
+                .unwrap_or_else(|| format!("software {}", s.software_version)),
+            if flags.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", flags.join(", "))
+            }
+        );
+        if let Some(d) = &s.description {
+            let _ = writeln!(t, "{:<16}  {d}", "");
+        }
+        for v in &s.volumes {
+            let _ = writeln!(
+                t,
+                "{:<16}  {} {}{} -> {}",
+                "",
+                v.device.as_deref().unwrap_or("(no device)"),
+                v.name.as_deref().unwrap_or(""),
+                v.machine
+                    .as_deref()
+                    .map(|x| format!(" on {x}"))
+                    .unwrap_or_default(),
+                v.path
+            );
+        }
+        let _ = writeln!(
+            t,
+            "{:<16}  {} files, {} folders, {}{}",
+            "",
+            s.files,
+            s.directories,
+            human(s.bytes),
+            s.corrupt_files
+                .map(|n| format!("; {n} files the backup program could not read"))
+                .unwrap_or_default()
+        );
+    }
 }
 
 fn list_text(a: &UnpackArgs, o: &Outcome) -> String {
@@ -646,6 +748,15 @@ mod tests {
         assert!(parse(&words("frob x")).is_err());
         assert!(parse(&words("--help")).unwrap().is_none());
         assert!(parse(&words("info x --layer lz4")).is_err());
+        let a = parse(&words("list t1 --format bkf --next t2 --next t3"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(a.opts.format, Some(Format::Mtf));
+        assert_eq!(
+            a.opts.mtf_next,
+            vec![PathBuf::from("t2"), PathBuf::from("t3")]
+        );
+        assert!(parse(&words("list t1 --next")).is_err());
     }
 
     #[test]

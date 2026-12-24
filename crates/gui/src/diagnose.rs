@@ -6,7 +6,7 @@
 //! and the page to continue on.
 //!
 //! Provenance: original code over appcore's `diagnose`; the feature set
-//! follows the GTK app's Diagnose page.
+//! is that of the 1.0.0-rc2 desktop app's Diagnose page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

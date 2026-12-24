@@ -7,7 +7,7 @@
 //! afterwards recovery of damaged frames and MP4 copies.
 //!
 //! Provenance: original code over appcore's `tape`; the feature set
-//! follows the GTK app's Tape capture page.
+//! is that of the 1.0.0-rc2 desktop app's Tape capture page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

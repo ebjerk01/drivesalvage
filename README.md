@@ -63,9 +63,10 @@ capture, plus the drives, the work log and settings.
   Android partitions and images ([ANDROID](docs/ANDROID.md)).
 - **File backups**: versioned, deduplicating, verifiable backups of folders
   with parity, retention and systemd timers ([FBACKUP](docs/FBACKUP.md)).
-- **Damaged archives and media**: tar, cpio, zip and compressed streams
-  unpacked as far as they go ([UNPACK](docs/UNPACK.md)); MP4/MOV, WAV/AIFF,
-  MPEG-TS and AVI repaired ([SALVAGE](docs/SALVAGE.md)).
+- **Damaged archives and media**: tar, cpio, zip, compressed streams and
+  NTBackup/Backup Exec (MTF) tapes and `.bkf` files unpacked as far as they
+  go ([UNPACK](docs/UNPACK.md)); MP4/MOV, WAV/AIFF, MPEG-TS and AVI
+  repaired ([SALVAGE](docs/SALVAGE.md)).
 - **Floppy disks from flux images** (SCP, KryoFlux, HFE, G64; IMD and TD0):
   IBM PC, Amiga, Apple II, Commodore 1541 and Macintosh ([FLOPPY](docs/FLOPPY.md)).
 - **Disc images**: inspect, verify, convert and hash CUE/BIN, ISO, CloneCD, CHD,

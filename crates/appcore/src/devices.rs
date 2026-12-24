@@ -453,16 +453,47 @@ pub fn transport_path(sys: &Path, block: &str) -> Vec<Hop> {
     hops
 }
 
-/// The firmware revision sysfs shows for a block device (SCSI `rev`, NVMe
-/// `firmware_rev`), without asking the device.
+/// The firmware revision of a block device without asking the device: for
+/// an ATA disk the whole revision udev's ata_id read (`E:ID_REVISION=` in
+/// `/run/udev/data/bMAJ:MIN` next to `sys`; SCSI `rev` holds only 4
+/// characters of it, or the USB bridge's own, often empty), else sysfs (SCSI
+/// `rev`, NVMe `firmware_rev`).
 pub fn firmware_revision(sys: &Path, block: &str) -> Option<String> {
     if block.contains('/') || block.contains("..") {
         return None;
+    }
+    if let Some(r) = udev_ata_revision(sys, block) {
+        return Some(r);
     }
     let dev = sys.join("class/block").join(block).join("device");
     [attr(&dev, "rev"), attr(&dev, "firmware_rev")]
         .into_iter()
         .find(|x| !x.is_empty())
+}
+
+fn udev_ata_revision(sys: &Path, block: &str) -> Option<String> {
+    let majmin = fs::read_to_string(sys.join("class/block").join(block).join("dev")).ok()?;
+    let data = sys
+        .parent()?
+        .join("run/udev/data")
+        .join(format!("b{}", majmin.trim()));
+    let text = fs::read_to_string(data).ok()?;
+    let var = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix("E:")?.strip_prefix(k)?.strip_prefix('='))
+    };
+    if var("ID_ATA") != Some("1") {
+        return None;
+    }
+    var("ID_REVISION")
+        .map(|r| {
+            r.trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(40)
+                .collect::<String>()
+        })
+        .filter(|r| !r.is_empty())
 }
 
 #[cfg(test)]
@@ -567,5 +598,29 @@ mod tests {
         assert!(transport_path(&root, "../etc").is_empty());
         assert!(transport_path(&root, "sr9").is_empty());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ata_firmware_from_udev_behind_a_bridge() {
+        // A JMicron JM20337 leaves SCSI `rev` empty; ata_id has the disk's.
+        let t = std::env::temp_dir().join(format!("ds-appcore-fw-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let sys = t.join("sys");
+        let dev = sys.join("devices/usb/host6/6:0:0:0");
+        fs::create_dir_all(sys.join("class/block/sdb")).unwrap();
+        fs::create_dir_all(&dev).unwrap();
+        fs::write(dev.join("rev"), "    \n").unwrap();
+        fs::write(sys.join("class/block/sdb/dev"), "8:16\n").unwrap();
+        std::os::unix::fs::symlink(&dev, sys.join("class/block/sdb/device")).unwrap();
+        assert_eq!(firmware_revision(&sys, "sdb"), None);
+        let udev = t.join("run/udev/data");
+        fs::create_dir_all(&udev).unwrap();
+        fs::write(udev.join("b8:16"), "E:ID_ATA=1\nE:ID_REVISION=HP3215A2\n").unwrap();
+        assert_eq!(firmware_revision(&sys, "sdb").as_deref(), Some("HP3215A2"));
+        // Not an ATA disk: udev's revision is not used.
+        fs::write(udev.join("b8:16"), "E:ID_REVISION=XYZ\n").unwrap();
+        assert_eq!(firmware_revision(&sys, "sdb"), None);
+        fs::remove_dir_all(t).unwrap();
     }
 }

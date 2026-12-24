@@ -8,7 +8,7 @@
 //! disc or drive.
 //!
 //! Provenance: original code over appcore's `images::master`; the feature
-//! set follows the GTK app's Create image page.
+//! set is that of the 1.0.0-rc2 desktop app's Create image page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

@@ -244,6 +244,10 @@ pub struct DriveFacts {
     /// The USB/SAT path was used (from the device's sysfs path, live only).
     #[serde(default)]
     pub usb: Option<bool>,
+    /// USB `vvvv:pppp` of the bridge in front of a disk (from sysfs, live
+    /// only); optical drives keep theirs in [`OpticalFacts::usb_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb_id: Option<String>,
     #[serde(default)]
     pub ata: Option<AtaFacts>,
     #[serde(default)]
@@ -483,6 +487,7 @@ fn merge(a: &mut DriveFacts, b: DriveFacts) {
     take(&mut a.temperature_c, b.temperature_c);
     take(&mut a.smart_overall_passed, b.smart_overall_passed);
     take(&mut a.usb, b.usb);
+    take(&mut a.usb_id, b.usb_id);
     a.identity_anomalies.extend(b.identity_anomalies);
     a.missing.extend(b.missing);
     a.step_errors.extend(b.step_errors);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The real backend over `drivesalvage-appcore`: backups, retries,
 //! re-exports and ejects run through appcore's Disc backup drive worker
-//! ([`drivesalvage_appcore::backup`]), the same job the GTK app runs (work
+//! ([`drivesalvage_appcore::backup`]): the whole job (work
 //! log, job index, multi-session CDs, error-correction data per Settings).
 //! This module only translates appcore's updates into the page's events.
 //!

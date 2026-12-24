@@ -5,15 +5,15 @@
 // what was read and re-read, and the positions that could not be
 // confirmed. Below Theme.narrow-below everything stacks in one scrolling
 // column.
-// Provenance: original design and code; the feature set follows the GTK
-// app's Audio CD page and docs/AUDIO.md.
+// Provenance: original design and code; the feature set is that of the
+// 1.0.0-rc2 desktop app's Audio CD page and docs/AUDIO.md.
 
 import { Theme, Tone, FocusTrace } from "../theme.slint";
 import { AudioState, PagePhase, TrackRow } from "../pagestate.slint";
 import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Overline, Panel, FocusRing } from "../components/controls.slint";
 import { StatGrid } from "../components/statgrid.slint";
 import { SectorMap } from "../components/sectormap.slint";
-import { PageTitle, Banner, Segmented, Chooser, PageTab } from "../components/pagekit.slint";
+import { PageTitle, PageActions, Banner, Segmented, Chooser, PageTab } from "../components/pagekit.slint";
 
 component DiscPanel inherits Panel {
     in property <bool> narrow;
@@ -158,10 +158,13 @@ component SetupPanel inherits Panel {
 }
 
 /// Start and stop.
+/// The header's buttons; `part` 1: the main one only, 2: the others only
+/// (the narrow layout's two rows).
 component RipButtons {
+    in property <int> part;
     HorizontalLayout {
         spacing: Theme.s2;
-        if !AudioState.busy: Button {
+        if root.part != 2 && !AudioState.busy: Button {
             text: "Start rip";
             kind: ButtonKind.primary;
             shortcut: "Ctrl+↵";
@@ -169,13 +172,13 @@ component RipButtons {
             hint: AudioState.can-start ? "Rip every audio track (Ctrl+Return)" : AudioState.start-hint;
             clicked => { AudioState.start(); }
         }
-        if !AudioState.busy: Button {
+        if root.part != 1 && !AudioState.busy: Button {
             text: AudioState.verifying ? "Verifying…" : "Verify a rip…";
             enabled: !AudioState.verifying;
             hint: "Recompute the checksums of a finished rip's files and compare them with its report (NAME.json)";
             clicked => { AudioState.verify-earlier(); }
         }
-        if AudioState.busy: Button {
+        if root.part != 2 && AudioState.busy: Button {
             text: AudioState.phase == PagePhase.stopping ? "Stopping…" : "Stop rip";
             kind: ButtonKind.danger;
             shortcut: "Ctrl+.";
@@ -503,7 +506,10 @@ export component AudioPage {
             width: parent.width;
             padding: Theme.s3;
             spacing: Theme.s3;
-            PageTitle { title: "Audio CD"; narrow: true; RipButtons { } }
+            // The title row has room for the main button only (420 px,
+            // wider fallback fonts): the other goes on a row of its own.
+            PageTitle { title: "Audio CD"; narrow: true; RipButtons { part: 1; } }
+            if !AudioState.busy: PageActions { RipButtons { part: 2; } }
             DiscPanel { narrow: true; }
             JobPanel { narrow: true; }
             ResultTabs { height: 420px; narrow: true; }

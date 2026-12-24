@@ -52,6 +52,38 @@ fn disk(path: &str, size: u64, id: DriveIdentity, from_poll: u32) -> FakeDisk {
     }
 }
 
+/// While a USB SSD was away, a system NVMe disk of exactly the same size
+/// (the standard 256 GB capacity) was sent the ATA identify ioctl (seen on
+/// real hardware, docs/HWTEST.md). A disk on the other transport is now
+/// ignored by its name, without any command.
+#[test]
+fn a_same_size_disk_on_the_other_transport_is_not_asked() {
+    let mut src = faulty().vanish_at(300 * 1024);
+    let mut finder = FakeFinder {
+        disks: vec![
+            disk("/dev/nvme0n1", SIZE as u64, me(), 1),
+            disk("/dev/sdc", SIZE as u64, me(), 3),
+        ],
+        ..FakeFinder::default()
+    };
+    let stop = AtomicBool::new(false);
+    let r = run_rc(&mut src, &mut finder, &opts(), ropts(), &stop);
+    assert_eq!(r.result.expect("run").end, RunEnd::Finished);
+    assert!(
+        finder.identified.iter().all(|p| !p.ends_with("nvme0n1")),
+        "{:?}",
+        finder.identified
+    );
+    assert_eq!(src.reopened(), [PathBuf::from("/dev/sdc")]);
+    let ignored = r.rec.text(EventKind::SourceIgnored);
+    assert!(
+        ignored
+            .iter()
+            .any(|m| m.contains("/dev/nvme0n1") && m.contains("NVMe namespace")),
+        "{ignored:?}"
+    );
+}
+
 fn ropts() -> ReconnectOptions {
     ReconnectOptions {
         max_wait: Duration::from_secs(60),

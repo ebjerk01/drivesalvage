@@ -146,41 +146,27 @@ pub struct FsReport {
 
 /// Read the volume that starts at byte 0 of `img` with whichever file system
 /// recognises it; `None` when none does.
+///
+/// A volume whose primary structure (boot sector, superblock, volume header)
+/// is valid wins over one recognised only by a backup copy: when a disk is
+/// reformatted, the new file system's start overwrites the old one's start,
+/// but backups of the old one (an ext backup superblock at 128 MiB, a FAT32
+/// backup boot sector) often survive inside the new volume.
 pub fn analyze_volume<R: Read + Seek>(img: &mut DiscImage<R>, opts: FsOptions) -> Option<FsReport> {
-    if fat::probe(img) {
-        return Some(fat::analyze(img, opts));
-    }
-    if exfat::probe(img) {
-        return Some(exfat::analyze(img, opts));
-    }
-    if ntfs::probe(img) {
-        return Some(ntfs::analyze(img, opts));
-    }
-    if ext::probe(img) {
-        return Some(ext::analyze(img, opts));
-    }
-    if f2fs::probe(img) {
-        return Some(f2fs::analyze(img, opts));
-    }
-    if erofs::probe(img) {
-        return Some(erofs::analyze(img, opts));
-    }
-    if zfs::probe(img) {
-        return Some(zfs::analyze(img, opts));
-    }
-    if btrfs::probe(img) {
-        return Some(btrfs::analyze(img, opts));
-    }
-    if xfs::probe(img) {
-        return Some(xfs::analyze(img, opts));
-    }
-    if hfs::probe(img) {
-        return Some(hfs::analyze(img, opts));
-    }
-    if apfs::probe(img) {
-        return Some(apfs::analyze(img, opts));
-    }
-    None
+    let kind = probe_volume(img).or_else(|| hfs::alternate_kind(img))?;
+    Some(match kind {
+        FsKind::Fat12 | FsKind::Fat16 | FsKind::Fat32 => fat::analyze(img, opts),
+        FsKind::ExFat => exfat::analyze(img, opts),
+        FsKind::Ntfs => ntfs::analyze(img, opts),
+        FsKind::Ext2 | FsKind::Ext3 | FsKind::Ext4 => ext::analyze(img, opts),
+        FsKind::F2fs => f2fs::analyze(img, opts),
+        FsKind::Erofs => erofs::analyze(img, opts),
+        FsKind::Zfs => zfs::analyze(img, opts),
+        FsKind::Btrfs => btrfs::analyze(img, opts),
+        FsKind::Xfs => xfs::analyze(img, opts),
+        FsKind::Hfs | FsKind::HfsPlus => hfs::analyze(img, opts),
+        FsKind::Apfs => apfs::analyze(img, opts),
+    })
 }
 
 /// Make an entry from [`analyze_volume`] ready for the generic extraction
@@ -195,7 +181,11 @@ pub fn prepare_entry<R: Read + Seek>(img: &mut DiscImage<R>, e: &mut Entry) -> R
 }
 
 /// The file system at byte 0 of `img`, without reading the whole volume.
+/// Primary structures first, then backups (see [`analyze_volume`]).
 pub fn probe_volume<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
+    if let Some(k) = probe_primary(img) {
+        return Some(k);
+    }
     if fat::probe(img) {
         return fat::kind(img);
     }
@@ -208,6 +198,30 @@ pub fn probe_volume<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
     if ext::probe(img) {
         return ext::kind(img);
     }
+    if btrfs::probe(img) {
+        return Some(FsKind::Btrfs);
+    }
+    if xfs::probe(img) {
+        return Some(FsKind::Xfs);
+    }
+    None
+}
+
+/// The file system whose primary structure is at its place, in the order
+/// the readers have always been tried.
+fn probe_primary<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
+    if fat::probe_primary(img) {
+        return fat::kind(img);
+    }
+    if exfat::probe_primary(img) {
+        return Some(FsKind::ExFat);
+    }
+    if ntfs::probe_primary(img) {
+        return Some(FsKind::Ntfs);
+    }
+    if ext::probe_primary(img) {
+        return ext::kind(img);
+    }
     if f2fs::probe(img) {
         return Some(FsKind::F2fs);
     }
@@ -217,10 +231,10 @@ pub fn probe_volume<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
     if zfs::probe(img) {
         return Some(FsKind::Zfs);
     }
-    if btrfs::probe(img) {
+    if btrfs::probe_primary(img) {
         return Some(FsKind::Btrfs);
     }
-    if xfs::probe(img) {
+    if xfs::probe_primary(img) {
         return Some(FsKind::Xfs);
     }
     if let Some(k) = hfs::kind(img) {

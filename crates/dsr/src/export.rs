@@ -566,6 +566,21 @@ impl Project {
             .collect())
     }
 
+    /// The tracks of the current resolution as the BIN/CUE export sees them:
+    /// the manifest layout (each session's last track ending at its lead-out),
+    /// or one data track over the resolved range. A data track of unknown mode
+    /// takes the mode of the first recovered data sector (raw CD projects).
+    pub fn resolved_tracks(&self) -> Result<Vec<Track>> {
+        let r = self.resolved_checked()?;
+        let first = if r.sector_size as usize == SECTOR_SIZE {
+            let statuses = self.resolved_statuses(&r)?;
+            self.first_data_mode(&r, &statuses)?
+        } else {
+            None
+        };
+        self.cue_tracks(&r, first)
+    }
+
     fn export_cue(&self, r: &Resolved, paths: &ExportPaths) -> Result<ExportReport> {
         if r.sector_size as usize != SECTOR_SIZE {
             return Err(Error::Invalid(format!(

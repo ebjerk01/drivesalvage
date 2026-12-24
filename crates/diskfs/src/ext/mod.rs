@@ -71,6 +71,11 @@ pub fn probe<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
     open_sb(img, false).is_some()
 }
 
+/// Whether the primary superblock (byte 1024) is valid, not only a backup.
+pub(crate) fn probe_primary<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
+    sb::primary(img).is_some()
+}
+
 /// ext2, ext3 or ext4, when [`probe`] matches: ext4 when any ext4-only
 /// feature is set (extents, 64bit, flex_bg, huge_file, uninit_bg,
 /// metadata_csum, ...), ext3 when it has a journal, else ext2.

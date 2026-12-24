@@ -6,7 +6,7 @@
 //! results go into a new or empty folder.
 //!
 //! Provenance: original code over appcore's `salvage`; the feature set
-//! follows the GTK app's Salvage page.
+//! is that of the 1.0.0-rc2 desktop app's Salvage page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

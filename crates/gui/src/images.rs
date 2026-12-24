@@ -6,7 +6,7 @@
 //! files always get new names; nothing is replaced.
 //!
 //! Provenance: original code over appcore's `images` and `damage`; the
-//! feature set follows the GTK app's Images page.
+//! feature set is that of the 1.0.0-rc2 desktop app's Images page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

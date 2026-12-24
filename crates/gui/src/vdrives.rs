@@ -6,7 +6,7 @@
 //! whether it starts at login.
 //!
 //! Provenance: original code over appcore's `vdrives`; the feature set
-//! follows the GTK app's Virtual drives page.
+//! is that of the 1.0.0-rc2 desktop app's Virtual drives page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

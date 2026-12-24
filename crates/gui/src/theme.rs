@@ -31,14 +31,33 @@ pub fn choose(wanted: &[&str], installed: &dyn Fn(&str) -> bool) -> String {
         .unwrap_or_default()
 }
 
-/// The sans and mono families to use on this system.
-pub fn pick_fonts() -> (String, String) {
+/// Whether a font family is installed, as the renderer's font library
+/// (fontique, the system fonts) sees it. Also used by the layout tests.
+pub fn installed() -> impl Fn(&str) -> bool {
     let fonts = std::cell::RefCell::new(fontique::Collection::new(fontique::CollectionOptions {
         shared: false,
         system_fonts: true,
     }));
-    let has = |name: &str| fonts.borrow_mut().family_id(name).is_some();
-    (choose(SANS, &has), choose(MONO, &has))
+    move |name: &str| fonts.borrow_mut().family_id(name).is_some()
+}
+
+/// The sans and mono families to use on this system:
+/// `DRIVESALVAGE_GUI_FONT_SANS` / `DRIVESALVAGE_GUI_FONT_MONO` when set
+/// (screenshots with a fallback font, or a font of the user's choice),
+/// else the first installed of [`SANS`] / [`MONO`].
+pub fn pick_fonts() -> (String, String) {
+    let has = installed();
+    let pick = |var: &str, wanted: &[&str]| {
+        std::env::var(var)
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| choose(wanted, &has))
+    };
+    (
+        pick("DRIVESALVAGE_GUI_FONT_SANS", SANS),
+        pick("DRIVESALVAGE_GUI_FONT_MONO", MONO),
+    )
 }
 
 /// Every colour token of ui/theme.slint (`0xRRGGBB`; the scrim
@@ -153,8 +172,8 @@ pub const LIGHT: Palette = Palette {
     scrim: 0x80000000,
 };
 
-/// The palette for the Settings colour scheme, as the GTK app: System
-/// follows the desktop (`system_light`; unknown counts as dark).
+/// The palette for the Settings colour scheme: System follows the desktop
+/// (`system_light`; unknown counts as dark).
 pub fn palette(
     scheme: drivesalvage_appcore::settings::Scheme,
     system_light: bool,

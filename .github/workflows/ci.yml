@@ -21,6 +21,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libfontconfig-dev \
             xorriso gddrescue qemu-utils pipx
+          # The layout tests (crates/gui/tests/layout.rs) run with Inter and
+          # with the fallback fonts: both legs need their fonts installed.
+          sudo apt-get install -y --no-install-recommends \
+            fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-noto-core
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

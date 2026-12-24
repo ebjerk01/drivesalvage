@@ -58,12 +58,17 @@ component BundlePanel inherits Panel {
             hint: "Choose a folder; a new folder of plain-text facts is made in it";
             clicked => { AboutState.make-bundle(); }
         }
-        if AboutState.has-bundle: Button {
+        if AboutState.bundling: VerticalLayout { alignment: center; Spinner { size: 14px; } }
+    }
+    // A row of its own: both buttons are wider than the panel with a
+    // wider fallback font.
+    if AboutState.has-bundle: HorizontalLayout {
+        alignment: start;
+        Button {
             text: "Open folder";
             hint: "Show the bundle in the file manager";
             clicked => { AboutState.open-bundle(); }
         }
-        if AboutState.bundling: VerticalLayout { alignment: center; Spinner { size: 14px; } }
     }
     Text {
         text: AboutState.bundle-text;

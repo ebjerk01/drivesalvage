@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The Disc library page's catalogue extras, as in the GTK app: the kind
+//! The Disc library page's catalogue extras: the kind
 //! filter and photo thumbnails, a disc's tracks and files (an extracted
 //! file opens), Read again for one disc, the Duplicates… sheet, Open
 //! library folder, a queue row's folder, and the weekly library check
@@ -329,8 +329,8 @@ pub fn render(app: &App) {
     weekly_state(app);
     let s = ui.global::<LibraryState>();
     let v = &app.pages.library_x;
-    // The batch report opens by itself when a batch ends (as in the GTK
-    // app): the REPORTS tab with the newest report, the batch's own.
+    // The batch report opens by itself when a batch ends: the REPORTS tab
+    // with the newest report, the batch's own.
     let report_ready = {
         let st = app.pages.library.state.borrow();
         !st.loading && !st.busy() && st.data.is_some() && !st.reports().is_empty()

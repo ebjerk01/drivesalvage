@@ -170,6 +170,12 @@ pub struct Diagnosis {
     pub firmware: FirmwareReport,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub optical: Option<OpticalInfo>,
+    /// The USB bridge in front of a disk, by its USB ID (`db/bridges.yaml`),
+    /// with its notes. Optical drives have theirs in [`OpticalInfo`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb_bridge: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usb_bridge_notes: Vec<String>,
     /// The facts the diagnosis is based on (feed back with --from-json).
     pub facts: DriveFacts,
     /// Every database entry cited, as "id: url".
@@ -876,6 +882,14 @@ pub fn diagnose(f: &DriveFacts, db: &Db, device: &str) -> Diagnosis {
         }
     }
 
+    let disk_bridge = f
+        .usb_id
+        .as_deref()
+        .filter(|_| f.optical.is_none())
+        .and_then(|u| db.usb_bridge(u));
+    if let Some(b) = disk_bridge {
+        cite(&b.id, &b.sources, b.seed, &mut used);
+    }
     identity_findings(f, &mut findings);
     ata_findings(f, &mut findings);
     nvme_findings(f, &mut findings);
@@ -1037,6 +1051,8 @@ pub fn diagnose(f: &DriveFacts, db: &Db, device: &str) -> Diagnosis {
         do_not,
         firmware,
         optical,
+        usb_bridge: disk_bridge.map(|b| format!("{} (USB {})", b.name, b.usb_ids.join(", "))),
+        usb_bridge_notes: disk_bridge.map(|b| b.notes.clone()).unwrap_or_default(),
         facts: f.clone(),
         db_entries_used: used,
         uses_seed_data: seed,
@@ -1152,6 +1168,29 @@ mod tests {
         let d = diagnose(&f, Db::builtin(), "<DEVICE>");
         assert_eq!(d.state, State::FirmwareFailure);
         assert!(d.recoverable[0].contains("controller-level"));
+    }
+
+    #[test]
+    fn disk_behind_a_known_usb_bridge_names_it() {
+        let db = Db::builtin();
+        let mut f = ata("SOME SSD", "1");
+        f.usb = Some(true);
+        f.usb_id = Some("152d:2338".into());
+        let d = diagnose(&f, db, "/dev/sdx");
+        let b = d.usb_bridge.as_deref().unwrap_or_default();
+        assert!(
+            b.contains("JM20337") && b.ends_with("(USB 152d:2338)"),
+            "{b}"
+        );
+        assert!(!d.usb_bridge_notes.is_empty());
+        assert!(d
+            .db_entries_used
+            .iter()
+            .any(|u| u.starts_with("jmicron-jm20337:")));
+        // An unknown bridge: nothing named.
+        f.usb_id = Some("ffff:0001".into());
+        let d = diagnose(&f, db, "/dev/sdx");
+        assert!(d.usb_bridge.is_none() && d.usb_bridge_notes.is_empty());
     }
 
     #[test]

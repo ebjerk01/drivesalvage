@@ -1011,10 +1011,17 @@ pub fn read<T: Transport>(
     let unpackable = |f: &TapeFile| {
         matches!(
             f.format.format,
-            "tar" | "cpio" | "gzip" | "bzip2" | "xz" | "zstd" | "ltfs"
+            "tar" | "cpio" | "gzip" | "bzip2" | "xz" | "zstd" | "ltfs" | "mtf"
         )
     };
-    if files.iter().any(|f| f.format.format == "ltfs") {
+    if files.iter().any(|f| f.format.format == "mtf") {
+        notes.push(format!(
+            "a Microsoft Tape Format tape (NTBackup, Backup Exec): drivesalvage unpack \
+             list|extract {} reads every backup set on it (a set that continues on another \
+             tape: add --next with that tape's read folder)",
+            o.out.display()
+        ));
+    } else if files.iter().any(|f| f.format.format == "ltfs") {
         notes.push(format!(
             "an LTFS tape: drivesalvage unpack list {} lists its files (read the other \
              partition too and add --ltfs-other DIR)",

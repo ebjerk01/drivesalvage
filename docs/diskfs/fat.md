@@ -31,7 +31,11 @@ limits are.
 `--search` (and the app, when nothing else is found) looks for volumes the
 table does not list or after the table was wiped: every 512 bytes in the
 first MiB, then at every MiB and every cylinder boundary (63 × 255 × 512
-bytes) for FAT, exFAT and NTFS boot sectors and the ext superblock at +1024.
+bytes) for FAT, exFAT and NTFS boot sectors, the superblocks of ext
+(+1024), XFS (+0), btrfs (+64 KiB), F2FS and EROFS (+1024), the HFS+/HFSX
+volume header (+1024) and the APFS container superblock. The size of each
+found volume comes from its own boot sector or superblock, so the search
+continues right after it.
 A FAT32 volume whose first sector is gone is found by its backup boot
 sector (sector 6), and an exFAT volume by its backup boot region (sector
 12). Every hit is checked by actually reading the file system, and areas
@@ -52,7 +56,10 @@ and ECMA-107:
 - **FSInfo** is read; its free-cluster count is reported, never trusted.
 - **Both FAT copies**: where a sector of the first FAT was not rescued, the
   same sector of the second FAT is used; sectors where the copies disagree
-  are counted and reported. A cluster chain that loops, or two files that
+  are counted and reported. A link that is free in the active FAT but part
+  of a chain in the other copy (the active copy overwritten, typically with
+  zeros) is taken from the other copy; such links are counted and reported
+  as a warning. A cluster chain that loops, or two files that
   claim the same cluster (a cross-link), are cut and reported; the files are
   marked damaged.
 - **Long file names** (VFAT): the name parts are checked against the short

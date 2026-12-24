@@ -27,6 +27,7 @@ These stay the same whatever is added:
 | What | Guide |
 |---|---|
 | The GTK app `drivesalvage-ui` (`crates/ui`), deprecated in rc3, is removed; the Slint app is the only desktop app and the handbook describes it | [HANDBOOK](HANDBOOK.md), [GUI](GUI.md) |
+| Tested on real hardware, a SATA SSD behind a USB-SATA bridge: identity and SMART through SAT, disk rescue with resume and a real USB disconnect and reconnect, the safety checks, lost partitions, every disk file system with damaged metadata, ZFS, Android images, md RAID 1, LVM, file backup and carving, and the app's Drives, Disk rescue and Files pages | [HWTEST](HWTEST.md#usb-sata-bridge-and-ssd-december-2026) |
 
 ## Done (1.0.0-rc3)
 
@@ -111,9 +112,12 @@ hardware named. Reports from users who own it are welcome
 - OmniDrive raw reads on a drive running OmniDrive firmware.
 - DV and HDV capture from real camcorders over FireWire.
 - SCSI tape reads on a real tape drive (tested on `scsi_debug` tapes), and
-  SCSI disks beyond `scsi_debug` ([SCSI.md](SCSI.md)).
+  native SCSI or SAS disks (tested on `scsi_debug`; a SATA SSD behind a
+  USB-SATA bridge was tested through the SCSI path, [SCSI.md](SCSI.md)).
 - A real drive or USB bridge that stops answering (the stall watchdog is
-  tested with a simulated drive that never answers; [STALLS.md](STALLS.md)).
+  tested with a simulated drive that never answers; a real USB disconnect
+  and reconnect during imaging was tested, a hang was not;
+  [STALLS.md](STALLS.md)).
 - The drive-state helper on a real drive (tested on virtual drives;
   [HELPER.md](HELPER.md)).
 - Floppy decoding of captures made from real disks with real flux hardware

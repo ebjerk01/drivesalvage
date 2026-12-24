@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The thin adapter between the Slint app and the engine. The pages talk to
 //! a [`Backend`]: the real one ([`appcore::AppcoreBackend`]) runs jobs
-//! through `drivesalvage-appcore`'s Disc backup drive worker, the same as
-//! the GTK app; the demo one ([`demo::DemoBackend`]) plays made-up drives
+//! through `drivesalvage-appcore`'s Disc backup drive worker (the one the
+//! command line's jobs share); the demo one ([`demo::DemoBackend`]) plays made-up drives
 //! and discs for screenshots and tests and never opens a device.
 //!
 //! Provenance: original code.
@@ -172,7 +172,7 @@ pub trait Backend: pages::Pages + pages_b::PagesB + pages_c::PagesC + Send + Syn
     fn eject(&self, device: &Path) -> Result<String, String>;
 }
 
-/// A file-name-safe version of a disc label (as the GTK app names jobs).
+/// A file-name-safe version of a disc label (for job folder names).
 pub fn safe_label(label: &str) -> String {
     let s: String = label
         .chars()
@@ -193,7 +193,7 @@ pub fn safe_label(label: &str) -> String {
 }
 
 /// A new job folder `LABEL-YYYYMMDD-HHMMSS` under `base` (appcore's, so
-/// the job index and the GTK app agree on names).
+/// the job index and every job agree on names).
 pub fn make_job(base: &Path, label: &str) -> Result<PathBuf, String> {
     drivesalvage_appcore::make_job(base, label)
 }

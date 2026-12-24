@@ -2,7 +2,8 @@
 # Damaged archives: `drivesalvage unpack`
 
 `drivesalvage unpack` gets the files out of a damaged archive: a tar, cpio or
-zip, also compressed with gzip, bzip2, xz or zstd, and LTFS tapes. It reads an
+zip, also compressed with gzip, bzip2, xz or zstd, LTFS tapes and Microsoft
+Tape Format backups (NTBackup, Backup Exec: tapes and `.bkf` files). It reads an
 image with holes and reports, for every member, whether it is intact, damaged
 (and which bytes are missing) or lost.
 
@@ -20,6 +21,10 @@ drivesalvage unpack list    IMAGE [--map MAPFILE] [--damaged] [--json]
 drivesalvage unpack extract IMAGE -o DIR [--map MAPFILE] [--include-damaged]
                             [--path PREFIX] [--force] [--json]
                             [--progress text|jsonl|none]
+
+  --format tar|cpio|zip|mtf|raw   skip detection (bkf is taken as mtf)
+  --next PATH                     MTF: the next medium of a spanned backup
+                                  (repeat for each further medium)
 ```
 
 `IMAGE` is one of:
@@ -30,7 +35,7 @@ drivesalvage unpack extract IMAGE -o DIR [--map MAPFILE] [--include-damaged]
 - a `file-NNNN.bin` of a `tape read` folder: the bad blocks in that folder's
   `report.json` become holes of the block's length at the right place (the
   blocks are absent from the image, not zero-filled);
-- for LTFS, the `tape read` folder of a partition itself.
+- for LTFS and MTF, the `tape read` folder of the tape itself.
 
 ## What is recognised
 
@@ -42,6 +47,7 @@ drivesalvage unpack extract IMAGE -o DIR [--map MAPFILE] [--include-damaged]
 | gzip | any number of members, FNAME/FEXTRA/FCOMMENT/FHCRC | CRC-32 and size per member | the member is decoded up to the damage; the input is searched for the next member header, accepted only if its deflate data decodes. If the 8 bytes before the new member are rescued, the damaged member's trailer gives the exact length lost, so a tar inside keeps its alignment |
 | bzip2, xz, zstd | any number of streams (frames; zstd skippable frames are skipped) | the codec's own checks | the next stream or frame magic |
 | LTFS | label and index (SNIA LTFS 2.x), percent-encoded names, symlinks, extended attributes as notes | | the newest index that parses; extents are mapped onto the tape files' blocks, unreadable blocks damage the bytes in them |
+| MTF | Microsoft Tape Format 1.00a: NTBackup and Backup Exec tapes and `.bkf` files, every backup set, alternate data streams, sparse files, spanning over several media (see below) | descriptor block and stream header checksums, `CSUM` data checksums | a hole in a file's data damages only those bytes; a lost or bad block is skipped up to the next block whose header checksum is valid |
 
 A compressed single file (`notes.txt.gz`) is one member, named from the
 gzip header or the file name.
@@ -130,6 +136,94 @@ missing, are counted from the start. When the report has no block layout and
 the block lengths vary, the lengths are derived from the index extents and
 checked against the bytes read.
 
+## Microsoft Tape Format (NTBackup, Backup Exec)
+
+MTF is the format of NTBackup (Windows NT 4 to Windows Server 2003; tapes
+and `.bkf` files) and of Backup Exec (tapes and backup-to-disk `.bkf`
+files). Windows Server Backup in Server 2008 and later writes VHD images
+instead: not MTF. It is recognised by its header blocks (any known block
+type with a valid header checksum), by the `.bkf` name, or with
+`--format mtf`; `tape read` classifies a tape file as MTF and its summary
+points here.
+
+Inputs:
+
+- a `.bkf` file (with its ddrescue mapfile, as above);
+- a `tape read` folder: all its tape files are read in order as one
+  medium, the bad blocks of `report.json` become holes;
+- a single `file-NNNN.bin` of such a folder;
+- a backup spanning several tapes or files: the first medium, then
+  `--next PATH` for each further one, in order.
+
+What is listed (`info`, `list`, and `report.mtf` in `--json`): every medium
+(TAPE block: name, label, family and sequence number, software, date,
+block size) and every backup set (number, name, description, type such as
+normal or incremental, user, date, software and version, volumes, whether
+it is encrypted, password-protected or compressed, the corrupt-file count
+of its end block, and whether it was aborted). Members are named
+`set-N/VOLUME/dir/file`, where `VOLUME` is the device name of the set's
+volume block (`C:` becomes `C`). Files have their size, modification time
+(converted with the set's recorded time zone; a set that records local
+time has its times taken as UTC) and attributes (read-only, hidden, system, in use) in the
+notes. Extraction sets the modification times of files.
+
+Streams:
+
+- standard data (`STAN`), also variable-length and continued streams;
+  sparse files (`SPAR`) are written with the unbacked ranges as zeros;
+- NTFS alternate data streams (`ADAT`) become separate members named
+  `FILE:STREAM` (for example `b.bin:Zone.Identifier`), so they are
+  extracted next to the file as sidecars;
+- security descriptors (`NACL`), extended attributes, object IDs, reparse
+  points, quota data, and the other metadata streams of section 6.2 are
+  listed in the member's notes (kind and size) and not extracted;
+- `CSUM` checksum streams are verified (`checksum_ok`);
+- objects the backup program could not read (`CFIL` blocks, `CRPT`
+  streams) are damaged from the stated offset, with the reason in the
+  notes;
+- unknown block types and stream IDs (vendor extensions, including Backup
+  Exec's own) are skipped by their stated lengths and counted in
+  `report.mtf` (`unknown_blocks`, `unknown_streams`), never interpreted.
+
+Not supported:
+
+- encrypted sets and streams, and EFS raw data (`NTED`): listed as
+  `encrypted`, never decrypted; no password or key is used or tried;
+- password-protected sets and media: listed as `unsupported`; the
+  password is never read out or compared;
+- software compression: frames whose compressed size equals the
+  uncompressed size (stored) are read; frames compressed with Stac LZS221
+  (the only algorithm the specification names, without documenting it)
+  are listed as `unsupported`. Hardware (drive) compression is invisible
+  to the reader and needs nothing;
+- the media-based catalogs (`TSMP`, `TFDD`, `MAP2`, `FDD2` streams after
+  each set) are noted, not used: the blocks themselves are read instead,
+  which also works when a catalog is lost;
+- MTF on optical media (Appendix E of the specification) and Backup Exec
+  formats that are not MTF (its later disk-based storage) are not read.
+
+After damage:
+
+- a hole inside a file's data damages only those bytes;
+- a descriptor block with a bad checksum, or a hole over one, is skipped
+  up to the next valid block header (at the format's 512 or 1024-byte
+  alignment); the skipped stretch is a lost region and the next file is
+  `resynced`;
+- files whose directory block was lost are placed under
+  `set-N/VOLUME/_lost-dir-ID/` (the directory ID from the file block), so
+  files of different directories are not mixed;
+- files after a lost set header (SSET) go under `set-unknown-N/`; a lost
+  TAPE block is noted.
+
+Spanning: at the end of a medium the writer puts an end-of-tape block
+(EOTM); the next medium starts with a TAPE block, then continuation copies
+of the set, volume, directory and file blocks, and the rest of the
+interrupted stream. With `--next`, the file is joined and is one member.
+Without the next medium, the interrupted file is damaged from the end of
+the medium, and the notes say that the backup continues. Media are taken
+in the order given; the reader notes a continuation medium of another
+media family.
+
 ## JSON
 
 `--json` prints `{tool, version, command, image, map, report, extract}`.
@@ -138,7 +232,8 @@ checked against the bytes read.
 ranges, `suspect` decoded ranges whose CRC failed, notes), `members` (path,
 kind, size, mode, uid/gid, mtime, link, status, damaged ranges, offset,
 method, checksum_ok, encrypted, resynced, notes), `summary`, `lost_regions`,
-`notes` and `complete`. `--progress jsonl` writes `{"type":"progress",...}`
+`notes` and `complete`; for MTF also `mtf` (media and backup sets, as
+above). `--progress jsonl` writes `{"type":"progress",...}`
 lines and ends with one `{"type":"result","result":{...}}` line.
 
 ## Library
@@ -162,3 +257,10 @@ with its mapfile or tape bad blocks. The CLI's `unpack::unpack` and
   original.
 - No LTFS implementation was available as an oracle: LTFS is tested with
   volumes built to the specification.
+- MTF is tested the same way: the unit tests write tapes and `.bkf` files
+  to the specification (block and stream header checksums, dates, soft
+  filemarks, spanning over two media, encrypted, compressed and sparse
+  streams, hostile names) and damage them. The block IDs, header sizes
+  and the date example of the specification are tests of their own. No MTF writer was
+  available as an oracle; not yet run against tapes or `.bkf` files made
+  by NTBackup or Backup Exec.

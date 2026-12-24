@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `unpack`: Microsoft Tape Format (NTBackup, Backup Exec) tapes and `.bkf`
+  files: every backup set and medium listed, files and alternate data
+  streams extracted with their times, damaged byte ranges per file, resync
+  at the next valid block after damage, spanning over several media
+  (`--next`). Encrypted, password-protected and LZS-compressed sets are
+  listed, never decrypted. `tape read` points to `unpack` for MTF tapes.
 - Desktop app: while a drive does not answer, the stall toast has a **Stop
   waiting** button, as the GTK app's banner had: the run stops waiting for
   the stalled command, saves what it has and ends (`appcore::stall`). The
@@ -31,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- docs/HWTEST.md: a new section on the disk side tested end to end on a SATA
+  SSD behind a JMicron JM20337 USB bridge (identity, rescue with a USB
+  disconnect, safety checks, lost partitions, file systems with damaged
+  metadata, ZFS, Android, RAID, LVM, file backup, carving, the app's pages);
+  ROADMAP "Needs hardware" updated; db/bridges.yaml notes the bridge's TRIM
+  and INQUIRY behaviour.
 - Docs describe the Slint app: the handbook's walkthroughs follow its pages,
   panels and buttons (and now cover Virtual drives, Error correction, File
   backup, Diagnose and the colour scheme); docs/UI.md (the GTK app's guide)
@@ -39,10 +51,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ecc repair --project` / `dsr repair` (and the app's **Repair with ECC…**)
+  on a CD read raw (`optical read --mode raw`) found no ECC data: it searched
+  the whole disc's 2352-byte sectors for ECC data made from a 2048-byte ISO.
+  Each Mode 1 or Mode 2 Form 1 data track is now searched as a 2048-byte
+  view of its user data (mixed-mode and multi-session discs included), for
+  augmented ECC, dvdisaster RS02 or a sidecar `--ecc` file; the rebuilt
+  blocks become full raw sectors (header, EDC, ECC P/Q), checked with the
+  `cd-edc-ecc` check, and are added as the `ecc-repair` pass. `--track N`
+  names the data track. When no ECC data is found, the message says which
+  tracks and sector size were searched and suggests `--scan` when the header
+  may be in an unreadable area.
+- Desktop app without Inter (the fallback fonts DejaVu Sans, Noto Sans or
+  Cantarell): headers fit the narrowest window, buttons stay inside their
+  panels and the Disc library's record shows its buttons at 1366x700. In
+  the narrow layout, Create image, Audio CD, Virtual drives, File backup
+  and Files keep only the main button in the title row; the others go on
+  a row of their own. The library's record shows its buttons (or the notes
+  being edited) right under the disc's state, before its details. A
+  button's key hint ("Ctrl+↵") gives way when its button has no room
+  for it (Disc backup's "Start backup" beside "Open project…"); field
+  labels wrap ("Save as preset" ran past the library's Batch panel);
+  About's "Open folder" and File backup's "Clear folders" have rows of
+  their own. The layout tests run with Inter and with every installed
+  fallback font, set explicitly, so they no longer depend on the build
+  machine's fonts, and check every panel's buttons; CI installs both.
+  `DRIVESALVAGE_GUI_FONT_SANS` / `_MONO` choose the fonts by name.
+- `image`: an image, mapfile or case log in a folder on ZFS or btrfs is no
+  longer refused as "cannot tell which disk holds it": the pre-check finds
+  the disks through the pool's devices (`zpool list`) or
+  `/sys/fs/btrfs`, and refuses only when one of them is the source drive.
+  Found imaging a USB SSD to a ZFS dataset (docs/HWTEST.md).
+- `image --dry-run` with `--wait-reconnect` on a partition now refuses as
+  the real run does (a partition cannot be recognised when its disk comes
+  back), in place of reporting OK.
+- `identify` and `diagnose` of a disk behind a USB bridge name the bridge
+  from `db/bridges.yaml` with its notes (as they did for optical drives
+  only), and `identify` says when the kernel sends no TRIM through it.
+  `identify` without root says that it needs root.
+- FAT: when the first FAT was overwritten with zeros (rescued, but wrong),
+  chains ran into "free" clusters and most files were marked damaged. A link
+  that is free in the active FAT but part of a chain in the other copy is now
+  taken from that copy, counted and reported; on a real FAT32 partition with
+  its first 64 KiB of FAT zeroed, all 45 files came back intact (42 were
+  damaged before).
+- HFS+: a volume whose header at byte 1024 was wiped was not found at all
+  ("no file system"), on a whole disk or as a partition; it is now found
+  through the alternate header 1024 bytes before its end, and read from it.
+- `disk` on a `.dsvol` (RAID or LVM volume file) whose members are disks:
+  without root the error now says that reading the disks needs root.
+- `image --wait-reconnect`: while the source was away, a disk of the same
+  size on the other transport (a 256 GB NVMe system disk while a 256 GB USB
+  SSD was unplugged) was sent the source's ATA identify ioctl (the NVMe
+  driver refused it). Disks on the other transport are now ignored by name,
+  without any command.
+- `disc salvage` (and the app's Salvage) ran PhotoRec with every file type
+  enabled, including types PhotoRec leaves off because they match too easily:
+  over a wiped SSD partition one of them carved each 80 KiB of zero-filled
+  space as a "dovecot" file (12,810 files) and 21 of 24 photos were lost
+  inside them. PhotoRec now uses its default file types: all 24 JPEGs and 8
+  PNGs came back byte for byte.
+- `backup verify` named a damaged file only in the oldest snapshot that
+  holds it: a folder that did not change between runs (the same tree) was
+  checked once, so later snapshots, the latest included, looked intact
+  although restoring them hits the damage. Every snapshot is listed now.
+- `backup restore`, `verify`, `list` and `ls` work on a repository mounted
+  read-only (they failed creating the lock file).
+- `disk`: a volume reformatted as XFS or btrfs over an old ext4 one (no
+  TRIM, so the old ext4 backup superblock at 128 MiB survived) was read as
+  the old ext4. A file system whose primary structure is valid now wins over
+  one found only through a backup copy.
+- `disk parts --search` (and the app's search for lost partitions) finds
+  XFS, btrfs, HFS+/HFSX, F2FS, EROFS and APFS volumes too, with their sizes;
+  it found only FAT, exFAT, NTFS and ext, so after a wiped GPT the XFS and
+  btrfs partitions of a real disk were missing.
+- Desktop app: a SATA disk behind a USB bridge is listed under its ATA model
+  (from udev's `ata_id`) in place of the bridge's split INQUIRY strings; the
+  Drives page shows its firmware revision and calls an SSD an SSD (usb-storage
+  marks every USB disk rotational).
 - Desktop app: the Disc library's catalogue no longer runs past its panel
   at 1280x800: the selected disc's record scrolls in its own column, "Read
   again" has a row of its own, and in the narrow layout the panel grows
   with its tab.
+- Desktop app, narrow layout: the Disc library's "Start batch" no longer
+  runs past the window's right edge; "Run in service" and "Retry discs…"
+  go on a row of their own under the title. Every page's header is checked
+  at the narrowest window (420 px).
+- Desktop app, narrow layout: Settings scrolls again (its column had no
+  height to scroll, so the settings below the fold were out of reach by
+  mouse and keyboard), and Tab scrolls the focused setting into view.
 - `drivesalvage quality --graph`: the x axis is labelled at round steps (1,
   2 or 5 x 10^n sectors, shown as 50k or 1.5M) from 0, with the exact last
   LBA at the right edge, in place of raw zone edges such as 189807; labels

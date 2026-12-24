@@ -472,6 +472,69 @@ fn verify_finds_flipped_bits_and_restore_reports_them() {
     assert_eq!(fs::metadata(&d.path).unwrap().len(), meta.size);
 }
 
+/// Damage in a folder that two snapshots share (the same tree) is reported
+/// in both: verify walked each tree once for the whole repository, so on a
+/// real backup disk (docs/HWTEST.md) only the oldest snapshot was named and
+/// the latest looked intact although restoring it hit the damage.
+#[test]
+fn damage_is_reported_in_every_snapshot_that_holds_it() {
+    let t = Tmp::new("shared");
+    let src = t.join("data");
+    make_tree(&src);
+    let repo = small_repo(&t.join("repo"), None);
+    run(&repo, &opts(&[&src]));
+    fs::write(src.join("added.txt"), b"second run").unwrap();
+    run(&repo, &opts(&[&src]));
+    let mut packs = repo.pack_files().unwrap();
+    packs.sort_by_key(|p| p.2);
+    let (_, path, len) = packs.last().unwrap().clone();
+    let mut b = fs::read(&path).unwrap();
+    b[(len / 2) as usize] ^= 0x04;
+    fs::write(&path, &b).unwrap();
+    let v = verify_full(&repo, false);
+    assert_eq!(v.affected_total, 2, "{:?}", v.affected);
+    assert_ne!(v.affected[0].snapshot, v.affected[1].snapshot);
+    assert_eq!(v.affected[0].path, v.affected[1].path);
+}
+
+/// A backup disk mounted read-only: list, verify and restore work (they took
+/// a lock by creating the lock file). Simulated with permissions; skipped
+/// as root.
+#[test]
+fn read_only_repository_can_be_restored() {
+    let t = Tmp::new("rorestore");
+    let src = t.join("data");
+    make_tree(&src);
+    let root = t.join("repo");
+    let repo = small_repo(&root, None);
+    run(&repo, &opts(&[&src]));
+    fn walk(p: &Path, f: &dyn Fn(&Path)) {
+        if p.is_dir() {
+            for e in fs::read_dir(p).unwrap() {
+                walk(&e.unwrap().path(), f);
+            }
+        }
+        f(p);
+    }
+    let set = |m: u32, d: u32| {
+        walk(&root, &|p| {
+            let mode = if p.is_dir() { d } else { m };
+            fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+        })
+    };
+    set(0o444, 0o555);
+    if fs::File::create(root.join("probe")).is_ok() {
+        eprintln!("skipped: permissions are not enforced here (root?)");
+        set(0o644, 0o755);
+        return;
+    }
+    let ro = Repo::open(&root).unwrap();
+    assert!(verify_full(&ro, false).ok());
+    let rr = restore_to(&ro, "latest", &t.join("out"));
+    assert_eq!(rr.files_intact, rr.files);
+    set(0o644, 0o755);
+}
+
 #[test]
 fn parity_repairs_bit_rot() {
     let t = Tmp::new("parity");

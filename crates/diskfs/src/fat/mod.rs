@@ -303,6 +303,11 @@ pub fn probe<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
     boot(img).is_some()
 }
 
+/// Whether sector 0 itself holds the boot sector (not only the backup).
+pub(crate) fn probe_primary<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
+    matches!(boot(img), Some((_, BootFrom::Primary)))
+}
+
 /// FAT12, FAT16 or FAT32, when [`probe`] matches.
 pub fn kind<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<FsKind> {
     boot(img).map(|(b, _)| b.kind)
@@ -462,6 +467,18 @@ pub fn analyze_with<R: Read + Seek>(
             ));
             details.insert("fat_copy_differences".into(), n.to_string());
         }
+    }
+    if w.fat.free_links_from_copy > 0 {
+        w.issues.push(Issue::new(
+            Severity::Warning,
+            "fat",
+            None,
+            format!(
+                "{} link(s) of in-use cluster chains were free in the active FAT and were taken \
+                 from the other copy (the active copy looks overwritten there)",
+                w.fat.free_links_from_copy
+            ),
+        ));
     }
     if w.fat.fallback_sectors > 0 {
         w.issues.push(Issue::new(
@@ -878,7 +895,7 @@ impl<R: Read + Seek> Walker<'_, R> {
             }
             ch.clusters.push(c as u32);
             let last = ch.clusters.len() as u64 >= limit;
-            match self.fat.next(self.img, c, max) {
+            match self.fat.next_in_chain(self.img, c, max) {
                 Next::End => break,
                 Next::Cluster(n) if !last => c = u64::from(n),
                 Next::Cluster(_) => {

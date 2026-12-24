@@ -64,6 +64,11 @@ pub fn probe<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
     open_sb(img, false).is_some()
 }
 
+/// Whether the primary superblock (byte 0) is valid, not only a secondary.
+pub(crate) fn probe_primary<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
+    sb::primary(img).is_some()
+}
+
 fn uuid_text(u: &[u8; 16]) -> String {
     let h: String = u.iter().map(|b| format!("{b:02x}")).collect();
     format!(

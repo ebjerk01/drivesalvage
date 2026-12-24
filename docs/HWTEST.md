@@ -233,6 +233,100 @@ not the drive's own name). What it showed, and what changed:
   like this, `--allow-drive-state --drive-retries 0` (or 1) for the first
   passes is much faster.
 
+## USB-SATA bridge and SSD, December 2026
+
+The disk side of drivesalvage, end to end on real hardware the way a user
+would run it: a 256 GB SATA SSD (model WXC-R1-256GB, firmware HP3215A2)
+behind a JMicron JM20337 USB 2.0 bridge (`152d:2338`, usb-storage, SAT
+works, SATA link 1.5 Gb/s, 36-46 MB/s), on an Ubuntu host with ZFS. The
+SSD was a scratch disk: it was repartitioned into small test partitions
+(1-3 GiB, GPT labels `DSTEST-*`) filled with generated trees of JPEG, PNG,
+text and binary files with a SHA-256 manifest, damaged on purpose, and
+read back. Every write went through a guard that resolved the disk fresh
+by `/dev/disk/by-id` and checked the ATA model, the bridge's USB ids on
+the parent, the transport and the size, and aborted otherwise; images and
+scratch stayed on a ZFS dataset on the test machine. Third-party tools were
+used as black boxes only (smartctl, sha256sum, ntfsundelete, PhotoRec).
+
+TRIM: the kernel sends no discard through this bridge
+(`discard_max_bytes` 0), and `fstrim` was not run. Deleted files here
+behave as on a disk without TRIM; on an SSD attached directly with TRIM
+(online `discard` or a periodic `fstrim`), the blocks of deleted files
+often read back as zeros, so expect fewer recoverable deleted files there.
+`identify` now says this for a disk behind such a bridge.
+
+| Area | What ran | Result |
+|---|---|---|
+| Identity | `identify`, `logs`, `diagnose` (root, SAT); `--type scsi`; the app's Drives page | SMART matches `smartctl -d sat`; the bridge splits the ATA model in INQUIRY ("WXC-R1-2" / "56GB") and drivesalvage shows the ATA model; LOG SENSE is refused by the bridge and reported per step |
+| Rescue | `image` of a 3 GiB ext4 partition: Ctrl-C at 20 s, resumed twice; whole disk with `--input-position/--size` and `--wait-reconnect`; the app's Disk rescue page (two 20 s runs on the whole disk, stopped and resumed) | `map check` valid; image SHA-256 equals the device's; a finished image is reported finished at once |
+| Reconnect | USB disconnect for 8 s during `image --wait-reconnect` (`authorized` 0, then 1 on the bridge) | waited, found the disk again as `/dev/sdc` by its ATA identity, re-ran the checks, resumed and finished at 100 %; the region is identical to the device |
+| Safety | source mounted read-only / read-write; output on a file system of the source disk (partition and whole disk); a member of an imported ZFS pool | read-only mount: WARN; read-write mount and outputs on the source: REFUSE (dry run and real run, nothing written); pool member: REFUSE, WARN with `--allow-zfs-member` |
+| Lost partitions | an MBR (FAT32, ext4, logical NTFS) and a GPT (exFAT, XFS, btrfs) inside a partition; MBR sector wiped; primary GPT wiped; both GPTs wiped | `parts --search` / `info --search` / `extract --search` find every volume at its exact offset and size and copy its file |
+| File systems | ext4, NTFS (ntfs3 and ntfs-3g), exFAT, FAT32, btrfs, XFS, HFS+: 45 files each, 3 deleted | 45/45 live everywhere; deleted 3/3 on ext4, exFAT, FAT32 (8.3 name `_MG_0001.JPG`), btrfs, XFS and NTFS written by ntfs-3g; 0/3 on NTFS written by the kernel's ntfs3 (it clears freed MFT records; `ntfsundelete` finds nothing either); HFS+ deleted files are not searched for (documented) |
+| Metadata damage | ext4 primary superblock; NTFS first 4 MFT records; exFAT boot sector; btrfs primary superblock; XFS sector 0; FAT32 first 64 KiB of FAT 1; HFS+ volume header (all zeroed) | 45/45 intact on each after the fixes below |
+| ZFS | pool `dstest-zfs` on a partition (`cachefile=none`): dataset, snapshot, 3 files deleted; read while imported, then exported; an image of the member | `zfs info/datasets/ls/extract` from the device and the image: 45/45 live, 48/48 from the snapshot, `ls --history` lists the 3 deleted at txg 10 and one extracted from that txg is identical |
+| Android | a super image (ext4 `system_a`, `vendor_a`) written to a partition sparse (img2simg) and raw, read from the device | `android info/files/extract`: 25/25 and 25/25 in both forms; `dump --partition vendor_a` identical to its source |
+| md RAID 1 | two partitions, one member failed and removed, then written to and a file deleted | `raid examine` marks the member stale (events 2 < 7) and leaves it out; the degraded array reads whole (47 + the new file; the deleted one gone); the stale member alone gives the older state |
+| LVM | a VG on a partition: LV `data` (ext4) and LV `gone` (XFS) removed later | `raid lvm --history` lists 4 metadata copies; `data` 25/25; `gone` read through `--seqno 3`: 25/25 |
+| File backup | repository on the SSD (ext4, parity normal), 2 snapshots of 140 files, restore elsewhere; then one 4 KiB block of a pack overwritten on the device | restores identical; `verify --full` finds the damaged pack and chunk and names the affected file, `--repair` fixes it from parity, restores identical again |
+| Carving | FAT32 with the tree, boot sectors, both FATs and the root folder zeroed | `disk --search` finds nothing (right); `disc salvage --photorec`: 24/24 JPEG and 8/8 PNG byte-identical (text and binary files have no signature to carve) |
+| App, Files page | an image of the 3 GiB ext4 partition rescued from the SSD, through the Disk rescue and Files pages (`gui` test `disk_e2e`) | 141 files intact; the 140 tree files copied out byte-identical |
+
+Fixed on the way (each with a regression test on generated data):
+
+- `image` refused outputs on ZFS or btrfs as unverifiable: the disks are
+  now found through the pool's devices (`zpool list -vHP`) or
+  `/sys/fs/btrfs`. `image --dry-run` said OK for `--wait-reconnect` on a
+  partition that the real run refuses.
+- `identify`/`diagnose` did not name the bridge for disks (only for optical
+  drives); `identify` now has a Connection line with the bridge and the
+  TRIM note; without root it says root is needed.
+- The app listed the disk by the bridge's split INQUIRY, called the SSD an
+  HDD (usb-storage marks USB disks rotational) and showed no firmware: it
+  now uses udev's `ata_id` values.
+- FAT: a zeroed first FAT (rescued, but wrong) left 42 of 45 files damaged;
+  free links are now taken from the second FAT.
+- HFS+: a wiped volume header hid the volume; the alternate header at the
+  end is now used to find it.
+- A partition reformatted as XFS over an old ext4 was read as ext4 through
+  the surviving ext4 backup superblock; primary structures now win over
+  backups. `--search` found only FAT, exFAT, NTFS and ext; it now finds XFS,
+  btrfs, HFS+, F2FS, EROFS and APFS with their sizes.
+- `backup verify` named a damaged file only under the oldest snapshot
+  holding it; restoring from a repository mounted read-only failed on the
+  lock file.
+- PhotoRec ran with every file type enabled: one that PhotoRec keeps off
+  carved each 80 KiB of zeros as a file (12,810 files) and only 3 of 24
+  JPEGs came back; it now runs with PhotoRec's default types.
+- While the USB disk was away, the reconnect scan sent the ATA identify
+  ioctl to the host's NVMe system disk, which has exactly the same size
+  (refused by the NVMe driver); disks on the other transport are now
+  ignored by name.
+
+Seen, not changed: `drivesalvage` does not read the ATA SMART error log
+(`smartctl` lists 6 old errors on this SSD); during the USB disconnect 9
+reads failed with EIO before the disk node went away and were counted as
+read errors (and read again later, so the image was complete); the image
+summary prints the capacity twice ("N bytes (N bytes)"). A `.dsvol` whose
+members are disks needs root to read; its error now says so.
+
+Not covered: stalls (a bridge that stops answering; the disk was never
+failing), the drive-state helper (optical only), TRIM itself.
+
+The SSD afterwards (GPT, 16 partitions from 1 MiB, the rest unpartitioned):
+
+| # | Label | Size | Left on it |
+|---|---|---|---|
+| 1 | DSTEST-ZFS | 2 GiB | exported pool `dstest-zfs` |
+| 2 | DSTEST-IMG | 3 GiB | ext4 `DSIMG`, the 140-file tree and a 1.2 GB random file |
+| 3 | DSTEST-PARTS | 1 GiB | inner GPT (exFAT, XFS, btrfs), primary GPT zeroed |
+| 4-10 | DSTEST-EXT4 ... DSTEST-HFS | 1 GiB each | ext4, NTFS (ntfs-3g), exFAT, FAT32, btrfs, XFS, HFS+ with the damage in the table above |
+| 11 | DSTEST-ANDROID | 2 GiB | raw super image |
+| 12, 13 | DSTEST-RAID-A/B | 1 GiB each | former md RAID 1 members, md superblocks zeroed |
+| 14 | DSTEST-LVM | 2 GiB | former LVM PV, labels wiped by `pvremove` |
+| 15 | DSTEST-FBACKUP | 2 GiB | ext4 with the backup repository (2 snapshots) |
+| 16 | DSTEST-SALVAGE | 1 GiB | FAT32 data with its boot sectors, FATs and root folder zeroed |
+
 ## Mock mode
 
 ```sh

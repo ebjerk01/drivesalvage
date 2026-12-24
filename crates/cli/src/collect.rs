@@ -45,6 +45,10 @@ impl StepError {
 pub struct AtaIdentify {
     pub identify: IdentifyDevice,
     pub controller_guess: Guess,
+    /// How the disk is attached when that is not plain SATA (a USB bridge,
+    /// from sysfs and `db/bridges.yaml`); set by the live CLI only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,6 +171,7 @@ pub fn ata_identify<T: Transport>(t: &mut T) -> Result<AtaIdentify, StepError> {
     Ok(AtaIdentify {
         identify,
         controller_guess,
+        connection: None,
     })
 }
 

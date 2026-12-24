@@ -96,7 +96,7 @@ pub struct Repo {
 
 /// A held repository lock; released on drop.
 #[derive(Debug)]
-pub struct Lock(#[allow(dead_code)] File);
+pub struct Lock(#[allow(dead_code)] Option<File>);
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -233,15 +233,38 @@ impl Repo {
 
     /// Locks the repository: `exclusive` for writers (run, prune, repair),
     /// shared for readers. `wait`: block until free, else fail at once.
+    ///
+    /// A reader of a repository it cannot write (a backup disk mounted
+    /// read-only, another user's repository) takes the shared lock on the
+    /// existing lock file opened read-only (`flock` does not need write
+    /// access), or none when there is no lock file: then no backup has ever
+    /// run here, and none can run through this read-only path.
     pub fn lock(&self, exclusive: bool, wait: bool) -> Result<Lock> {
         let p = self.root.join("lock");
-        let f = File::options()
+        let f = match File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(&p)
-            .map_err(|e| io_err(p.display(), e))?;
+        {
+            Ok(f) => f,
+            Err(e)
+                if !exclusive
+                    && matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ReadOnlyFilesystem
+                            | std::io::ErrorKind::PermissionDenied
+                    ) =>
+            {
+                match File::open(&p) {
+                    Ok(f) => f,
+                    Err(e2) if e2.kind() == std::io::ErrorKind::NotFound => return Ok(Lock(None)),
+                    Err(_) => return Err(io_err(p.display(), e)),
+                }
+            }
+            Err(e) => return Err(io_err(p.display(), e)),
+        };
         let r = match (exclusive, wait) {
             (true, true) => f.lock().map_err(std::fs::TryLockError::Error),
             (false, true) => f.lock_shared().map_err(std::fs::TryLockError::Error),
@@ -275,7 +298,7 @@ impl Repo {
                 crate::format::rfc3339(crate::format::now_ns())
             );
         }
-        Ok(Lock(f))
+        Ok(Lock(Some(f)))
     }
 
     /// A new file name under `tmp/`.
@@ -591,5 +614,41 @@ mod tests {
         assert!(matches!(Repo::open(&root), Err(Error::Unsupported(_))));
         fs::write(root.join("config.json"), b"{garbage").unwrap();
         assert!(matches!(Repo::open(&root), Err(Error::Corrupt(_))));
+    }
+
+    /// A backup disk mounted read-only (found on a USB SSD, docs/HWTEST.md):
+    /// restore and verify failed creating the lock file. Simulated with
+    /// permissions, so skipped as root (which ignores them).
+    #[test]
+    fn readers_lock_a_repository_they_cannot_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = TempDir::new("rorepo");
+        let root = d.join("r");
+        let r = Repo::init(&root, &InitOptions::default()).unwrap();
+        drop(r.lock(true, false).unwrap());
+        let mode =
+            |p: &Path, m: u32| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+        mode(&root.join("lock"), 0o444);
+        mode(&root, 0o555);
+        if File::create(root.join("probe")).is_ok() {
+            eprintln!("skipped: permissions are not enforced here (root?)");
+            mode(&root, 0o755);
+            return;
+        }
+        let o = Repo::open(&root).unwrap();
+        let a = o
+            .lock(false, false)
+            .expect("shared lock through a read-only descriptor");
+        assert!(
+            matches!(o.lock(true, false), Err(Error::Io(..))),
+            "writers still fail"
+        );
+        drop(a);
+        // No lock file at all: readers go on without one.
+        mode(&root, 0o755);
+        fs::remove_file(root.join("lock")).unwrap();
+        mode(&root, 0o555);
+        assert!(o.lock(false, false).is_ok());
+        mode(&root, 0o755);
     }
 }

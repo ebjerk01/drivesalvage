@@ -224,6 +224,18 @@ pub fn write_file(path: &Path, spec: &VolumeSpec, force: bool) -> Result<(), Str
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// The error for a member that cannot be opened; a refused one gets a hint,
+/// since a volume file whose members are disks needs root to read (seen with
+/// an LVM volume on a real SSD, docs/HWTEST.md).
+fn member_open_error(p: &std::path::Path, e: &std::io::Error) -> String {
+    let hint = if e.kind() == std::io::ErrorKind::PermissionDenied {
+        " (members that are disks are read directly, which needs root: run it with sudo)"
+    } else {
+        ""
+    };
+    format!("cannot open member {}: {e}{hint}", p.display())
+}
+
 /// Opens members read-only. A block device is refused unless
 /// `allow_devices` (image a failing disk first).
 pub fn open_members(
@@ -233,8 +245,7 @@ pub fn open_members(
     paths
         .iter()
         .map(|p| {
-            let s = FileSource::open(p, None, true)
-                .map_err(|e| format!("cannot open member {}: {e}", p.display()))?;
+            let s = FileSource::open(p, None, true).map_err(|e| member_open_error(p, &e))?;
             if s.is_device() && !allow_devices {
                 return Err(format!(
                     "member {} is a block device: pass --allow-device-members to read it \
@@ -411,6 +422,16 @@ fn open_lv(spec: &VolumeSpec, sc: &Scan, mut notes: Vec<String>) -> Result<Volum
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_member_gets_the_root_hint() {
+        let p = Path::new("/dev/sdz");
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let m = member_open_error(p, &denied);
+        assert!(m.contains("/dev/sdz") && m.contains("needs root"), "{m}");
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(!member_open_error(p, &missing).contains("root"));
+    }
 
     #[test]
     fn file_round_trip() {

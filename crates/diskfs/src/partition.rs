@@ -209,8 +209,65 @@ pub fn volume_size<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<u64> {
                 return blocks.checked_mul(block);
             }
         }
+        // HFS+ / HFSX volume header: blockSize and totalBlocks (big-endian).
+        if matches!(&sb[0..2], b"H+" | b"HX") {
+            let bs = u64::from(u32be(&sb, 40));
+            if bs.is_power_of_two() && (512..=1 << 20).contains(&bs) {
+                return u64::from(u32be(&sb, 44)).checked_mul(bs);
+            }
+        }
+        // F2FS: log_blocksize and block_count.
+        if u32le(&sb, 0) == crate::f2fs::MAGIC {
+            let log = u32le(&sb, 16);
+            if (9..=16).contains(&log) {
+                return u64le(&sb, 36).checked_mul(1u64 << log);
+            }
+        }
+        // EROFS: blkszbits and blocks.
+        if u32le(&sb, 0) == crate::erofs::MAGIC {
+            let log = u32::from(sb[12]);
+            if (9..=16).contains(&log) {
+                return u64::from(u32le(&sb, 36)).checked_mul(1u64 << log);
+            }
+        }
+    }
+    if let Ok(b) = img.read_meta(0, 512) {
+        // XFS superblock: blocksize and dblocks (big-endian).
+        if &b[0..4] == b"XFSB" {
+            let bs = u64::from(u32be(&b, 4));
+            if bs.is_power_of_two() && (512..=65536).contains(&bs) {
+                return u64be(&b, 8).checked_mul(bs);
+            }
+        }
+        // APFS container superblock: block size and count.
+        if &b[32..36] == b"NXSB" {
+            let bs = u64::from(u32le(&b, 36));
+            if bs.is_power_of_two() && (4096..=65536).contains(&bs) {
+                return u64le(&b, 40).checked_mul(bs);
+            }
+        }
+    }
+    // btrfs: this device's size from the superblock's dev_item.
+    if let Ok(b) = img.read_meta(BTRFS_SB, 512) {
+        if &b[0x40..0x48] == b"_BHRfS_M" {
+            let n = u64le(&b, 0xd1);
+            if n > 0 {
+                return Some(n);
+            }
+        }
     }
     None
+}
+
+/// Byte offset of the primary btrfs superblock in its volume.
+const BTRFS_SB: u64 = 0x1_0000;
+
+fn u32be(b: &[u8], o: usize) -> u32 {
+    u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+
+fn u64be(b: &[u8], o: usize) -> u64 {
+    (u64::from(u32be(b, o)) << 32) | u64::from(u32be(b, o + 4))
 }
 
 /// IEEE 802.3 CRC32 (reflected, polynomial 0xEDB88320), as GPT uses it.
@@ -656,6 +713,14 @@ pub fn read<R: Read + Seek>(img: &mut DiscImage<R>) -> PartitionTable {
                     t.disk_id = Some(format!("{:08X}", u32le(s, 440)));
                     let s = s.clone();
                     t.partitions = mbr(img, &s, &mut t.issues);
+                } else if let Some(kind) = crate::hfs::alternate_kind(img) {
+                    // No table, nothing at the start, but an HFS+ alternate
+                    // header at the end: a volume whose start was overwritten.
+                    let mut p = new_part(0, 0, img.size(), "none".into());
+                    p.type_name = Some("whole disk".into());
+                    p.fs = Some(kind);
+                    t.scheme = "none".into();
+                    t.partitions.push(p);
                 } else {
                     t.issues.push(Issue::new(
                         Severity::Warning,
@@ -702,7 +767,8 @@ fn check<R: Read + Seek>(img: &mut DiscImage<R>, t: &mut PartitionTable) {
         prev_end = prev_end.max(off.saturating_add(len));
         if t.partitions[i].fs.is_none() && off < size {
             if let Ok(mut v) = volume(img, off, len) {
-                t.partitions[i].fs = probe_volume(&mut v);
+                t.partitions[i].fs =
+                    probe_volume(&mut v).or_else(|| crate::hfs::alternate_kind(&mut v));
                 if let Some(FsKind::Fat32) = t.partitions[i].fs {
                     if crate::fat::boot(&mut v)
                         .is_some_and(|b| b.1 != crate::fat::BootFrom::Primary)
@@ -746,8 +812,20 @@ pub fn candidates(size: u64) -> Vec<u64> {
 
 /// Whether the bytes at a candidate start hint at a volume (a cheap filter
 /// before the full probe): a FAT/exFAT/NTFS boot sector, a FAT32 or exFAT
-/// backup boot sector, or the ext superblock magic.
+/// backup boot sector, or the superblock magic of ext, XFS, HFS+/HFSX,
+/// F2FS, EROFS or APFS (btrfs, whose superblock is at 64 KiB, is checked by
+/// the caller).
 fn hint(w: &[u8]) -> bool {
+    let at = |o: usize, m: &[u8]| w.get(o..o + m.len()) == Some(m);
+    let le32_at = |o: usize, m: u32| at(o, &m.to_le_bytes());
+    if at(0, b"XFSB")
+        || at(32, b"NXSB")
+        || ((at(1024, b"H+") || at(1024, b"HX")) && matches!(w.get(1027), Some(4 | 5)))
+        || le32_at(1024, crate::f2fs::MAGIC)
+        || le32_at(1024, crate::erofs::MAGIC)
+    {
+        return true;
+    }
     let boot = |s: &[u8]| {
         s.len() >= 512
             && ((s[510] == 0x55 && s[511] == 0xAA) || s[0] == 0xEB || s[0] == 0xE9)
@@ -800,7 +878,11 @@ pub fn search<R: Read + Seek>(
                 w
             }
         };
-        if !hint(&w) {
+        if !hint(&w)
+            && !img
+                .read_meta(p.saturating_add(BTRFS_SB + 0x40), 8)
+                .is_ok_and(|m| m == b"_BHRfS_M")
+        {
             continue;
         }
         let Ok(mut v) = volume(img, p, size - p) else {

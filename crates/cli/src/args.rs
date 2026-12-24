@@ -145,7 +145,7 @@ USAGE:
                        [--format image|user-data|cue|ccd]
                        [--map MAPFILE] [--json]
     drivesalvage dsr verify <DIR.dsr> [--json]
-    drivesalvage dsr repair <DIR.dsr> [--ecc FILE] [--json]
+    drivesalvage dsr repair <DIR.dsr> [--ecc FILE] [--track N] [--scan] [--json]
     drivesalvage ecc create <IMAGE> [-o FILE.ecc] [--redundancy low|normal|high|N%|N]
                        [--block-size N] [--method rs02] [ECC OPTIONS]
     drivesalvage ecc augment <IMAGE> -o <OUT> (--medium NAME | --capacity SECTORS)
@@ -155,7 +155,8 @@ USAGE:
     drivesalvage ecc repair <IMAGE> [--ecc FILE] [--map MAPFILE]
                        (-o <OUT> | --in-place) [--map-out MAPFILE] [--scan]
                        [ECC OPTIONS]
-    drivesalvage ecc repair --project <DIR.dsr> [--ecc FILE] [ECC OPTIONS]
+    drivesalvage ecc repair --project <DIR.dsr> [--ecc FILE] [--track N] [--scan]
+                       [ECC OPTIONS]
     drivesalvage ecc info <FILE> [--scan] [--json]
     drivesalvage vdrive probe <IMAGE> [--replay <STORE|MAPFILE>]
                        [--sample rotate|N|seed:S] [--media cd|cdr|dvd|bd] [--json]
@@ -432,7 +433,10 @@ COMMANDS:
                block it cannot confirm; --map-out writes the mapfile with the
                repaired blocks marked finished; repair --project adds the
                rebuilt sectors to a .dsr project as an ecc-repair pass and
-               marks them ecc_recovered in its report; info shows the
+               marks them ecc_recovered in its report (a raw CD project is
+               searched track by track: the 2048-byte user data of each Mode 1
+               or Mode 2 Form 1 data track; --track N names the track; rebuilt
+               blocks become full raw sectors again); info shows the
                parameters. Without --ecc, the ECC area inside the image (an
                augmented disc) is used; --scan searches every sector for it.
                dvdisaster RS01/RS03 ecc files and RS02/RS03 augmented images

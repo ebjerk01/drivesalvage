@@ -164,6 +164,9 @@ fn ata_identify(r: &AtaIdentify) -> String {
             ),
         );
     }
+    if let Some(c) = &r.connection {
+        line(&mut o, "Connection", c);
+    }
     line(
         &mut o,
         "ATA version",

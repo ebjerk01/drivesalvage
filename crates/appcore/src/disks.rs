@@ -7,7 +7,9 @@
 //! `queue/rotational`, `queue/logical_block_size`, `device/model`,
 //! `device/vendor`), SPC-4 VPD page 80h (unit serial number: 4-byte header,
 //! then the serial) and the udev database (`/run/udev/data/bMAJ:MIN`,
-//! `E:ID_SERIAL_SHORT=`), and the SCSI transport path from sysfs
+//! `E:ID_SERIAL_SHORT=`, and `E:ID_ATA=1` with `E:ID_MODEL_ENC=` (`\xNN`
+//! escaped) and `E:ID_ATA_ROTATION_RATE_RPM=` from udev's ata_id for an ATA
+//! disk's own model and media), and the SCSI transport path from sysfs
 //! (`drivesalvage::scsidisk::transport_path`: host, host driver, USB bridge).
 //! Nothing here sends a command to a device.
 
@@ -173,15 +175,37 @@ pub fn scan(sys: &Path, udev: &Path, mounts: &str, swaps: &str) -> Vec<Disk> {
             continue;
         }
         let dev = base.join("device");
-        let model = read(&dev.join("model")).unwrap_or_default();
-        let vendor = read(&dev.join("vendor")).unwrap_or_default();
-        let udev_serial = || {
-            let majmin = read(&base.join("dev"))?;
-            let text = fs::read_to_string(udev.join(format!("b{majmin}"))).ok()?;
-            text.lines()
-                .find_map(|l| l.strip_prefix("E:ID_SERIAL_SHORT="))
+        let mut model = read(&dev.join("model")).unwrap_or_default();
+        let mut vendor = read(&dev.join("vendor")).unwrap_or_default();
+        let udev_text = read(&base.join("dev"))
+            .and_then(|majmin| fs::read_to_string(udev.join(format!("b{majmin}"))).ok())
+            .unwrap_or_default();
+        let udev_var = |key: &str| {
+            udev_text
+                .lines()
+                .find_map(|l| l.strip_prefix("E:")?.strip_prefix(key)?.strip_prefix('='))
                 .map(str::to_owned)
         };
+        // An ATA disk (udev's ata_id answered, also behind a USB bridge): its
+        // own model from ATA IDENTIFY. INQUIRY says "ATA" with the model cut
+        // to 16 characters, or a USB bridge's split of it ("WXC-R1-2" +
+        // "56GB" for "WXC-R1-256GB").
+        let mut rotational = read(&base.join("queue/rotational")).as_deref() == Some("1");
+        if udev_var("ID_ATA").as_deref() == Some("1") {
+            if let Some(m) = udev_var("ID_MODEL_ENC")
+                .map(|m| udev_unescape(&m).trim().to_owned())
+                .filter(|m| !m.is_empty())
+            {
+                model = m;
+                vendor = "ATA".to_owned();
+            }
+            // The kernel marks every usb-storage disk rotational; IDENTIFY's
+            // nominal media rotation rate (0 = solid state) knows better.
+            if let Some(rpm) = udev_var("ID_ATA_ROTATION_RATE_RPM") {
+                rotational = rpm.trim() != "0";
+            }
+        }
+        let udev_serial = || udev_var("ID_SERIAL_SHORT");
         let serial = read(&dev.join("serial"))
             .or_else(|| {
                 fs::read(dev.join("vpd_pg80"))
@@ -228,7 +252,7 @@ pub fn scan(sys: &Path, udev: &Path, mounts: &str, swaps: &str) -> Vec<Disk> {
             logical_block: read(&base.join("queue/logical_block_size"))
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(512),
-            rotational: read(&base.join("queue/rotational")).as_deref() == Some("1"),
+            rotational,
             removable: read(&base.join("removable")).as_deref() == Some("1"),
             bus,
             mounts: mounts_of,
@@ -239,6 +263,29 @@ pub fn scan(sys: &Path, udev: &Path, mounts: &str, swaps: &str) -> Vec<Disk> {
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// Undo udev's `\xNN` escapes (`ID_MODEL_ENC` and the like). Invalid
+/// escapes and bytes that do not make UTF-8 are kept as they are or replaced.
+pub fn udev_unescape(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && b.get(i + 1) == Some(&b'x') {
+            if let Some(v) = s
+                .get(i + 2..i + 4)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
+                out.push(v);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The root the device lists come from: `/`, or `DRIVESALVAGE_UI_SYSROOT`
@@ -495,6 +542,49 @@ mod tests {
         assert_eq!(n.serial.as_deref(), Some("NV123"));
         // A partition named like the disk is not mounted, so not a system disk.
         assert!(!n.system);
+        fs::remove_dir_all(t).unwrap();
+    }
+
+    #[test]
+    fn ata_disk_behind_a_bridge_gets_its_own_model() {
+        // Seen on a JMicron JM20337: INQUIRY splits the ATA model into the
+        // vendor and product fields; udev's ata_id has the whole model.
+        let t = std::env::temp_dir().join(format!("ds-ui-sys-ata-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let dev = t.join("devices/pci0/usb1/1-2/host6/target6:0:0/6:0:0:0/block/sdb");
+        w(&dev.join("size"), "500118192\n");
+        w(&dev.join("device/model"), "56GB            \n");
+        w(&dev.join("device/vendor"), "WXC-R1-2\n");
+        w(&dev.join("dev"), "8:16\n");
+        w(&dev.join("queue/rotational"), "1\n");
+        w(
+            &t.join("udev/b8:16"),
+            "S:disk/by-id/x\nE:ID_ATA=1\nE:ID_MODEL=WXC-R1-256GB\n\
+             E:ID_MODEL_ENC=WXC-R1-256GB\\x20\\x20\\x20\nE:ID_SERIAL_SHORT=SER1\n\
+             E:ID_ATA_ROTATION_RATE_RPM=0\n",
+        );
+        fs::create_dir_all(t.join("sys/block")).unwrap();
+        std::os::unix::fs::symlink(&dev, t.join("sys/block/sdb")).unwrap();
+        let disks = scan(&t.join("sys"), &t.join("udev"), "", "Filename\n");
+        assert_eq!(disks.len(), 1);
+        assert_eq!(disks[0].model, "WXC-R1-256GB");
+        assert_eq!(disks[0].serial.as_deref(), Some("SER1"));
+        // An SSD, although the kernel says rotational for usb-storage.
+        assert!(!disks[0].rotational);
+        assert!(
+            disks[0].title().starts_with("WXC-R1-256GB (sdb, "),
+            "{}",
+            disks[0].title()
+        );
+        // Without ata_id's answer the INQUIRY strings stay.
+        w(&t.join("udev/b8:16"), "E:ID_SERIAL_SHORT=SER1\n");
+        let disks = scan(&t.join("sys"), &t.join("udev"), "", "Filename\n");
+        assert_eq!(
+            (disks[0].vendor.as_str(), disks[0].model.as_str()),
+            ("WXC-R1-2", "56GB")
+        );
+        assert!(disks[0].rotational);
+        assert_eq!(udev_unescape("A\\x20B\\xZZ\\x"), "A B\\xZZ\\x");
         fs::remove_dir_all(t).unwrap();
     }
 

@@ -26,7 +26,7 @@ use serde::Serialize;
 use crate::index::{Index, Loc};
 use crate::pack;
 use crate::repo::Repo;
-use crate::tree::NodeKind;
+use crate::tree::{NodeKind, Tree};
 use crate::{Error, Id, Result};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -372,7 +372,11 @@ pub fn verify(
         v.problem("snapshot", String::new(), p);
     }
     v.r.snapshots = snaps.len() as u64;
-    let mut seen_trees: HashSet<Id> = HashSet::new();
+    // Each tree is read once; what it contributes (its damaged files, its
+    // subtrees, or why it cannot be read) is kept, so a folder that did not
+    // change between snapshots (the same tree) is reported in every snapshot
+    // that holds it, not only the first.
+    let mut walked: HashMap<Id, std::result::Result<WalkedTree, String>> = HashMap::new();
     let total = snaps.len() as u64;
     for (i, (sid, s)) in snaps.iter().enumerate() {
         v.check_stop()?;
@@ -381,51 +385,39 @@ pub fn verify(
             done: i as u64,
             total,
         });
+        let mut seen_trees: HashSet<Id> = HashSet::new();
         let mut stack: Vec<(Id, String, u32)> = vec![(s.tree, String::new(), 0)];
         while let Some((tid, base, depth)) = stack.pop() {
             if !seen_trees.insert(tid) {
                 continue;
             }
-            let t = match repo.tree(&idx, &tid) {
-                Ok(t) => t,
-                Err(e) => {
-                    v.problem(
-                        "tree",
-                        tid.short(),
-                        format!("snapshot {}: {e}", sid.short()),
-                    );
-                    affect(&mut v.r, sid, if base.is_empty() { "/" } else { &base }, 0);
-                    // Seen again in another snapshot: report it there too.
-                    seen_trees.remove(&tid);
-                    continue;
+            let w = walked.entry(tid).or_insert_with(|| {
+                repo.tree(&idx, &tid)
+                    .map(|t| walk_tree(&t, &idx, &bad_blobs))
+                    .map_err(|e| e.to_string())
+            });
+            let join = |name: &str| {
+                if base.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{base}/{name}")
                 }
             };
-            for n in &t.nodes {
-                let p = if base.is_empty() {
-                    n.name.clone()
-                } else {
-                    format!("{base}/{}", n.name)
-                };
-                match n.kind {
-                    NodeKind::Dir => {
-                        if let Some(st) = n.subtree {
-                            if depth < 512 {
-                                stack.push((st, p, depth + 1));
-                            }
+            match w {
+                Err(e) => {
+                    let msg = format!("snapshot {}: {e}", sid.short());
+                    v.problem("tree", tid.short(), msg);
+                    affect(&mut v.r, sid, if base.is_empty() { "/" } else { &base }, 0);
+                }
+                Ok(w) => {
+                    for (name, lost) in &w.damaged {
+                        affect(&mut v.r, sid, &join(name), *lost);
+                    }
+                    if depth < 512 {
+                        for (name, st) in &w.subtrees {
+                            stack.push((*st, join(name), depth + 1));
                         }
                     }
-                    NodeKind::File => {
-                        let lost: u64 = n
-                            .content
-                            .iter()
-                            .filter(|c| !idx.contains(&c.id) || bad_blobs.contains(&c.id))
-                            .map(|c| u64::from(c.len))
-                            .sum();
-                        if lost > 0 {
-                            affect(&mut v.r, sid, &p, lost);
-                        }
-                    }
-                    _ => {}
                 }
             }
         }
@@ -441,6 +433,43 @@ pub fn verify(
     }
     v.r.seconds = start.elapsed().as_secs_f64();
     Ok(v.r)
+}
+
+/// What one tree adds to the affected-files list.
+struct WalkedTree {
+    /// Files with chunks that are damaged or missing: (name, bytes lost).
+    damaged: Vec<(String, u64)>,
+    /// Folders: (name, tree).
+    subtrees: Vec<(String, Id)>,
+}
+
+fn walk_tree(t: &Tree, idx: &Index, bad_blobs: &HashSet<Id>) -> WalkedTree {
+    let mut w = WalkedTree {
+        damaged: Vec::new(),
+        subtrees: Vec::new(),
+    };
+    for n in &t.nodes {
+        match n.kind {
+            NodeKind::Dir => {
+                if let Some(st) = n.subtree {
+                    w.subtrees.push((n.name.clone(), st));
+                }
+            }
+            NodeKind::File => {
+                let lost: u64 = n
+                    .content
+                    .iter()
+                    .filter(|c| !idx.contains(&c.id) || bad_blobs.contains(&c.id))
+                    .map(|c| u64::from(c.len))
+                    .sum();
+                if lost > 0 {
+                    w.damaged.push((n.name.clone(), lost));
+                }
+            }
+            _ => {}
+        }
+    }
+    w
 }
 
 fn affect(r: &mut Report, sid: &Id, path: &str, bytes: u64) {

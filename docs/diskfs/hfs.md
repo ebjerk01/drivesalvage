@@ -41,7 +41,9 @@ still find its contents.
 ## Damage
 
 - **Volume header**: the alternate copy near the end of the volume is used
-  when the primary (byte 1024) is unreadable or invalid.
+  when the primary (byte 1024) is unreadable or invalid. A volume whose
+  primary header was wiped is still found (whole disk or partition) by its
+  alternate header 1024 bytes before the end of the disk or partition.
 - **Catalog and extents B-trees**: every leaf is found both by descent from
   the root and along the leaf chain, so one unreadable index node loses
   nothing. An unreadable leaf becomes a lost area in the folders whose

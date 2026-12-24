@@ -400,6 +400,8 @@ impl Extractor {
                     m.size
                 ),
                 Status::Lost => "lost: no byte of its data was recovered".into(),
+                Status::Unsupported => unsupported(m),
+                Status::Encrypted => "encrypted (never decrypted)".into(),
                 s => s.name().to_string(),
             };
             self.skip(&path, why);
@@ -531,6 +533,14 @@ impl Extractor {
     }
 }
 
+/// Why an unsupported member is not written.
+fn unsupported(m: &Member) -> String {
+    match &m.method {
+        Some(x) => format!("not supported: {x}"),
+        None => "compression method not supported".into(),
+    }
+}
+
 fn to_systime(t: i64) -> Option<std::time::SystemTime> {
     use std::time::{Duration, UNIX_EPOCH};
     if t >= 0 {
@@ -646,7 +656,7 @@ impl Sink for Extractor {
                 }
                 match m.status {
                     Status::Encrypted => self.skip(&m.path, "encrypted (never decrypted)"),
-                    Status::Unsupported => self.skip(&m.path, "compression method not supported"),
+                    Status::Unsupported => self.skip(&m.path, unsupported(m)),
                     Status::Lost => self.skip(&m.path, "lost: no byte of its data was recovered"),
                     _ => {}
                 }

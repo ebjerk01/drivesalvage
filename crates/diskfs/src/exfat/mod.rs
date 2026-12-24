@@ -257,6 +257,14 @@ pub fn probe<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
     boot(img).is_some()
 }
 
+/// Whether the main boot region is there (not only the backup).
+pub(crate) fn probe_primary<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
+    matches!(
+        boot(img),
+        Some((_, BootFrom::Main | BootFrom::MainBadChecksum))
+    )
+}
+
 /// The allocation bitmap, as far as it was rescued.
 struct Bitmap {
     data: Vec<u8>,

@@ -7,7 +7,7 @@
 //! new or empty folder.
 //!
 //! Provenance: original code over appcore's `diskfiles` and `sources`; the
-//! feature set follows the GTK app's Files page.
+//! feature set is that of the 1.0.0-rc2 desktop app's Files page.
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeSet, HashSet};

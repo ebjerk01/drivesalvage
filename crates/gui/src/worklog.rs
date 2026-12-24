@@ -2,10 +2,10 @@
 //! The Work log page's state machine, free of any toolkit: the job index
 //! with search and filters, the selected job and its work log lines (with
 //! an "only problems" switch and a search). The jobs and lines come from
-//! appcore's `worklog` (the GTK app's Work log reads the same files).
+//! appcore's `worklog` (the files every job writes).
 //!
-//! Provenance: original code; the feature set follows the GTK app's Work
-//! log page.
+//! Provenance: original code; the feature set is that of the 1.0.0-rc2
+//! desktop app's Work log page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

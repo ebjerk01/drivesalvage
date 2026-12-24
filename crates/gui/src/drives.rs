@@ -5,8 +5,8 @@
 //! connection). Reading the details sends only read-only identify and log
 //! commands, through the backend.
 //!
-//! Provenance: original code; the feature set follows the GTK app's Drives
-//! page.
+//! Provenance: original code; the feature set is that of the 1.0.0-rc2
+//! desktop app's Drives page.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

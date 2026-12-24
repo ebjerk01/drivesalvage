@@ -32,8 +32,7 @@ pub struct View {
     win: Cell<(usize, usize)>,
     stop: RefCell<Option<Arc<AtomicBool>>>,
     asked: Cell<bool>,
-    /// Previews read so far (`None`: not readable), as the GTK app shows
-    /// them in its rows.
+    /// Previews read so far (`None`: not readable), shown in the rows.
     previews: RefCell<HashMap<PathBuf, Option<Image>>>,
     pending: RefCell<HashSet<PathBuf>>,
 }

@@ -86,6 +86,13 @@ left in folder-index slack, `$LogFile` and `$UsnJrnl` are not read. For those
 cases, carving by content (PhotoRec, see [SALVAGE.md](../SALVAGE.md)) is the
 next step.
 
+Which driver deleted the file matters. Windows and `ntfs-3g` leave the record
+as described above. Linux's in-kernel `ntfs3` driver clears the
+record's attributes when it frees it, so files deleted under `ntfs3` leave no
+name, size or cluster list behind: `--deleted` lists nothing for them, and
+`ntfsundelete` finds nothing either (seen on a real SSD, docs/HWTEST.md).
+Only carving can bring their contents back.
+
 ## Not supported
 
 - **Encrypted (EFS) files** are listed (note `encrypted (EFS)`) but not

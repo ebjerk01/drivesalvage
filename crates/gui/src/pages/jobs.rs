@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The window's view of every page's job: which jobs run now (the close
 //! guard and Ctrl+Q ask first while one does), and a desktop notification
-//! when one ends (Settings, "notify when a job ends"), as the GTK app does
-//! (`crates/ui/src/app.rs`, `job_finished`). Also the shortcuts the GTK app
-//! has beyond the pages': Ctrl+1…9 open the same nine pages, Ctrl+, opens
-//! Settings, Ctrl+O opens an image, Ctrl+? lists the shortcuts, F10 the
-//! main menu, Ctrl+Q quits.
+//! when one ends (Settings, "notify when a job ends"). Also the window's
+//! shortcuts beyond the pages': Ctrl+1…9 open the first nine pages (in the
+//! 1.0.0-rc2 order), Ctrl+, opens Settings, Ctrl+O opens an image, Ctrl+?
+//! lists the shortcuts, F10 the main menu, Ctrl+Q quits.
 //!
 //! Provenance: original code. Notifications go through
 //! `drivesalvage-notify` (freedesktop Desktop Notifications over D-Bus),
@@ -19,7 +18,7 @@ use crate::app::{App, DialogAction};
 use crate::backup::Tone;
 use crate::ui::{AppState, ImagesState};
 
-/// The pages Ctrl+1 … Ctrl+9 open: the GTK app's first nine, in its order.
+/// The pages Ctrl+1 … Ctrl+9 open: the first nine, in the 1.0.0-rc2 order.
 pub const KEY_PAGES: [&str; 9] = [
     "backup", "audio", "library", "rescue", "files", "diagnose", "images", "salvage", "create",
 ];
@@ -205,8 +204,8 @@ pub fn job_finished(app: &App, title: &str, summary: &str, ok: bool) {
 }
 
 /// Ctrl+Q, the main menu's Quit or the window's close button: close, or,
-/// while a job runs, say so and keep the window (as the GTK app does: a
-/// half-done job is cancelled on its page first). Returns whether the
+/// while a job runs, say so and keep the window (a half-done job is
+/// cancelled on its page first). Returns whether the
 /// window may close.
 pub fn may_close(app: &App) -> bool {
     let jobs = running(app);
@@ -248,8 +247,7 @@ pub fn quit(app: &App) {
     }
 }
 
-/// Ctrl+O: the Images page and its chooser (as the GTK app's "Open an
-/// image").
+/// Ctrl+O: the Images page and its chooser ("Open an image").
 pub fn open_image(app: &App) {
     go(app, "images");
     app.with_ui(|ui| ui.global::<ImagesState>().invoke_open_image());
@@ -279,7 +277,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_follow_the_gtk_app() {
+    fn keys_open_the_first_nine_pages() {
         assert_eq!(key_hint("backup"), "^1");
         assert_eq!(key_hint("rescue"), "^4");
         assert_eq!(key_hint("create"), "^9");

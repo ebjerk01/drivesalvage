@@ -5,8 +5,8 @@
 // reproducible output. A preview of the layout follows every change; the
 // image is always a new file. On the left what and how; on the right the
 // job and the preview. Narrow: one scrolling column.
-// Provenance: original design and code; the feature set follows the GTK
-// app's Create image page.
+// Provenance: original design and code; the feature set is that of the
+// 1.0.0-rc2 desktop app's Create image page.
 
 import { Theme, Tone } from "../theme.slint";
 import { PagePhase } from "../pagestate.slint";
@@ -14,7 +14,7 @@ import { CreateState } from "../pagestate3.slint";
 import { Button, ButtonKind, Toggle, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Panel, Overline } from "../components/controls.slint";
 import { LogConsole } from "../components/logconsole.slint";
 import { ReportText } from "../components/checklist.slint";
-import { PageTitle, Banner, Segmented, Chooser } from "../components/pagekit.slint";
+import { PageTitle, PageActions, Banner, Segmented, Chooser } from "../components/pagekit.slint";
 
 component Small inherits Text {
     wrap: word-wrap;
@@ -178,7 +178,8 @@ component BootPanel inherits Panel {
     }
 }
 
-component CreateButtons {
+/// What to do with the image just made.
+component CreateMore {
     HorizontalLayout {
         spacing: Theme.s2;
         if !CreateState.busy && CreateState.made != "": Button {
@@ -193,6 +194,13 @@ component CreateButtons {
             hint: "Show the new image in the file manager";
             clicked => { CreateState.open-folder(); }
         }
+    }
+}
+
+/// Create, or Stop while it runs.
+component CreateStart {
+    HorizontalLayout {
+        spacing: Theme.s2;
         if !CreateState.busy: Button {
             text: "Create image";
             kind: ButtonKind.primary;
@@ -209,6 +217,14 @@ component CreateButtons {
             hint: "Stop; the unfinished image is removed";
             clicked => { CreateState.stop(); }
         }
+    }
+}
+
+component CreateButtons {
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if !CreateState.busy && CreateState.made != "": CreateMore { }
+        CreateStart { }
     }
 }
 
@@ -298,7 +314,10 @@ export component CreatePage {
             width: parent.width;
             padding: Theme.s3;
             spacing: Theme.s3;
-            PageTitle { title: "Create image"; narrow: true; CreateButtons { } }
+            // The title row has room for the main button only (420 px):
+            // the others go on a row of their own.
+            PageTitle { title: "Create image"; narrow: true; CreateStart { } }
+            if !CreateState.busy && CreateState.made != "": PageActions { CreateMore { } }
             // A job under way or its result first.
             if CreateState.busy || CreateState.phase != PagePhase.idle: JobPanel { }
             SourcePanel { }

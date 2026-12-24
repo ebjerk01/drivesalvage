@@ -152,6 +152,13 @@ export component PageTitle {
     }
 }
 
+/// A second row of a page header's buttons, for the narrow layout when the
+/// title row has room for the main button only.
+export component PageActions inherits HorizontalLayout {
+    alignment: end;
+    spacing: Theme.s2;
+}
+
 /// A one-line search box: the label is for assistive technology only, the
 /// placeholder says what it searches. Escape clears it.
 export component SearchField {

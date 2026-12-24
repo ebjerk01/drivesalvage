@@ -4,8 +4,8 @@
 // decoded (photos, video, audio, documents, archives) and saved with a
 // preview; PhotoRec can carve the free space too. The image is only read;
 // results go to a new folder. Narrow: one scrolling column.
-// Provenance: original design and code; the feature set follows the GTK
-// app's Salvage page.
+// Provenance: original design and code; the feature set is that of the
+// 1.0.0-rc2 desktop app's Salvage page.
 
 import { Theme, Tone } from "../theme.slint";
 import { PagePhase } from "../pagestate.slint";
@@ -151,7 +151,7 @@ component FilesPanel inherits Panel {
         select(i) => { SalvageState.select-row(i); }
         activate(i) => { SalvageState.open-preview(); }
     }
-    // The selected file's preview, inside the app as in the GTK app.
+    // The selected file's preview, shown inside the app.
     if SalvageState.has-preview && SalvageState.preview.width > 0: HorizontalLayout {
         spacing: Theme.s3;
         alignment: start;

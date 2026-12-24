@@ -144,7 +144,10 @@ path, and shows the SCSI health verdict. Tested with `scsi_debug`
   three paths; the disk deleted and rescanned mid-run and found again.
 - Read-only on a real JMicron JM20337 USB bridge with a SATA SSD: INQUIRY,
   VPD, READ CAPACITY and ATA IDENTIFY matched `sg_inq`, `sg_vpd`,
-  `sg_readcap` and `smartctl -d sat -i`. That bridge takes no LOG SENSE.
+  `sg_readcap` and `smartctl -d sat -i`. That bridge takes no LOG SENSE
+  (`logs --type scsi` reports it per step). The disk campaign on the same
+  bridge (imaging, a USB disconnect with `--wait-reconnect`, file systems,
+  RAID, LVM, ZFS): [HWTEST.md](HWTEST.md#usb-sata-bridge-and-ssd-december-2026).
 
 Not yet run on a native SCSI or SAS disk; see [HWTEST.md](HWTEST.md#scsi-disks-and-tapes).
 
@@ -224,6 +227,13 @@ start and end positions.
 
 LTFS cartridges are two partitions; `tape read` reads the partition the
 tape is in (LOCATE between partitions is not on the allow-list).
+
+When the files are tar, cpio, LTFS or Microsoft Tape Format (NTBackup,
+Backup Exec), the summary points to `drivesalvage unpack`, which reads the
+folder with its bad blocks as holes. For MTF it lists and extracts every
+backup set on the tape; a backup spanning several tapes is read with
+`--next` for each further tape's folder
+([UNPACK.md](UNPACK.md#microsoft-tape-format-ntbackup-backup-exec)).
 
 ## Tests
 

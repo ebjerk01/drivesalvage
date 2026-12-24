@@ -189,9 +189,20 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y, m, d)
 }
 
+/// Whether the alternate volume header place (1024 bytes before the end of
+/// the image) holds a valid HFS or HFS+ header.
+fn alternate_signature<R: Read + Seek>(img: &mut DiscImage<R>) -> bool {
+    let size = img.size();
+    size >= 3 * 1024
+        && img
+            .read_meta(size - 1024, 512)
+            .is_ok_and(|b| volume::signature(&b))
+}
+
 /// Read the HFS side. `None` when there is no sign of HFS: only the Driver
 /// Descriptor Record (byte 0) and the volume header position (byte 1024) are
-/// looked at, plus the end of the image when both of those are unreadable.
+/// looked at, plus the alternate header at the end of the image when one of
+/// those is unreadable or holds no header.
 pub fn read<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<HfsVolume> {
     let mut issues = Vec::new();
     let mut info = HfsInfo::default();
@@ -228,9 +239,11 @@ pub fn read<R: Read + Seek>(img: &mut DiscImage<R>) -> Option<HfsVolume> {
     if region.is_none() {
         if b1.as_ref().is_ok_and(|b| volume::signature(b)) {
             region = Some((0, Some(img.size())));
-        } else if volume::is_bad(&b0) || volume::is_bad(&b1) {
-            // Both signature places unreadable: an HFS volume whose alternate
-            // header (at the end) survives is still found.
+        } else if volume::is_bad(&b0) || volume::is_bad(&b1) || alternate_signature(img) {
+            // A signature place unreadable, or the primary header overwritten
+            // (readable, but no signature) while the alternate header at the
+            // end holds one: an HFS volume whose alternate header survives is
+            // still found.
             let mut tmp = Vec::new();
             pre = volume::open(img, 0, Some(img.size()), &mut tmp);
             pre.as_ref()?;
