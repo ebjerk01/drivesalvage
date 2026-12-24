@@ -105,6 +105,19 @@ To check the download first, put `SHA256SUMS` from the release next to it and ru
 `drivesalvage_1.0.0~rc3-1_amd64.deb`; compare its hash by eye with the output of
 `sha256sum drivesalvage_1.0.0.rc3-1_amd64.deb`.
 
+Releases after rc3 are built by GitHub Actions from the release tag
+([release.yml](.github/workflows/release.yml)) and carry a signed build
+provenance attestation. With the [GitHub CLI](https://cli.github.com/), check
+that the package was built there, from that tag (the release notes give the
+exact command; `VERSION` is e.g. `1.0.0-rc4`):
+
+```sh
+sha256sum -c SHA256SUMS
+gh attestation verify drivesalvage_*.deb --repo ebjerk01/drivesalvage \
+  --signer-workflow ebjerk01/drivesalvage/.github/workflows/release.yml \
+  --source-ref refs/tags/vVERSION --deny-self-hosted-runners
+```
+
 It installs the command-line tool `drivesalvage`, the desktop app `drivesalvage-gui`
 with its desktop entry, a small drive-state helper started through polkit, man pages
 (`man drivesalvage`, `man drivesalvage-gui`), shell completions, udev rules that give the desktop user access to optical drives (never
@@ -126,10 +139,13 @@ scripts/release.sh                      # dist/drivesalvage_*.deb and SHA256SUMS
 scripts/release-container-test.sh dist/drivesalvage_*.deb   # podman install test
 ```
 
-Official packages are built with `scripts/release-in-container.sh` (podman;
-it runs `scripts/release.sh` in a pinned Debian 13 image, so the package needs
-only glibc 2.41 and installs on Debian 13 and Ubuntu 26.04). Test them on both:
+Official packages are built by the release workflow on GitHub, which runs
+`scripts/release-in-container.sh` (podman or docker; it runs
+`scripts/release.sh` in a pinned Debian 13 image, so the package needs only
+glibc 2.41 and installs on Debian 13 and Ubuntu 26.04). The same script builds
+them locally; test them on both:
 `scripts/release-container-test.sh DEB docker.io/library/debian:trixie`.
+How a release is cut: [CONTRIBUTING.md](CONTRIBUTING.md#releases).
 
 ## Why
 

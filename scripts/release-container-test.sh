@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Install a drivesalvage .deb into a throwaway Ubuntu/Debian container (podman),
+# Install a drivesalvage .deb into a throwaway Ubuntu/Debian container (podman
+# or docker: CONTAINER_ENGINE, default podman if installed, else docker),
 # check it (the CLI, the desktop app drivesalvage-gui on a virtual X display
 # and its headless screenshot harness, the helper, the desktop integration),
 # then purge it and check that nothing is left. Never installs on the host.
@@ -11,8 +12,13 @@ set -euo pipefail
 deb=$(realpath "${1:?usage: release-container-test.sh <deb> [image]}")
 image=${2:-docker.io/library/ubuntu:26.04}
 name=$(basename "$deb")
+engine=${CONTAINER_ENGINE:-}
+if [[ -z $engine ]]; then
+  if command -v podman >/dev/null; then engine=podman; else engine=docker; fi
+fi
+command -v "$engine" >/dev/null || { echo "release-container-test.sh: needs podman or docker" >&2; exit 1; }
 
-podman run --rm -i -v "$(dirname "$deb"):/dist:ro" "$image" bash -s -- "$name" <<'EOF'
+"$engine" run --rm -i -v "$(dirname "$deb"):/dist:ro" "$image" bash -s -- "$name" <<'EOF'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 name=$1
@@ -122,4 +128,4 @@ done
 (( left == 0 )) || exit 1
 echo "purge: none of the package's $(wc -l < /tmp/files) paths left behind"
 EOF
-echo "release-container-test: passed ($image)"
+echo "release-container-test: passed ($image, $engine)"

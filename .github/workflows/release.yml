@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Build a release on GitHub's runners: the CI gate (ci.yml), then the .deb and
+# SHA256SUMS from scripts/release-in-container.sh (scripts/release.sh in the
+# pinned Debian 13 image of scripts/release-container/Containerfile, the same
+# path as a local release), an install test of the package in clean Debian 13
+# and Ubuntu 26.04 containers, and a signed build provenance attestation.
+#
+# - A pushed tag vX.Y.Z[-rcN] (matching the version in Cargo.toml, with a
+#   CHANGELOG.md section) ends in a DRAFT GitHub release with the package,
+#   SHA256SUMS and the CHANGELOG section as notes; a tag with "-" (rc) makes
+#   a draft pre-release. The maintainer checks the draft and publishes it.
+# - Run by hand (workflow_dispatch) it is a dry run: the package and
+#   SHA256SUMS become workflow artifacts and no release is made. Attesting
+#   a dry run is opt-in (input "attest"), since attestations stay recorded.
+#
+# docs: CONTRIBUTING.md "Releases". Actions are pinned to full commit SHAs
+# (the version in the comment).
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      attest:
+        description: Also attest the dry-run build (an attestation is permanent)
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # fmt, clippy -D warnings, tests, blob guard, licences, REUSE; MSRV.
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write      # Sigstore certificate for the attestation
+      attestations: write  # store the attestation
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    env:
+      # Docker is on every GitHub-hosted runner; podman not on all of them.
+      CONTAINER_ENGINE: docker
+      DIST_DIR: dist
+      # No actions/cache here: a release is built from scratch, never from a
+      # cache a branch run could have written.
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Version, tag and release notes
+        id: meta
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ $EVENT == push ]]; then
+            # The tag must be v + the version in Cargo.toml, with a CHANGELOG
+            # section: fail here, before the long build.
+            scripts/release-notes.sh --tag "$TAG" --check
+          else
+            scripts/release-notes.sh --fallback-unreleased --check
+          fi
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\(.*\)"$/\1/p}' Cargo.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build the package in the Debian 13 image
+        # Embeds the checked-out commit (DRIVESALVAGE_GIT_COMMIT) and its date
+        # (SOURCE_DATE_EPOCH), runs the package checks, writes SHA256SUMS.
+        run: scripts/release-in-container.sh
+
+      - name: Install test (Debian 13)
+        run: scripts/release-container-test.sh dist/drivesalvage_*.deb docker.io/library/debian:trixie
+
+      - name: Install test (Ubuntu 26.04)
+        run: scripts/release-container-test.sh dist/drivesalvage_*.deb docker.io/library/ubuntu:26.04
+
+      - name: Release notes and summary
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p notes
+          deb=$(cd dist && ls drivesalvage_*.deb)
+          if [[ $EVENT == push ]]; then
+            scripts/release-notes.sh --tag "$TAG" --deb "$deb" > notes/release-notes.md
+          else
+            scripts/release-notes.sh --fallback-unreleased --deb "$deb" > notes/release-notes.md
+          fi
+          (cd dist && sha256sum -c SHA256SUMS)
+          {
+            echo "### drivesalvage $VERSION"
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest build provenance
+        if: github.event_name == 'push' || inputs.attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/drivesalvage_*.deb
+            dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: |
+            dist/drivesalvage_*.deb
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: notes/release-notes.md
+          if-no-files-found: error
+
+  release:
+    # Only for a pushed tag, never for a dry run.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write  # create the draft release and upload its assets
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          pre=()
+          if [[ $VERSION == *-* ]]; then pre=(--prerelease); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --draft "${pre[@]}" --title "drivesalvage $VERSION" \
+            --notes-file notes/release-notes.md \
+            dist/drivesalvage_*.deb dist/SHA256SUMS
+          echo "Draft release for $TAG created: check it, then publish it on GitHub." >> "$GITHUB_STEP_SUMMARY"

@@ -84,7 +84,11 @@ sudo apt install ./drivesalvage_1.0.0.rc3-1_amd64.deb
 ```
 
 `SHA256SUMS` on the release page holds the package's checksum (rc3 lists the file
-name with `~rc3` in place of `.rc3`).
+name with `~rc3` in place of `.rc3`). Releases after rc3 are built by GitHub
+Actions and come with a signed build provenance attestation: the release
+notes give the `gh attestation verify` command that checks the package was
+built by the project's release workflow from that release's tag (see the
+README, Installing).
 
 To remove it again:
 
@@ -187,8 +191,9 @@ for its checks `lintian`, `desktop-file-utils` and `appstream`.
 `scripts/release-container-test.sh dist/drivesalvage_*.deb` installs the
 package into a throwaway podman container, checks it and removes it again.
 A `.deb` built on a newer system needs that system's glibc; the published
-packages are built with `scripts/release-in-container.sh`, which runs
-`scripts/release.sh` in a pinned Debian 13 image (see CONTRIBUTING.md).
+packages are built by GitHub Actions with `scripts/release-in-container.sh`,
+which runs `scripts/release.sh` in a pinned Debian 13 image (podman or
+docker; see CONTRIBUTING.md).
 
 ## 3. Your first backup of a CD or DVD
 

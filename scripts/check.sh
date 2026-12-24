@@ -84,4 +84,11 @@ if command -v reuse >/dev/null 2>&1; then
 else
   echo "check.sh: reuse not installed (pipx install reuse); REUSE check skipped"
 fi
+# The GitHub workflows (ci.yml, release.yml), with shellcheck on their run
+# steps when installed.
+if command -v actionlint >/dev/null 2>&1; then
+  actionlint .github/workflows/*.yml
+else
+  echo "check.sh: actionlint not installed (https://github.com/rhysd/actionlint); workflow lint skipped"
+fi
 echo "check.sh: all green"

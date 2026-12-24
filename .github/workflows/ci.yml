@@ -3,18 +3,25 @@ name: ci
 on:
   push:
   pull_request:
+  # The release workflow (release.yml) runs this gate before it builds.
+  workflow_call:
 permissions:
   contents: read
+# github.workflow is the caller's name when release.yml calls this file, so
+# that run and the push run of the same tag do not cancel each other.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
+# Actions are pinned to full commit SHAs (the tag or branch in the comment).
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - name: System packages
         run: |
           sudo apt-get update
@@ -25,10 +32,10 @@ jobs:
           # with the fallback fonts: both legs need their fonts installed.
           sudo apt-get install -y --no-install-recommends \
             fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-noto-core
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: cargo-deny and reuse
         run: |
           cargo install --locked cargo-deny
@@ -44,16 +51,18 @@ jobs:
     # needs 1.96): checked on its own with that toolchain.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - name: System packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libfontconfig-dev
-      - uses: dtolnay/rust-toolchain@1.93
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@b957b0ce2af4e5d12bd1b5f9c4201ec3b8b9da96 # 1.93 branch
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --locked --workspace --all-targets --exclude drivesalvage-gui
-      - uses: dtolnay/rust-toolchain@1.96
+      - uses: dtolnay/rust-toolchain@43b13e76e3d4fded9a5cfc740dff602b4c0f0361 # 1.96 branch
       - run: cargo +1.96 check --locked -p drivesalvage-gui --all-targets
 
   advisories:
@@ -61,7 +70,9 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v6
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check advisories bans sources

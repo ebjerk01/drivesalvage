@@ -38,9 +38,51 @@ drives (vhba, scsi_debug).
 
 ## Releases
 
+Releases are built by GitHub Actions
+([.github/workflows/release.yml](.github/workflows/release.yml)), not on a
+maintainer's machine. To cut one:
+
+1. Set the version in `Cargo.toml` (`workspace.package.version`, e.g.
+   `1.0.0-rc4`) and rename the CHANGELOG's `[Unreleased]` section to
+   `## [1.0.0-rc4] - DATE` (a new empty `[Unreleased]` above it). Merge that
+   to `main`. `scripts/release-notes.sh --tag v1.0.0-rc4 --check` checks both.
+2. Optional dry run: in the repository's Actions tab, run **release** on
+   `main` (*Run workflow*). It builds and tests everything below and leaves
+   the package and `SHA256SUMS` as workflow artifacts; it makes no release
+   (tick *attest* to try the attestation step too).
+3. Tag the commit and push the tag: `git tag -s v1.0.0-rc4 && git push origin
+   v1.0.0-rc4` (a plain `git tag` works too).
+4. The workflow runs the CI gate (`ci.yml`: `scripts/check.sh` and the MSRV
+   checks), checks that the tag is `v` plus the Cargo version and that the
+   CHANGELOG has its section, builds the package with
+   `scripts/release-in-container.sh` (below) in Docker, installs it in clean
+   Debian 13 and Ubuntu 26.04 containers
+   (`scripts/release-container-test.sh`), records a signed build provenance
+   attestation for the `.deb` and `SHA256SUMS` (`actions/attest`, Sigstore),
+   and creates a **draft** release (a pre-release when the version has a
+   `-`, like `-rc4`) with both files and the CHANGELOG section plus the
+   verification commands as notes.
+5. Check the draft on the Releases page: download the `.deb`, run
+   `sha256sum -c SHA256SUMS` and `gh attestation verify` (see the README,
+   Installing), read the notes, then **Publish release**. Nothing is public
+   before that.
+
+A failed run publishes nothing: fix the cause on `main`, delete the tag
+(`git push origin :refs/tags/v1.0.0-rc4`, `git tag -d v1.0.0-rc4`) and any
+draft it made, and tag again. The release job's token can write releases
+(`contents: write`); only the build job may sign attestations (`id-token`,
+`attestations: write`); the CI gate only reads. Third-party actions are
+pinned to full commit SHAs with their version in a comment: update them
+deliberately.
+
+### Building a release locally (fallback)
+
+If GitHub Actions is unavailable, a maintainer can build the same package
+locally; it then has no attestation, so say so in the release notes.
 `scripts/release-in-container.sh` builds the release: it runs
 `scripts/release.sh` (binaries, man pages, the .deb, its checks and
-SHA256SUMS) inside a Debian 13 container with podman, so the binaries link
+SHA256SUMS) inside a Debian 13 container with podman (or docker: `CONTAINER_ENGINE`;
+the workflow uses docker), so the binaries link
 only Debian 13's glibc (2.41) and the package installs on Debian 13 and on
 Ubuntu 26.04. A build on a newer host links newer glibc symbol versions and
 the package would need that glibc. The image

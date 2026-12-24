@@ -48,6 +48,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Releases are built by GitHub Actions**, no longer on a maintainer's
+  machine (`.github/workflows/release.yml`). A pushed `v*` tag runs the CI
+  gate, checks the tag against the Cargo version and the CHANGELOG, builds
+  the package with `scripts/release-in-container.sh` in the pinned Debian 13
+  image, install-tests it on Debian 13 and Ubuntu 26.04, records a signed
+  build provenance attestation for the `.deb` and `SHA256SUMS`, and creates
+  a draft (pre-)release with the CHANGELOG section as notes for the
+  maintainer to publish. Run by hand it is a dry run that makes no release.
+  Check a download with `sha256sum -c SHA256SUMS` and
+  `gh attestation verify` (README, Installing). New
+  `scripts/release-notes.sh`; `scripts/release-in-container.sh` and
+  `scripts/release-container-test.sh` also run with docker
+  (`CONTAINER_ENGINE`). The CI workflow's actions are pinned to commit SHAs.
 - `scripts/check.sh` (the CI gate) ends its test step with a count of the
   tests that passed without checking everything because an oracle tool, a
   fixture or a live virtual drive was missing, and lists them
