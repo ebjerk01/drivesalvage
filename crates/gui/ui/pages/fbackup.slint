@@ -50,7 +50,7 @@ component TopButtons {
         }
         if root.part != 2 && FbackupState.busy: Button {
             text: FbackupState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: "Ctrl+.";
             enabled: FbackupState.phase == PagePhase.working;
             hint: "Stop cleanly; a stopped backup writes no snapshot and reuses what it stored next time";
@@ -100,7 +100,7 @@ component JobPanel inherits Panel {
         }
         Button {
             text: "Delete job…";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             compact: true;
             enabled: FbackupState.can-delete;
             hint: FbackupState.can-delete ? "Delete the job and its schedule (asks first); the repository and its snapshots are kept" : FbackupState.delete-hint;

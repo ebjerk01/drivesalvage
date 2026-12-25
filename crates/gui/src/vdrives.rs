@@ -268,20 +268,27 @@ impl Vdrives {
         )
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
+    /// The page's state: the service's status that cannot be read (the
+    /// module or the access missing) or a drive with an error is Blocked;
+    /// a failed action is Failed; the service running is Ready (drives can
+    /// be added); stopped, it needs starting.
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         if self.busy.is_some() {
-            ("WORKING", Tone::Accent)
-        } else if self.message.as_ref().is_some_and(|m| m.1 == Tone::Bad)
-            || self.status_error.is_some()
-        {
-            ("ERROR", Tone::Bad)
+            Status::Working
+        } else if self.status_error.is_some() {
+            Status::Blocked
+        } else if self.message.as_ref().is_some_and(|m| m.1 == Tone::Bad) {
+            Status::Failed
         } else if self.status.drives.iter().any(|d| d.error.is_some()) {
-            ("PROBLEM", Tone::Warn)
-        } else if self.status.daemon {
-            ("RUNNING", Tone::Good)
+            Status::Blocked
         } else {
-            ("STOPPED", Tone::Unknown)
+            Status::idle(false, self.status.daemon)
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 
     /// One drive's row: title, subtitle, meta, tone, badge.
@@ -449,13 +456,13 @@ mod tests {
                 active: false,
             },
         );
-        assert_eq!(v.word().0, "PROBLEM");
+        assert_eq!(v.word().0, "BLOCKED");
         assert!(v.headline().0.contains("1 of 2"));
         assert_eq!(v.drive_row(0).unwrap().4, "READY");
         assert_eq!(v.drive_row(1).unwrap().4, "ERROR");
         assert_eq!(v.tray(), Some(VdAction::Eject(0)));
         v.done(Err("no permission".into()));
-        assert_eq!(v.word().0, "ERROR");
+        assert_eq!(v.word().0, "FAILED");
         v.drive = 1;
         assert!(v.tray().is_none(), "a drive that is not running");
         assert_eq!(v.remove_drive(), Some(VdAction::Unmount(1)));

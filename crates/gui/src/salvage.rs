@@ -219,16 +219,21 @@ impl Salvage {
         }
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         match self.phase {
-            Phase::Idle => ("READY", Tone::Neutral),
-            Phase::Working => ("SALVAGING", Tone::Accent),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("DONE", Tone::Good),
-            Phase::Problems => ("DAMAGE", Tone::Warn),
-            Phase::Stopped => ("STOPPED", Tone::Unknown),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle => Status::idle(false, self.blocker().is_none()),
+            Phase::Working => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Problems => Status::Damaged,
+            Phase::Stopped => Status::Stopped,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 
     pub fn photorec_text(&self) -> String {

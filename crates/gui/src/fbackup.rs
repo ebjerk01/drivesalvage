@@ -1157,25 +1157,23 @@ impl Fbackup {
         }
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
+    /// The page's state; a retention dry run that ended is a Preview.
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         match self.phase {
-            Phase::Idle => ("READY", Tone::Neutral),
-            Phase::Working => (
-                match self.op {
-                    Some(Op::Run) => "BACKING UP",
-                    Some(Op::Restore) => "RESTORING",
-                    Some(Op::Check) => "CHECKING",
-                    Some(Op::DryRun) => "DRY RUN",
-                    _ => "PRUNING",
-                },
-                Tone::Accent,
-            ),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("DONE", Tone::Good),
-            Phase::Problems => ("PROBLEMS", Tone::Warn),
-            Phase::Stopped => ("STOPPED", Tone::Unknown),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle => Status::idle(false, self.blocker(Op::Run).is_none()),
+            Phase::Working => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done | Phase::Problems if self.op == Some(Op::DryRun) => Status::Preview,
+            Phase::Done => Status::Complete,
+            Phase::Problems => Status::Damaged,
+            Phase::Stopped => Status::Stopped,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 
     /// What the job panel's title notes: the job of the running work.
@@ -1281,7 +1279,7 @@ mod tests {
         assert!(f.start(Op::Run).is_none(), "one job at a time");
         f.event(JobEvent::Fraction(Some(0.5), "3 files".into()));
         assert_eq!(f.headline().0, "3 files");
-        assert_eq!(f.word().0, "RESTORING");
+        assert_eq!(f.word().0, "WORKING");
         let reload = f.finish(Ok(Outcome::Restored(Restored {
             target: "/new".into(),
             files: 10,

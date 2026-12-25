@@ -482,15 +482,20 @@ impl Create {
         }
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         match self.phase {
-            Phase::Idle => ("READY", Tone::Neutral),
-            Phase::Working => ("WRITING", Tone::Accent),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("DONE", Tone::Good),
-            Phase::Stopped => ("STOPPED", Tone::Warn),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle => Status::idle(false, self.blocker().is_none()),
+            Phase::Working => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Stopped => Status::Stopped,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 
     /// The preview text and its tone.
@@ -589,7 +594,7 @@ mod tests {
                 text: String::new(),
             }),
         );
-        assert_eq!(c.word().0, "DONE");
+        assert_eq!(c.word().0, "COMPLETE");
         assert_eq!(c.made, Some(PathBuf::from("/home/user/Photos.iso")));
         assert!(c.blocker().unwrap().contains("exists already"));
         assert!(c.start("t").is_none());

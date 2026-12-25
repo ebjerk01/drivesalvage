@@ -10,6 +10,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `acronis info/verify/export`, `disk` and `unpack`: Acronis True Image
+  backups read without Acronis software. `.tibx` disk and partition images
+  (True Image 2020 and later): every version (full, incremental inside the
+  file, differential in `NAME-000N.tibx`), split files, Zstandard chunks,
+  AES-128/192/256 opened with **the user's own password** (tried once);
+  `disk parts/files/extract/info` read a chosen version's disk or partition
+  (`--backup-version`, `--backup-disk`, `--backup-part`), `acronis export`
+  writes it as a raw image plus mapfile, `acronis verify` checks every page
+  CRC-32C and chunk SHA-1. `.tib` file backups (2015 and later, full and
+  incremental, not encrypted) list and extract with `unpack`, every block
+  MD5-checked. Damaged or missing chunks, blocks, files and header copies
+  are reported, never filled with invented data; hostile inputs are fuzzed.
+  Clean-room from prose notes and our own sample backups, verified file by
+  file against known data at every version
+  ([docs/ACRONIS.md](docs/ACRONIS.md)). New crate `drivesalvage-acronis`;
+  `appcore::acronis` for the app.
+- `unlock` and `disk --unlock`: LUKS1/LUKS2, BitLocker (Windows 7 and later,
+  To Go) and VeraCrypt/TrueCrypt volumes in a rescued image open read-only
+  with **the user's own key**: passphrase, key file, BitLocker recovery
+  password, user password, `.BEK` startup key or recovery key text file,
+  VeraCrypt PIM, hidden volumes, cascades. `unlock info` shows the format,
+  key slots or protectors and the state of every header copy without a
+  key; `unlock test` tries the key once; `disk files/extract` read the
+  decrypted view; `unlock export` writes a decrypted image with a mapfile.
+  Damaged header copies fall back to the others; unreadable ciphertext stays
+  unreadable (files touching it are damaged, never intact). Keys never on
+  the command line, never logged, zeroed after use; no guessing, brute
+  force or key recovery ([docs/ENCRYPTED.md](docs/ENCRYPTED.md)). New crate
+  `drivesalvage-unlock` (pure Rust, RustCrypto); `appcore::encrypted` for
+  the app.
+- Desktop app: Burn shows what a write destroys as a red row with the
+  device and size in bold, a live ✓/✗ under the identity field, and a
+  write button that names the device and size (enabled only on a match).
+  When writing is off, a "Writing is turned off" banner opens that
+  setting. Nothing about what is allowed changed.
+- Desktop app: a drive that stops answering is a persistent banner in the
+  job's status panel with **Stop waiting** (a strip with "Show the job" on
+  other pages), no longer a toast.
+- Desktop app: `tests/layout.rs` `panels_fit_and_headers_hold_still`
+  fails if any panel runs past the window or a page's header changes
+  height between its states, at 1280x800 and 420x800 in every font.
+
 - `unpack`: Microsoft Tape Format (NTBackup, Backup Exec) tapes and `.bkf`
   files: every backup set and medium listed, files and alternate data
   streams extracted with their times, damaged byte ranges per file, resync
@@ -61,6 +103,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/release-notes.sh`; `scripts/release-in-container.sh` and
   `scripts/release-container-test.sh` also run with docker
   (`CONTAINER_ENGINE`). The CI workflow's actions are pinned to commit SHAs.
+- Desktop app: one status vocabulary on every page, decided in Rust
+  (`src/status.rs`): NEEDS INPUT, BLOCKED, READY (only when the primary
+  action is enabled), WORKING, STOPPING, COMPLETE, DAMAGED, STOPPED,
+  FAILED, PREVIEW (dry runs). Result lines take the outcome's colour; the
+  Work log, Images and Disk rescue agree on damaged jobs (job end records
+  now carry `"damaged": true`).
+- Desktop app: the accent is blue (dark #5aa2f8, light #1f5fc0) instead
+  of amber, so it no longer looks like the warning colour; a selected
+  option is a tint fill, distinct from the focus ring.
+- Desktop app: red is only for buttons that destroy data. Stop, Cancel,
+  "Delete job…", "Delete preset…" and similar are neutral outlined
+  buttons, and their questions use an outlined confirm button.
+- Desktop app: toasts are only for confirmations and sit over the sidebar
+  foot or in the narrow top bar, never over a control; a backup's result
+  stays in its Result panel only.
+- Desktop app: sector map legends wrap; page subtitles always take two
+  lines so headers do not jump between states.
+
 - `scripts/check.sh` (the CI gate) ends its test step with a count of the
   tests that passed without checking everything because an oracle tool, a
   fixture or a live virtual drive was missing, and lists them
@@ -84,6 +144,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   HANDBOOK have a note on upgrading from rc1 or rc2.
 
 ### Fixed
+
+- Desktop app: the stall message said "Ctrl-C (Stop)"; the app's stop key
+  is Ctrl+. and the message now names the job's Stop and Stop waiting.
+- Desktop app: the Disc backup sector map could stay empty after a job
+  when its size had not changed since start (it now asks for its size
+  once the app is ready).
 
 - Docs no longer say that nothing has been burned on a real drive:
   docs/BURN.md, docs/SAFETY.md and the handbook now describe the two-session

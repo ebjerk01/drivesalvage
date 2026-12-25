@@ -24,6 +24,10 @@ drivesalvage-image = { path = "../image" }
 drivesalvage-notify = { path = "../notify" }
 drivesalvage-salvage = { path = "../salvage" }
 drivesalvage-transport = { path = "../transport" }
+# GPL-3.0-or-later (this workspace): encrypted volumes opened with the user's key (encrypted).
+drivesalvage-unlock = { path = "../unlock" }
+# GPL-3.0-or-later (this workspace): Acronis True Image backups.
+drivesalvage-acronis = { path = "../acronis" }
 # GPL-3.0-or-later (this workspace): damaged archives and MTF (archives).
 drivesalvage-unpack = { path = "../unpack" }
 serde = { version = "1", features = ["derive"] }

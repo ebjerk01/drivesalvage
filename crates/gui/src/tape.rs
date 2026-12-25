@@ -649,23 +649,31 @@ impl Tape {
             .unwrap_or_default()
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
+    /// The page's state. The camera's absence, a missing FireWire card or
+    /// no access block the page while nothing else (recover, convert) can
+    /// run either.
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         match self.phase {
-            Phase::Idle => ("READY", Tone::Neutral),
-            Phase::Working => (
-                match self.job {
-                    Some(Job::Recover) => "RECOVERING",
-                    Some(Job::Convert) => "CONVERTING",
-                    _ => "CAPTURING",
-                },
-                Tone::Accent,
-            ),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("DONE", Tone::Good),
-            Phase::Problems => ("DAMAGE", Tone::Warn),
-            Phase::Stopped => ("STOPPED", Tone::Unknown),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle => {
+                let others = self.recover_blocker().is_none() || self.convert_blocker().is_none();
+                let refused = matches!(&self.camera, Some(c) if !matches!(c, Camera::Found(_)));
+                Status::idle(
+                    refused && !others,
+                    self.capture_blocker().is_none() || others,
+                )
+            }
+            Phase::Working => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Problems => Status::Damaged,
+            Phase::Stopped => Status::Stopped,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 
     /// The recover row's text.
@@ -822,7 +830,7 @@ mod tests {
         assert!(t.recover_blocker().is_none());
         let (dir, passes) = t.start_recover().unwrap();
         assert_eq!((dir, passes), (tmp().join("holiday"), 3));
-        assert_eq!(t.word().0, "RECOVERING");
+        assert_eq!(t.word().0, "WORKING");
         t.finish(Err("camera gone".into()));
         assert_eq!(t.word().0, "FAILED");
         assert!(t.start_convert().is_some());

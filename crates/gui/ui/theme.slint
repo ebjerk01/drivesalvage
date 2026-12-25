@@ -24,12 +24,14 @@ export global Theme {
     in-out property <color> text: #e7e9ec;
     in-out property <color> text-dim: #9aa4af;
     in-out property <color> text-faint: #8a94a0;
-    // The one accent: drivesalvage amber (the sector map's amber since 1.0.0-rc1).
-    in-out property <color> accent: #eda81a;
-    in-out property <color> accent-hover: #f5bb45;
-    in-out property <color> accent-pressed: #c98c0f;
-    in-out property <color> on-accent: #17120a;
-    in-out property <color> accent-tint: #2b2414;
+    // The one accent: a blue well away from the warning orange, so "at
+    // work" or "selected" never reads as "something is wrong" (until
+    // 1.0.0-rc3 an amber next to the orange warn).
+    in-out property <color> accent: #5aa2f8;
+    in-out property <color> accent-hover: #7ab5fa;
+    in-out property <color> accent-pressed: #3b88e6;
+    in-out property <color> on-accent: #0a1626;
+    in-out property <color> accent-tint: #14243a;
     // Semantic colours (text, lights and badges).
     in-out property <color> good: #45c27a;
     in-out property <color> warn: #ff9a52;
@@ -50,7 +52,7 @@ export global Theme {
     in-out property <color> map-bad: #ff4d4a;
     in-out property <color> map-gap: #6f62a8;
     // Focus ring and overlays.
-    in-out property <color> focus: #eda81a;
+    in-out property <color> focus: #5aa2f8;
     in-out property <color> scrim: #000000b0;
 
     // Spacing scale.

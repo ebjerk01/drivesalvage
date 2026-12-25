@@ -140,7 +140,7 @@ fn scsi_debug_tape_read_through_the_page() {
     for l in s.get_tape_log().iter() {
         eprintln!("  {} {}", l.time, l.text);
     }
-    assert_eq!(s.get_tape_word(), "GOOD", "{}", s.get_tape_headline());
+    assert_eq!(s.get_tape_word(), "COMPLETE", "{}", s.get_tape_headline());
     let files = s.get_tape_files();
     assert_eq!(files.row_count(), sizes.len());
     let folder = std::fs::read_dir(&out)

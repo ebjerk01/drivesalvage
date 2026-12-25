@@ -27,6 +27,7 @@ pub mod pages;
 pub mod runner;
 pub mod settings;
 pub mod shots;
+pub mod status;
 pub mod theme;
 pub mod tree;
 pub mod worklog;

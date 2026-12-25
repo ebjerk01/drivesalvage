@@ -144,7 +144,7 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
                 &format!("Remove virtual drive {n}?"),
                 "The drive leaves the system; a program reading from it gets an error. The image is not touched.",
                 "Remove",
-                true,
+                crate::app::Ask::Careful,
             );
         }
     }));

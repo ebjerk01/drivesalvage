@@ -120,7 +120,11 @@ pub fn install(app: &Rc<App>, ui: &AppWindow) {
     });
     s.on_write(with(app, ask_write));
     s.on_stop(with(app, ask_stop));
-    s.on_open_settings(with(app, |app| kit_b::go(app, "settings")));
+    // Straight to the Opt-in tab, where Writing is.
+    s.on_open_settings(with(app, |app| {
+        kit_b::go(app, "settings");
+        app.with_ui(|ui| ui.global::<crate::ui::SettingsState>().set_tab(3));
+    }));
     render(app);
 }
 
@@ -375,7 +379,19 @@ pub fn render(app: &App) {
     let wb = st.write_blocker();
     s.set_can_write(wb.is_none());
     s.set_write_hint(ss(wb.unwrap_or_default()));
-    s.set_write_label(ss(format!("{}…", st.next_what())));
+    s.set_write_label(ss(st.write_label()));
+    s.set_write_danger(!matches!(
+        st.request(),
+        Some(drivesalvage_appcore::burn::Request::Disc { simulate: true, .. })
+    ));
+    let (dh, dt) = st.danger_row().unwrap_or_default();
+    s.set_danger_head(ss(dh));
+    s.set_danger_text(ss(dt));
+    s.set_typed_match(match st.typed_matches() {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    });
     // The job.
     s.set_phase(match st.phase {
         Phase::Idle => PagePhase::Idle,
@@ -391,7 +407,7 @@ pub fn render(app: &App) {
     s.set_word_tone(tone(wt));
     let (h, ht) = st.headline();
     s.set_headline(ss(h));
-    s.set_headline_tone(tone(ht));
+    s.set_headline_tone(tone(crate::status::line_tone(st.status(), ht)));
     s.set_fraction(if busy {
         st.fraction.map_or(-1.0, |f| f as f32)
     } else {

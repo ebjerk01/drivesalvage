@@ -108,7 +108,7 @@ component MainButtons {
         }
         if ArchivesState.busy: Button {
             text: ArchivesState.tape-phase == PagePhase.stopping || ArchivesState.arch-phase == PagePhase.stopping ? "Stopping…" : "Stop";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: "Ctrl+.";
             enabled: ArchivesState.tape-phase == PagePhase.working || ArchivesState.arch-phase == PagePhase.working || ArchivesState.opening;
             hint: "Stop; what was written so far is kept";

@@ -178,9 +178,14 @@ fn burn_dry_run_from_the_keyboard_and_writing_off() {
     s.invoke_write();
     assert!(!ui.global::<AppState>().get_dialog_shown());
     // Settings is one button away.
-    tab_to(&ui, "Open Settings");
+    tab_to(&ui, "Turn on writing…");
     press(&ui, Key::Return);
     assert_eq!(ui.global::<AppState>().get_page(), "settings");
+    assert_eq!(
+        ui.global::<SettingsState>().get_tab(),
+        3,
+        "straight to Opt-in, where Writing is"
+    );
 }
 
 #[test]
@@ -197,9 +202,12 @@ fn burn_typed_identity_question_and_result() {
         "{}",
         s.get_write_hint()
     );
-    // A wrong identity keeps the gate shut.
+    assert_eq!(s.get_word(), "NEEDS INPUT", "not ready until it matches");
+    assert_eq!(s.get_typed_match(), 0);
+    // A wrong identity keeps the gate shut, and says so as it is typed.
     s.invoke_set_typed("VR9:WRONG".into());
     assert!(!s.get_can_write());
+    assert_eq!(s.get_typed_match(), 2);
     s.invoke_write();
     assert!(!ui.global::<AppState>().get_dialog_shown());
     s.invoke_set_typed("".into());
@@ -211,7 +219,13 @@ fn burn_typed_identity_question_and_result() {
     assert_eq!(s.get_typed().as_str(), id);
     assert!(s.get_can_write(), "{}", s.get_write_hint());
     // Ctrl+Return only runs the dry run again; the write needs its button.
+    assert_eq!(s.get_typed_match(), 1);
+    assert_eq!(s.get_word(), "READY");
     let label = s.get_write_label().to_string();
+    assert!(
+        label.contains("/dev/sr"),
+        "the button names the device: {label}"
+    );
     tab_to(&ui, &label);
     press(&ui, Key::Return);
     let a = ui.global::<AppState>();
@@ -303,7 +317,7 @@ fn ecc_verify_repair_and_protect_from_the_keyboard() {
     ctrl(&ui, Key::Return);
     assert!(s.get_busy());
     wait(&ui, "the verify", ecc_idle);
-    assert_eq!(s.get_word(), "DAMAGE");
+    assert_eq!(s.get_word(), "DAMAGED");
     assert!(s.get_headline().contains("can be repaired"));
     assert!(s.get_log().row_count() >= 2);
     // The action chooser is reachable; Right picks Repair.
@@ -318,7 +332,7 @@ fn ecc_verify_repair_and_protect_from_the_keyboard() {
     );
     ctrl(&ui, Key::Return);
     wait(&ui, "the repair", ecc_idle);
-    assert_eq!(s.get_word(), "GOOD");
+    assert_eq!(s.get_word(), "COMPLETE");
     assert!(s.get_has_folder());
     // Protect over the existing .ecc asks first.
     press(&ui, Key::RightArrow);
@@ -330,7 +344,7 @@ fn ecc_verify_repair_and_protect_from_the_keyboard() {
     assert!(!s.get_busy());
     a.invoke_dialog_confirmed();
     wait(&ui, "the new data", ecc_idle);
-    assert_eq!(s.get_word(), "GOOD");
+    assert_eq!(s.get_word(), "COMPLETE");
     // Project needs a disc.dsr folder.
     pages::ecc::set_action(&app, drivesalvage_gui::ecc::Action::Project);
     assert!(!s.get_can_start());
@@ -421,7 +435,7 @@ fn vdrives_list_add_and_remove_from_the_keyboard() {
     pages::vdrives::set_image(&app, PathBuf::from("/home/user/Images/broken.iso"));
     ctrl(&ui, Key::Return);
     wait(&ui, "the error", |ui| {
-        ui.global::<VdrivesState>().get_word() == "ERROR"
+        ui.global::<VdrivesState>().get_word() == "FAILED"
     });
     assert!(
         s.get_headline().contains("modprobe vhba"),
@@ -463,7 +477,7 @@ fn tape_capture_from_the_keyboard() {
         ui.global::<TapeState>().get_phase() == PagePhase::Problems
     });
     assert_eq!(s.get_row_total(), 4);
-    assert_eq!(s.get_word(), "DAMAGE");
+    assert_eq!(s.get_word(), "DAMAGED");
     assert!(s.get_headline().contains("damaged"), "{}", s.get_headline());
     assert!(s.get_has_project());
     assert!(s.get_events().row_count() > 4);
@@ -475,7 +489,7 @@ fn tape_capture_from_the_keyboard() {
     wait(&ui, "the recovery", |ui| {
         !ui.global::<TapeState>().get_busy()
     });
-    assert_eq!(s.get_word(), "DAMAGE");
+    assert_eq!(s.get_word(), "DAMAGED");
     assert!(
         s.get_recover_text().contains("4 frames"),
         "{}",
@@ -486,7 +500,7 @@ fn tape_capture_from_the_keyboard() {
     wait(&ui, "the MP4 copies", |ui| {
         !ui.global::<TapeState>().get_busy()
     });
-    assert_eq!(s.get_word(), "DONE", "{}", s.get_headline());
+    assert_eq!(s.get_word(), "COMPLETE", "{}", s.get_headline());
 }
 
 #[test]
@@ -844,7 +858,7 @@ fn fbackup_from_the_keyboard() {
         let s = ui.global::<FbackupState>();
         !s.get_busy() && s.get_word() != "READY"
     });
-    assert_eq!(s.get_word(), "PROBLEMS");
+    assert_eq!(s.get_word(), "DAMAGED");
     assert_eq!(s.get_result_total(), 2);
     assert_eq!(s.get_results().row_data(0).unwrap().badge, "NOT READ");
     // The running job cannot be started twice.
@@ -859,7 +873,7 @@ fn fbackup_stop_asks_first() {
     let s = ui.global::<FbackupState>();
     ctrl(&ui, Key::Return);
     assert!(s.get_busy());
-    assert_eq!(s.get_word(), "BACKING UP");
+    assert_eq!(s.get_word(), "WORKING");
     ctrl(&ui, ".");
     let a = ui.global::<AppState>();
     assert!(a.get_dialog_shown());
@@ -890,10 +904,13 @@ fn fbackup_prune_needs_a_dry_run_then_confirm() {
         let s = ui.global::<FbackupState>();
         !s.get_busy() && s.get_decision_total() > 0
     });
+    // Every row (the list shows as many as fit).
+    s.invoke_decisions_window(0, 50);
     let removes = (0..s.get_decisions().row_count())
         .filter(|&i| s.get_decisions().row_data(i).unwrap().badge == "REMOVE")
         .count();
     assert!(removes > 0);
+    assert_eq!(s.get_word(), "PREVIEW", "a dry run is never done");
     assert!(s.get_can_prune());
     // A changed rule needs a new dry run.
     s.invoke_set_keep(1, 6);
@@ -914,7 +931,7 @@ fn fbackup_prune_needs_a_dry_run_then_confirm() {
         let s = ui.global::<FbackupState>();
         !s.get_busy() && s.get_headline().contains("removed")
     });
-    assert_eq!(s.get_word(), "DONE");
+    assert_eq!(s.get_word(), "COMPLETE");
     assert!(!s.get_can_prune(), "the next prune needs a new dry run");
 }
 
@@ -946,7 +963,7 @@ fn fbackup_restore_refuses_a_folder_with_files() {
     wait(&ui, "the restore", |ui| {
         ui.global::<FbackupState>().get_has_restored()
     });
-    assert_eq!(s.get_word(), "PROBLEMS", "{}", s.get_headline());
+    assert_eq!(s.get_word(), "DAMAGED", "{}", s.get_headline());
     assert_eq!(s.get_results().row_data(0).unwrap().badge, "DAMAGED");
     assert!(!new.exists());
     assert!(
@@ -1042,7 +1059,7 @@ fn fbackup_browse_and_restore_one_file() {
     wait(&ui, "the restore", |ui| {
         ui.global::<FbackupState>().get_has_restored()
     });
-    assert_eq!(s.get_word(), "DONE", "{}", s.get_headline());
+    assert_eq!(s.get_word(), "COMPLETE", "{}", s.get_headline());
     assert!(
         s.get_headline().contains("Restored 1 files") || s.get_headline().contains("Restored 1 ")
     );

@@ -1,0 +1,33 @@
+[package]
+name = "drivesalvage-acronis"
+description = "Clean-room, read-only reader for Acronis True Image backups: .tibx disk and partition images (versions, split and differential files, AES with the user's own password) and .tib file-level backups, with damaged chunks kept unreadable (drivesalvage)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPL-3.0-or-later (this workspace): byte ranges and bad-area bookkeeping.
+drivesalvage-discfs = { path = "../discfs" }
+# GPL-3.0-or-later (this workspace): the user's key (zeroized), AES, PBKDF2.
+drivesalvage-unlock = { path = "../unlock" }
+# MIT OR Apache-2.0
+serde = { version = "1", features = ["derive"] }
+# MIT, pure Rust: zstd frames; already used by zfs, diskfs and unpack.
+ruzstd = "0.9.1"
+# MIT OR Apache-2.0 (miniz_oxide backend, pure Rust): zlib and raw deflate
+# records of .tib files; already in the tree.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# MIT OR Apache-2.0: segment SHA-1 and .tib block MD5 checks; already in the tree.
+sha1 = "0.10"
+md-5 = "0.10"
+
+[dev-dependencies]
+# MIT OR Apache-2.0
+serde_json = "1"
+sha2 = "0.10"
+drivesalvage-diskfs = { path = "../diskfs" }
+
+[lints]
+workspace = true

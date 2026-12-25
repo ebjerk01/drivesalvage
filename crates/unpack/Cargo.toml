@@ -30,6 +30,9 @@ ruzstd = "0.9.1"
 # index; already in the tree (Slint's SVG stack).
 roxmltree = "0.21"
 
+# GPL-3.0-or-later (this workspace): Acronis .tib file backups.
+drivesalvage-acronis = { path = "../acronis" }
+
 [dev-dependencies]
 sha2 = "0.10"
 

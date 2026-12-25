@@ -516,7 +516,7 @@ impl Images {
                 Tone::Bad,
             ),
             Phase::Idle => match &self.opened {
-                Some(_) => (self.files_summary(), Tone::Neutral),
+                Some(_) => (self.files_summary(), self.status().tone()),
                 None => (
                     "Open a disc image to see its layout, its map and which files are whole."
                         .into(),
@@ -526,22 +526,40 @@ impl Images {
         }
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
+    /// Whether the open image lost anything: unreadable sectors in its
+    /// map, damaged or lost files.
+    pub fn image_lost(&self) -> bool {
+        let c = damage::counts(&self.rows);
+        let bad = self
+            .map
+            .as_ref()
+            .is_some_and(|m| m.counts()[crate::map::Cell::Bad.index()] > 0);
+        bad || c.damaged + c.lost > 0
+    }
+
+    /// The page's state: an open image says what reading it found
+    /// (complete, or finished with damage), its summary line in that tone.
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         if self.opening {
-            return ("OPENING", Tone::Accent);
+            return Status::Working;
         }
         if self.open_error.is_some() {
-            return ("ERROR", Tone::Bad);
+            return Status::Failed;
         }
         match self.phase {
-            Phase::Idle if self.opened.is_some() => ("OPEN", Tone::Neutral),
-            Phase::Idle => ("READY", Tone::Neutral),
-            Phase::Working => ("WORKING", Tone::Accent),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("DONE", Tone::Good),
-            Phase::Problems => ("PROBLEMS", Tone::Warn),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle if self.opened.is_some() => Status::finished(self.image_lost()),
+            Phase::Idle => Status::idle(false, self.blocker().is_none()),
+            Phase::Working => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Problems => Status::Damaged,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 }
 
@@ -600,7 +618,7 @@ mod tests {
             verdict: "2 sectors differ".into(),
             ..ImageDone::default()
         }));
-        assert_eq!(m.word().0, "PROBLEMS");
+        assert_eq!(m.word().0, "DAMAGED");
         m.finish(Err("gone".into()));
         assert_eq!(m.headline(), ("gone".into(), Tone::Bad));
         match m.redumper_job("/d/x.scram".into(), &|_| false).unwrap() {

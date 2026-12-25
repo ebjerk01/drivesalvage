@@ -50,6 +50,8 @@ permissions are not enforced.
 | `DS_ZFS_FIXTURE` | `zfs` oracle | `crates/zfs/tests/zfs-fixture.sh` |
 | `DS_FLUX_FIXTURE`, `DS_FLUX_GW` | `flux` oracle | `crates/flux/tests/oracle.sh` |
 | `DS_UNPACK_FIXTURE` | `unpack` oracle | `crates/unpack/tests/oracle.sh` |
+| `DS_LUKS_FIXTURE`, `DS_VERA_FIXTURE`, `DS_BITLK_FIXTURE` | `unlock` luks_oracle, vera_oracle, bitlk_oracle | `crates/unlock/tests/*-oracle-fixture.sh`, [ENCRYPTED.md](ENCRYPTED.md) |
+| `DS_ACRONIS_SAMPLES` | `acronis` sample_* (real True Image backups, private: never committed) | backups made with Acronis True Image, [ACRONIS.md](ACRONIS.md) |
 | `DS_GUI_E2E_*` | `drivesalvage-gui` disk_e2e, ecc_e2e, fbackup_e2e, vdrive | `scripts/vtest/guitest.sh` |
 | `DS_GUI_HW_DISK` | `drivesalvage-gui` hw_disk | [HWTEST.md](HWTEST.md) |
 

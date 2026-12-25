@@ -136,12 +136,36 @@ impl Ctx<'_> {
     }
 }
 
+/// What a job reports when it ends: its verdict for people, and whether it
+/// lost anything (unreadable sectors, damaged files), so the work log can
+/// tell "complete" from "finished with damage" (`worklog::End::Damaged`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Verdict {
+    pub text: String,
+    pub damaged: bool,
+}
+
+impl From<String> for Verdict {
+    fn from(text: String) -> Verdict {
+        Verdict {
+            text,
+            damaged: false,
+        }
+    }
+}
+
+impl From<(String, bool)> for Verdict {
+    fn from((text, damaged): (String, bool)) -> Verdict {
+        Verdict { text, damaged }
+    }
+}
+
 /// Run `body` as a job of `kind` in `folder`: logs `job-start` (with `start`
-/// data merged in), the body's steps, and `job-end` with the verdict or the
-/// error; a panic becomes an error. The verdict is what the job reports to
-/// the user.
+/// data merged in), the body's steps, and `job-end` with the verdict (and
+/// `"damaged": true` when it lost something) or the error; a panic becomes
+/// an error. The verdict is what the job reports to the user.
 #[allow(clippy::too_many_arguments)]
-pub fn run<T>(
+pub fn run<T, V: Into<Verdict>>(
     kind: &str,
     label: &str,
     folder: &Path,
@@ -149,7 +173,7 @@ pub fn run<T>(
     stop: &AtomicBool,
     update: &mut dyn FnMut(Update),
     body: impl FnOnce(&mut Ctx<'_>) -> Result<T>,
-    verdict: impl Fn(&T) -> String,
+    verdict: impl Fn(&T) -> V,
 ) -> Result<T> {
     let _active = crate::Active::set(folder);
     let mut data = json!({
@@ -171,7 +195,14 @@ pub fn run<T>(
         .unwrap_or_else(|_| Err("Internal error; see the work log".into()));
     let cancelled = stop.load(Ordering::Relaxed);
     let event = match &result {
-        Ok(r) => json!({"kind": kind, "label": label, "result": verdict(r)}),
+        Ok(r) => {
+            let v: Verdict = verdict(r).into();
+            let mut e = json!({"kind": kind, "label": label, "result": v.text});
+            if v.damaged {
+                e["damaged"] = json!(true);
+            }
+            e
+        }
         Err(e) => json!({"kind": kind, "label": label, "error": e, "cancelled": cancelled}),
     };
     if result.is_err() {
@@ -242,7 +273,7 @@ mod tests {
                 )?;
                 Ok((code, v))
             },
-            |_| "ok".into(),
+            |_| "ok".to_string(),
         );
         // `map check` has no JSON output either: an error with the message.
         assert!(r.is_err());
@@ -254,7 +285,7 @@ mod tests {
             &stop,
             &mut |_| {},
             |_| Ok(1),
-            |_| "fine".into(),
+            |_| "fine".to_string(),
         );
         assert_eq!(r, Ok(1));
         stop.store(true, Ordering::Relaxed);

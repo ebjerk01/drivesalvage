@@ -615,18 +615,22 @@ impl Rescue {
     }
 
     /// The phase word for the badge.
-    pub fn word(&self) -> (&'static str, Tone) {
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         match self.phase {
-            Phase::Idle if self.refusal().is_some() => ("REFUSED", Tone::Bad),
-            Phase::Idle if self.blocker().is_none() => ("READY", Tone::Good),
-            Phase::Idle => ("SETUP", Tone::Neutral),
-            Phase::Running => ("RESCUING", Tone::Accent),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("DONE", Tone::Good),
-            Phase::Problems => ("BAD AREAS", Tone::Warn),
-            Phase::Stopped => ("STOPPED", Tone::Unknown),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            // The safety checks refuse this disk: blocked until a choice changes.
+            Phase::Idle => Status::idle(self.refusal().is_some(), self.blocker().is_none()),
+            Phase::Running => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Problems => Status::Damaged,
+            Phase::Stopped => Status::Stopped,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 
     /// Figures of the map, live or final: bytes per state.
@@ -649,12 +653,18 @@ impl Rescue {
             (
                 "Rescued".into(),
                 format!("{} ({pct:.2} %)", human::bytes(read)),
-                Tone::Good,
+                // Live: the share so far (accent); once finished, as the
+                // summary says it: good only when nothing is missing.
+                if self.busy() {
+                    Tone::Accent
+                } else {
+                    crate::status::outcome_tone(read < total)
+                },
             ),
             (
                 "Unreadable".into(),
                 human::bytes(bad),
-                if bad > 0 { Tone::Bad } else { Tone::Neutral },
+                if bad > 0 { Tone::Warn } else { Tone::Neutral },
             ),
             (
                 "To retry".into(),
@@ -683,16 +693,12 @@ impl Rescue {
             (
                 "Rescued".into(),
                 format!("{} of {}", human::bytes(o.rescued), human::bytes(o.domain)),
-                if o.rescued >= o.domain {
-                    Tone::Good
-                } else {
-                    Tone::Warn
-                },
+                crate::status::outcome_tone(o.rescued < o.domain),
             ),
             (
                 "Unreadable".into(),
                 human::bytes(o.bad),
-                if o.bad > 0 { Tone::Bad } else { Tone::Good },
+                if o.bad > 0 { Tone::Warn } else { Tone::Good },
             ),
         ];
         if self.seconds > 0.0 {
@@ -900,7 +906,7 @@ mod tests {
             12.0,
         );
         assert_eq!(r.phase, Phase::Problems);
-        assert_eq!(r.word().0, "BAD AREAS");
+        assert_eq!(r.word().0, "DAMAGED");
         assert_eq!(r.image(), Some(Path::new("/rescue/old_disk/old_disk.img")));
         assert!(r.result_stats().iter().any(|s| s.0 == "Map"));
         // Checked again before the next run (it resumes).

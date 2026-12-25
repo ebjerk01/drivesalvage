@@ -488,7 +488,7 @@ pub fn run(o: &Options, stop: &AtomicBool, update: &mut dyn FnMut(Update)) -> Re
                 mapfile: o.mapfile(),
             })
         },
-        |r: &Outcome| r.verdict.clone(),
+        |r: &Outcome| (r.verdict.clone(), r.bad > 0),
     )
 }
 

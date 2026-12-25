@@ -55,12 +55,20 @@ USAGE:
                        [--include-damaged] [--path PREFIX] [--force] [--json]
                        [--progress text|jsonl|none]
     drivesalvage disk info <IMAGE> [--map MAPFILE] [--search] [--json]
+    ... any of them with [--unlock] [--key-file F | --password-stdin] [--pim N]
+                       [--truecrypt] [--system] [--hash H]: an encrypted volume
 
 IMAGE is a disk image: what `drivesalvage image` (or GNU ddrescue) rescued, a
 raw .img/.dd of a disk, memory card or USB stick, or a VHD, VHDX, DMG, ISZ,
 qcow2, VMDK, VDI or E01 (EnCase) image. The mapfile says which bytes were rescued; without --map, a
 mapfile next to the image (IMAGE.map, or the same name ending in .map) is
 used when there is one (--no-map: none).
+
+An Acronis True Image .tibx backup opens as the disk it holds (or its first
+partition when the partition table was not backed up): --backup-version N,
+--backup-disk N and --backup-part N choose another; an encrypted backup takes
+--key-file F or --password-stdin. Damaged chunks are found by their checksums
+(no mapfile). See docs/ACRONIS.md.
 
     parts      The partition table (MBR with logical partitions, GPT; or a
                file system without a table) and the file system in each
@@ -93,8 +101,14 @@ OPTIONS:
     --include-damaged, --path PREFIX, --force: see extract.
     --progress P     text lines on stderr (default), jsonl on stdout, none.
     --json           Machine-readable output.
+    --unlock         The volume (--partition N / --offset BYTES, else the one at
+                     the start or the only encrypted partition) is encrypted
+                     (LUKS1, LUKS2, VeraCrypt, TrueCrypt, BitLocker): unlock it
+                     with your key and read the decrypted volume. The key comes
+                     from --key-file F, --password-stdin (first line of stdin)
+                     or a terminal prompt; see drivesalvage unlock --help.
 
-See docs/DISKFS.md.
+See docs/DISKFS.md and docs/ENCRYPTED.md.
 ";
 
 /// Which `disk` subcommand.
@@ -138,6 +152,10 @@ pub struct DiskArgs {
     pub path: Option<String>,
     pub force: bool,
     pub progress: ProgressMode,
+    /// Encrypted volume: where the key comes from (`--unlock` ...).
+    pub unlock: crate::unlock::KeyArgs,
+    /// Acronis `.tibx`: which version, disk or partition (`--backup-*`).
+    pub backup: crate::acronis::Pick,
 }
 
 fn usage(msg: impl Into<String>) -> Done {
@@ -183,6 +201,8 @@ pub fn parse(args: &[String]) -> Result<Option<DiskArgs>, String> {
         path: None,
         force: false,
         progress: ProgressMode::Text,
+        unlock: crate::unlock::KeyArgs::default(),
+        backup: crate::acronis::Pick::default(),
     };
     let mut image = None;
     let mut only_positional = false;
@@ -221,7 +241,7 @@ pub fn parse(args: &[String]) -> Result<Option<DiskArgs>, String> {
             "--map" => a.map = Some(PathBuf::from(value("--map")?)),
             "--no-map" => a.no_map = switch("--no-map")?,
             "--search" => a.search = switch("--search")?,
-            "--partition" if volumes => {
+            "--partition" => {
                 let v = value("--partition")?;
                 let n = v
                     .parse::<u32>()
@@ -231,7 +251,7 @@ pub fn parse(args: &[String]) -> Result<Option<DiskArgs>, String> {
                 }
                 a.select = Select::Partition(n);
             }
-            "--offset" if volumes => {
+            "--offset" => {
                 let n = crate::args::parse_u64("--offset", &value("--offset")?)?;
                 if a.select != Select::All {
                     return Err(format!("{cmd}: give --partition or --offset, not both"));
@@ -259,7 +279,16 @@ pub fn parse(args: &[String]) -> Result<Option<DiskArgs>, String> {
                     }
                 }
             }
-            f => return Err(format!("{cmd}: unknown option '{f}'")),
+            f if crate::unlock::KEY_FLAGS.contains(&f) => {
+                a.unlock.apply(f, inline.is_some(), &mut value)?
+            }
+            f if crate::acronis::PICK_FLAGS.contains(&f) => a.backup.apply(f, &value(f)?)?,
+            f => {
+                if let Some(e) = crate::unlock::refuse_password_flag(f) {
+                    return Err(e);
+                }
+                return Err(format!("{cmd}: unknown option '{f}'"));
+            }
         }
     }
     a.image = image.ok_or_else(|| format!("{cmd}: missing <IMAGE>"))?;
@@ -268,6 +297,12 @@ pub fn parse(args: &[String]) -> Result<Option<DiskArgs>, String> {
     }
     if a.map.is_some() && a.no_map {
         return Err(format!("{cmd}: give --map or --no-map, not both"));
+    }
+    if matches!(sub, Sub::Parts | Sub::Info) && a.select != Select::All && !a.unlock.wanted() {
+        return Err(format!(
+            "{cmd}: --partition and --offset choose the encrypted volume with --unlock; \
+             without it they apply to files and extract"
+        ));
     }
     Ok(Some(a))
 }
@@ -835,18 +870,42 @@ pub fn run(args: &[String]) -> Done {
         Err(e) => return Done::fail(format!("cannot install the signal handlers: {e}")),
     };
     let cancel = || stop.load(std::sync::atomic::Ordering::Relaxed);
-    if a.progress == ProgressMode::Jsonl {
-        execute(&a, &cancel, &mut io::stdout())
+    let key = if a.unlock.wanted() {
+        match crate::unlock::read_key(&a.unlock, &a.image.display().to_string()) {
+            Ok(k) => Some(k),
+            Err(e) => return Done::fail(e),
+        }
     } else {
-        execute(&a, &cancel, &mut io::stderr())
+        None
+    };
+    if a.progress == ProgressMode::Jsonl {
+        execute(&a, key.as_ref(), &cancel, &mut io::stdout())
+    } else {
+        execute(&a, key.as_ref(), &cancel, &mut io::stderr())
     }
 }
 
 /// `disk ...` with a caller's cancel check and progress sink (for the
-/// desktop app: [`crate::api::disk`]).
+/// desktop app: [`crate::api::disk`]). An encrypted volume's key can only
+/// come from `--key-file` here (no terminal, standard input is the caller's).
 pub fn run_with(args: &[String], cancel: &dyn Fn() -> bool, live: &mut dyn Write) -> Done {
     match parse(args) {
-        Ok(Some(a)) => execute(&a, cancel, live),
+        Ok(Some(a)) => {
+            let key = if a.unlock.wanted() {
+                if a.unlock.key_file.is_none() {
+                    return Done::fail(
+                        "unlock: give the key with --key-file here (no prompt or standard input)",
+                    );
+                }
+                match crate::unlock::read_key(&a.unlock, "") {
+                    Ok(k) => Some(k),
+                    Err(e) => return Done::fail(e),
+                }
+            } else {
+                None
+            };
+            execute(&a, key.as_ref(), cancel, live)
+        }
         Ok(None) => Done::ok(HELP.to_string()),
         Err(e) => usage(e),
     }
@@ -884,11 +943,54 @@ struct VolumeExtract {
     result: Extracted,
 }
 
-fn execute(a: &DiskArgs, cancel: &dyn Fn() -> bool, live: &mut dyn Write) -> Done {
-    let mut o = match open(&a.image, a.map.as_deref(), !a.no_map) {
+/// Run parsed `disk` arguments; `key` unlocks an encrypted volume
+/// (`--unlock`).
+pub fn execute(
+    a: &DiskArgs,
+    key: Option<&crate::unlock::Key>,
+    cancel: &dyn Fn() -> bool,
+    live: &mut dyn Write,
+) -> Done {
+    // An Acronis .tibx: the chosen version's disk or partition (its key, if
+    // any, opens the backup, not a volume inside it).
+    let tibx = crate::acronis::is_tibx(&a.image);
+    if !tibx && a.backup.any() {
+        return Done::fail(format!(
+            "--backup-version, --backup-disk and --backup-part apply to Acronis .tibx backups; \
+             {} is not one",
+            a.image.display()
+        ));
+    }
+    let opened = if tibx {
+        let key = key.map(|k| crate::acronis::password_of(k, &a.unlock));
+        crate::acronis::open_disk(&a.image, a.map.as_deref(), &a.backup, key.as_ref(), true)
+    } else {
+        open(&a.image, a.map.as_deref(), !a.no_map)
+    };
+    let key = if tibx { None } else { key };
+    let mut o = match opened {
         Ok(o) => o,
         Err(e) => return Done::fail(e),
     };
+    // An encrypted volume: from here on `o` is its decrypted view (a whole
+    // volume, so no partition is selected in it).
+    let mut chosen = a.select;
+    if let Some(key) = key {
+        let opts = match a.unlock.options() {
+            Ok(x) => x,
+            Err(e) => return usage(e),
+        };
+        o = match crate::unlock::open_volume(o, a.select, key, &opts) {
+            Ok(u) => {
+                if a.progress == ProgressMode::Text {
+                    let _ = writeln!(live, "disk: {}", crate::unlock::describe(&u));
+                }
+                u.opened
+            }
+            Err(e) => return Done::fail(e),
+        };
+        chosen = Select::All;
+    }
     let mode = a.progress;
     let mut last_step = u64::MAX;
     let mut say = |p: &Progress, live: &mut dyn Write| {
@@ -929,7 +1031,7 @@ fn execute(a: &DiskArgs, cancel: &dyn Fn() -> bool, live: &mut dyn Write) -> Don
     let select = if matches!(a.sub, Sub::Parts) {
         Select::All
     } else {
-        a.select
+        chosen
     };
     let scanned = {
         let mut cb = |p: Progress| {

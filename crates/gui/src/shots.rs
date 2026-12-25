@@ -222,6 +222,13 @@ pub const STATES: &[(&str, Setup)] = &[
     ("backup-light", crate::pages::shots_5::backup_light),
     ("library-light", crate::pages::shots_5::library_light),
     ("files-light", crate::pages::shots_5::files_light),
+    (
+        "app-stall-elsewhere",
+        crate::pages::shots_5::app_stall_elsewhere,
+    ),
+    ("burn-usb-match", crate::pages::shots_5::burn_usb_match),
+    ("burn-usb-light", crate::pages::shots_5::burn_usb_light),
+    ("app-toast", crate::pages::shots_5::app_toast),
     // ==== fbackup (end) ====
 ];
 

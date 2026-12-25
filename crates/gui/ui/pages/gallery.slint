@@ -83,7 +83,8 @@ export component GalleryPage {
                         alignment: start;
                         Button { text: "Start backup"; kind: ButtonKind.primary; shortcut: "Ctrl+↵"; }
                         Button { text: "Re-export"; }
-                        Button { text: "Cancel"; kind: ButtonKind.danger; }
+                        Button { text: "Cancel"; }
+                        Button { text: "Erase…"; kind: ButtonKind.danger; }
                     }
                     HorizontalLayout {
                         spacing: Theme.s2;
@@ -112,7 +113,7 @@ export component GalleryPage {
             }
             if root.narrow: Panel {
                 title: "BUTTONS AND INPUTS";
-                HorizontalLayout { spacing: Theme.s2; alignment: start; Button { text: "Start"; kind: ButtonKind.primary; } Button { text: "Re-export"; } Button { text: "Cancel"; kind: ButtonKind.danger; } }
+                HorizontalLayout { spacing: Theme.s2; alignment: start; Button { text: "Start"; kind: ButtonKind.primary; } Button { text: "Re-export"; } Button { text: "Cancel"; } }
                 Toggle { label: "Extract intact files"; checked: true; }
                 Stepper { label: "Read passes"; value: 3; }
                 FilePicker { label: "Backup folder"; path: GalleryState.picked; choose => { GalleryState.pick(); } }
@@ -165,6 +166,7 @@ export component GalleryPage {
                     scale-text: GalleryState.map-scale;
                     summary: GalleryState.map-summary;
                     live: true;
+                    epoch: GalleryState.map-epoch;
                     geometry(c, r) => { GalleryState.map-geometry(c, r); }
                     describe(i) => { return GalleryState.map-describe(i); }
                     zoom-in(i) => { GalleryState.map-zoom-in(i); }

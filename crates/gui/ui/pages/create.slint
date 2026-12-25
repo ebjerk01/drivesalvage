@@ -211,7 +211,7 @@ component CreateStart {
         }
         if CreateState.busy: Button {
             text: CreateState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: "Ctrl+.";
             enabled: CreateState.phase == PagePhase.working;
             hint: "Stop; the unfinished image is removed";

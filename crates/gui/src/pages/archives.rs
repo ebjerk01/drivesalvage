@@ -724,21 +724,25 @@ pub fn render(app: &App) {
     s.set_max_files(t.opts.max_files.unwrap_or(0) as i32);
     s.set_buffer(t.buffer as i32);
     let blocker = t.blocker(&today(), &ex);
-    s.set_can_read(blocker.is_none());
+    let can_read = blocker.is_none();
+    s.set_can_read(can_read);
     s.set_read_hint(ss(blocker.unwrap_or_default()));
     s.set_can_move(!tbusy && t.opts.allow_motion && !t.drives.is_empty());
     s.set_moving(t.moving.is_some());
     s.set_tape_phase(page_phase(t.phase));
-    let (w, wt) = if t.moving.is_some() {
-        ("MOVING", Tone::Accent)
+    let tst = if t.moving.is_some() {
+        crate::status::Status::Working
+    } else if t.phase == crate::archives::Phase::Idle {
+        crate::status::Status::idle(false, can_read)
     } else {
-        t.phase.word()
+        t.phase.status()
     };
+    let (w, wt) = tst.pair();
     s.set_tape_word(ss(w));
     s.set_tape_word_tone(tone(wt));
     let (h, ht) = t.headline();
     s.set_tape_headline(ss(h));
-    s.set_tape_headline_tone(tone(ht));
+    s.set_tape_headline_tone(tone(crate::status::line_tone(tst, ht)));
     s.set_tape_stats(stats(t.stats()));
     s.set_tape_log(log_lines(&t.log));
     let files = t.files();
@@ -842,31 +846,36 @@ pub fn render(app: &App) {
     s.set_can_extract_all(can_all);
     s.set_extract_all_hint(ss(all_hint));
     s.set_arch_phase(page_phase(r.phase));
-    let (w, wt) = if r.opening {
-        ("READING", Tone::Accent)
-    } else if r.phase == Phase::Idle {
-        match (&r.opened, &r.open_error) {
-            (_, Some(_)) => ("CANNOT OPEN", Tone::Bad),
-            (Some(o), _) => {
-                let s = &o.report.summary;
-                if s.damaged + s.lost > 0 {
-                    ("DAMAGE", Tone::Warn)
-                } else if s.encrypted + s.unsupported > 0 {
-                    ("PARTLY", Tone::Unknown)
-                } else {
-                    ("INTACT", Tone::Good)
+    let ast = {
+        use crate::status::Status;
+        if r.opening {
+            Status::Working
+        } else if r.phase == Phase::Idle {
+            match (&r.opened, &r.open_error) {
+                (_, Some(_)) => Status::Failed,
+                (Some(o), _) => {
+                    let s = &o.report.summary;
+                    if s.damaged + s.lost > 0 {
+                        Status::Damaged
+                    } else if s.encrypted + s.unsupported > 0 {
+                        // Members this app cannot read (encrypted, unsupported).
+                        Status::Blocked
+                    } else {
+                        Status::Complete
+                    }
                 }
+                (None, None) => Status::NeedsInput,
             }
-            (None, None) => ("READY", Tone::Neutral),
+        } else {
+            r.phase.status()
         }
-    } else {
-        r.phase.word()
     };
+    let (w, wt) = ast.pair();
     s.set_arch_word(ss(w));
     s.set_arch_word_tone(tone(wt));
     let (h, ht) = r.headline();
     s.set_arch_headline(ss(h));
-    s.set_arch_headline_tone(tone(ht));
+    s.set_arch_headline_tone(tone(crate::status::line_tone(ast, ht)));
     s.set_arch_fraction(if r.phase.busy() {
         r.fraction.map_or(-1.0, |f| f as f32)
     } else {

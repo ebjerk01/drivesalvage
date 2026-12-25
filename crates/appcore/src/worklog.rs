@@ -20,6 +20,8 @@ pub enum End {
     /// No end recorded: still running, or the app stopped.
     Open,
     Ok(String),
+    /// Finished, but something was lost (unreadable sectors, damaged files).
+    Damaged(String),
     Cancelled(String),
     Failed(String),
 }
@@ -98,7 +100,16 @@ pub fn parse_index(text: &str) -> Vec<JobEntry> {
                             End::Failed(e.to_owned())
                         }
                     } else {
-                        End::Ok(d["result"].as_str().unwrap_or("finished").to_owned())
+                        let r = d["result"].as_str().unwrap_or("finished").to_owned();
+                        // `damaged` (jobs::run), or a disc backup's `clean` and `failed`.
+                        let lost = d["damaged"] == true
+                            || d["clean"] == false
+                            || d["failed"].as_u64().is_some_and(|n| n > 0);
+                        if lost {
+                            End::Damaged(r)
+                        } else {
+                            End::Ok(r)
+                        }
                     };
                 }
             }
@@ -282,17 +293,24 @@ mod tests {
             json!({"timestamp":"t4","event":"job-start","path":"/r/B","data":{"label":"B","kind":"disk-rescue"}}),
             json!({"timestamp":"t5","event":"job-end","path":"/r/B","data":{"error":"Cancelled","cancelled":true}}),
             json!({"timestamp":"t6","event":"job-start","path":"/b/A","data":{"label":"A again"}}),
+            json!({"timestamp":"t7","event":"job-start","path":"/r/C","data":{"label":"C","kind":"disk-rescue"}}),
+            json!({"timestamp":"t8","event":"job-end","path":"/r/C","data":{"result":"Rescued 99 %","damaged":true}}),
+            json!({"timestamp":"t9","event":"job-start","path":"/b/D","data":{"label":"D"}}),
+            json!({"timestamp":"t10","event":"job-end","path":"/b/D","data":{"result":"2 files damaged","failed":12,"clean":false}}),
         ];
         let mut text: String = lines.iter().map(|l| format!("{l}\n")).collect();
         text.push_str("garbage\n{\"half\":");
         let j = parse_index(&text);
-        assert_eq!(j.len(), 3);
-        assert_eq!(j[0].label, "A again");
-        assert_eq!(j[0].end, End::Open);
-        assert_eq!(j[1].kind_title(), "Disk rescue");
-        assert_eq!(j[1].end, End::Cancelled("Cancelled".into()));
-        assert_eq!(j[2].end, End::Ok("All 3 files intact".into()));
-        assert_eq!(j[2].kind, "disc-backup");
+        assert_eq!(j.len(), 5);
+        // A job that lost something is not "ok".
+        assert_eq!(j[0].end, End::Damaged("2 files damaged".into()));
+        assert_eq!(j[1].end, End::Damaged("Rescued 99 %".into()));
+        assert_eq!(j[2].label, "A again");
+        assert_eq!(j[2].end, End::Open);
+        assert_eq!(j[3].kind_title(), "Disk rescue");
+        assert_eq!(j[3].end, End::Cancelled("Cancelled".into()));
+        assert_eq!(j[4].end, End::Ok("All 3 files intact".into()));
+        assert_eq!(j[4].kind, "disc-backup");
         assert_eq!(kind_title("audio-rip"), "Audio rip");
     }
 

@@ -142,7 +142,7 @@ fn tape_read_from_the_keyboard_with_motion_off_by_default() {
     wait(&ui, "the read", |ui| {
         !ui.global::<ArchivesState>().get_busy()
     });
-    assert_eq!(s.get_tape_word(), "DAMAGE", "{}", s.get_tape_headline());
+    assert_eq!(s.get_tape_word(), "DAMAGED", "{}", s.get_tape_headline());
     let files = s.get_tape_files();
     assert_eq!(files.row_count(), 3);
     assert!(files.row_data(0).unwrap().active, "the tar opens");
@@ -158,7 +158,7 @@ fn tape_read_from_the_keyboard_with_motion_off_by_default() {
     });
     assert!(s.get_source().ends_with("file-0000.bin"));
     assert!(s.get_total() > 0);
-    assert_eq!(s.get_arch_word(), "DAMAGE");
+    assert_eq!(s.get_arch_word(), "DAMAGED");
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn tape_stop_asks_first_and_keeps_what_was_read() {
 
 fn opened(ui: &AppWindow) -> bool {
     let s = ui.global::<ArchivesState>();
-    !s.get_opening() && (s.get_has_archive() || s.get_arch_word() == "CANNOT OPEN")
+    !s.get_opening() && (s.get_has_archive() || s.get_arch_word() == "FAILED")
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn mtf_sets_encrypted_and_spanned_then_extract() {
         let s = ui.global::<ArchivesState>();
         !s.get_busy() && s.get_has_output()
     });
-    assert_eq!(s.get_arch_word(), "DAMAGE", "{}", s.get_arch_headline());
+    assert_eq!(s.get_arch_word(), "DAMAGED", "{}", s.get_arch_headline());
     assert!(
         s.get_extract_details().contains("encrypted"),
         "{}",
@@ -261,7 +261,7 @@ fn extract_chosen_from_the_keyboard_and_marks() {
     // A tape read folder of separate files does not open as a whole.
     pages::archives::open_source(&app, PathBuf::from("/home/user/Tapes/tape-2026-12-01"));
     wait(&ui, "the refusal", opened);
-    assert_eq!(s.get_arch_word(), "CANNOT OPEN");
+    assert_eq!(s.get_arch_word(), "FAILED");
     assert!(s.get_arch_headline().contains("Open one of its tape files"));
 }
 

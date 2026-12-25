@@ -378,7 +378,7 @@ pub fn ask_save_preset(app: &App) {
             &format!("Replace the preset “{name}”?"),
             "A preset of that name is in the library. Its settings are replaced by the ones on this page.",
             "Replace preset",
-            true,
+            crate::app::Ask::Careful,
         );
     } else {
         save_preset(app);
@@ -415,7 +415,7 @@ pub fn ask_delete_preset(app: &App) {
         &format!("Delete the preset “{name}”?"),
         "The preset is removed from the library. Discs and batch reports made with it stay as they are.",
         "Delete preset",
-        true,
+        crate::app::Ask::Careful,
     );
 }
 
@@ -557,7 +557,7 @@ pub fn ask_service_stop(app: &App) {
         "Stop the service's batch?",
         "Each drive stops after its current step. Finished discs stay in the library; a disc being read is kept as interrupted and goes on at its next pass.",
         "Stop batch",
-        true,
+        crate::app::Ask::Careful,
     );
 }
 
@@ -775,7 +775,7 @@ pub fn ask_stop(app: &App) {
         "Stop the batch?",
         "Each drive stops after its current step. Finished discs stay in the library; a disc being read is kept as interrupted and goes on at its next pass.",
         "Stop batch",
-        true,
+        crate::app::Ask::Careful,
     );
 }
 
@@ -955,7 +955,7 @@ pub fn render(app: &App) {
     s.set_word_tone(tone(wt));
     let (h, ht) = st.headline();
     s.set_headline(ss(h));
-    s.set_headline_tone(tone(ht));
+    s.set_headline_tone(tone(crate::status::line_tone(st.status(), ht)));
     let cards: Vec<CardView> = match (&st.view, &st.service) {
         (Some(v), _) => v.cards.iter().map(card).collect(),
         (None, Some(svc)) if svc.batch.is_some() => svc.cards.iter().map(card).collect(),

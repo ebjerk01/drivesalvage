@@ -9,7 +9,8 @@
 
 import { FocusTrace, Theme, Tone } from "../theme.slint";
 import { Stat } from "../data.slint";
-import { FocusRing, StatusLight, Badge } from "controls.slint";
+import { FocusRing, StatusLight, Badge, Button, ButtonKind } from "controls.slint";
+import { AppState } from "../state.slint";
 
 /// One step of a device's connection (Drives page).
 export struct HopView {
@@ -121,6 +122,38 @@ export struct LogRow {
     tone: Tone,
 }
 
+/// A page's subtitle: always two lines high, whatever its length and the
+/// room the header's buttons leave, so the header never changes height
+/// between states (a longer text is elided at the end of the second line;
+/// the whole text is its accessible label).
+export component Subtitle {
+    in property <string> text;
+    min-height: probe.preferred-height;
+    max-height: probe.preferred-height;
+    probe := Text {
+        x: 0;
+        y: 0;
+        width: 0;
+        visible: false;
+        text: "X\nX";
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        accessible-role: none;
+    }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        wrap: word-wrap;
+        overflow: elide;
+        vertical-alignment: top;
+        font-family: Theme.font-sans;
+        font-size: Theme.t-small;
+        color: Theme.text-dim;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
 /// The title of a page with its one-line purpose; children go on the right.
 export component PageTitle {
     in property <string> title;
@@ -140,13 +173,7 @@ export component PageTitle {
                 color: Theme.text;
                 accessible-role: AccessibleRole.text;
             }
-            if !root.narrow && root.subtitle != "": Text {
-                text: root.subtitle;
-                wrap: word-wrap;
-                font-family: Theme.font-sans;
-                font-size: Theme.t-small;
-                color: Theme.text-dim;
-            }
+            if !root.narrow && root.subtitle != "": Subtitle { text: root.subtitle; }
         }
         @children
     }
@@ -257,6 +284,74 @@ export component Banner inherits Rectangle {
     }
 }
 
+/// A drive that stopped answering (`AppState.stall-*`): stays until the
+/// stall ends, with "Stop waiting". In the status panel of the page whose
+/// job waits; `elsewhere` adds a way to that page (the strip at the top of
+/// any other page).
+export component StallBanner inherits Rectangle {
+    in property <bool> elsewhere;
+    background: Theme.warn-tint;
+    border-radius: Theme.r-md;
+    border-width: 1px;
+    border-color: Theme.warn;
+    min-height: row.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: "Drive not answering";
+    accessible-description: AppState.stall-text;
+    row := HorizontalLayout {
+        padding: Theme.s3;
+        spacing: Theme.s3;
+        Text {
+            text: "⚠";
+            font-size: Theme.t-title;
+            color: Theme.warn;
+            vertical-alignment: top;
+            accessible-role: none;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.s1;
+            Text {
+                text: root.elsewhere && AppState.stall-page-title != "" ? "Drive not answering · " + AppState.stall-page-title : "Drive not answering";
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-body;
+                font-weight: 700;
+                color: Theme.warn;
+            }
+            Text {
+                text: AppState.stall-text;
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                color: Theme.text;
+                accessible-role: AccessibleRole.text;
+                accessible-live-region: polite;
+            }
+            // The actions under the text, so the text keeps the width.
+            HorizontalLayout {
+                alignment: start;
+                spacing: Theme.s2;
+                padding-top: Theme.s1;
+                if AppState.stall-action != "": Button {
+                    text: AppState.stall-action;
+                    compact: true;
+                    enabled: AppState.stall-action-enabled;
+                    hint: AppState.stall-action-hint;
+                    clicked => { AppState.stall-action-clicked(); }
+                }
+                if root.elsewhere && AppState.stall-page != "": Button {
+                    text: "Show the job";
+                    kind: ButtonKind.ghost;
+                    compact: true;
+                    hint: "Open " + AppState.stall-page-title;
+                    clicked => { AppState.navigate(AppState.stall-page); }
+                }
+            }
+        }
+    }
+}
+
 /// One tab of a [`TabBar`].
 export component PageTab {
     in property <string> text;
@@ -350,9 +445,8 @@ export component Segmented {
             horizontal-stretch: 1;
             min-width: t.preferred-width + 2 * Theme.s2;
             border-radius: Theme.r-md - 1px;
-            background: i == root.current ? Theme.raised : ta.has-hover && root.enabled ? Theme.panel : transparent;
-            border-width: i == root.current ? 1px : 0px;
-            border-color: Theme.accent;
+            // Selected is a filled tint, never a ring: the ring is keyboard focus.
+            background: i == root.current ? Theme.accent-tint : ta.has-hover && root.enabled ? Theme.panel : transparent;
             accessible-role: radio-button;
             accessible-label: o;
             accessible-checkable: true;

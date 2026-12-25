@@ -54,8 +54,8 @@ pub fn app_close_guard(app: &App, ui: &AppWindow) {
     let _ = super::jobs::may_close(app);
 }
 
-/// A drive that does not answer during a backup: the toast with "Stop
-/// waiting" (made up: no transport is watched here).
+/// A drive that does not answer during a backup: the banner in the job's
+/// panel with "Stop waiting" (made up: no transport is watched here).
 pub fn app_stall(app: &App, ui: &AppWindow) {
     if let Some((_, f)) = crate::shots::STATES
         .iter()
@@ -72,7 +72,7 @@ pub fn app_stall(app: &App, ui: &AppWindow) {
         timeout: Duration::from_secs(30),
     };
     app.show_stall(&drivesalvage_appcore::stall::StallView::Show {
-        text: n.message(),
+        text: drivesalvage_appcore::stall::app_message(&n),
         stopping: false,
     });
 }
@@ -195,4 +195,39 @@ pub fn library_light(app: &App, ui: &AppWindow) {
 pub fn files_light(app: &App, ui: &AppWindow) {
     super::shots_b::files_problems(app, ui);
     light(app);
+}
+
+/// A stall seen from another page: the strip above the page.
+pub fn app_stall_elsewhere(app: &App, ui: &AppWindow) {
+    app_stall(app, ui);
+    ui.global::<AppState>().set_page("worklog".into());
+}
+
+/// Burn to a USB stick with the identity typed: the write may start.
+pub fn burn_usb_match(app: &App, ui: &AppWindow) {
+    super::shots_c::burn_usb(app, ui);
+    {
+        let mut st = app.pages.burn.state.borrow_mut();
+        let id = st.identity().unwrap_or_default().to_owned();
+        st.set_typed(&id);
+    }
+    super::burn::render(app);
+}
+
+/// Burn to a USB stick, a wrong identity typed, in the light theme.
+pub fn burn_usb_light(app: &App, ui: &AppWindow) {
+    super::shots_c::burn_usb(app, ui);
+    app.pages.burn.state.borrow_mut().set_typed("sdb");
+    super::burn::render(app);
+    light(app);
+}
+
+/// A confirmation toast (over the sidebar's foot, or the narrow top bar).
+pub fn app_toast(app: &App, ui: &AppWindow) {
+    backup_done(app, ui);
+    app.toast(&crate::backup::Notice {
+        text: "Saved 3 damaged files to /home/user/Backups/HOLIDAY_2024-20261222-101500/damaged"
+            .into(),
+        tone: crate::backup::Tone::Good,
+    });
 }

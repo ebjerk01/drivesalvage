@@ -10,6 +10,7 @@
 //! nothing.
 
 /// In-process entry points for the desktop app (feat/ui2).
+pub mod acronis;
 pub mod alert;
 pub mod android;
 pub mod api;
@@ -56,6 +57,7 @@ pub mod scsitape;
 pub mod service;
 pub mod sg_source;
 pub mod stall;
+pub mod unlock;
 pub mod unpack;
 mod vdrive;
 #[cfg(target_os = "linux")]
@@ -209,6 +211,7 @@ pub fn main() -> ExitCode {
         Ok(Command::Disk(a)) => disk::run(&a).emit(),
         Ok(Command::Android(a)) => android::run(&a).emit(),
         Ok(Command::Raid(a)) => raid::run(&a).emit(),
+        Ok(Command::Unlock(a)) => unlock::run(&a).emit(),
         Ok(Command::Inspect(a)) => convert::inspect_cmd(&a).emit(),
         Ok(Command::Convert(a)) => convert::convert_cmd(&a).emit(),
         Ok(Command::Master(a)) => master::master_cmd(&a).emit(),
@@ -239,6 +242,7 @@ pub fn main() -> ExitCode {
         Ok(Command::Backup(a)) => fbackup::run(&a).emit(),
         Ok(Command::Unpack(a)) => unpack::run(&a).emit(),
         Ok(Command::Floppy(a)) => floppy::run(&a).emit(),
+        Ok(Command::Acronis(a)) => acronis::run(&a).emit(),
         Err(msg) => {
             eprintln!("drivesalvage: {msg}\n\n{}", args::HELP);
             ExitCode::from(2)

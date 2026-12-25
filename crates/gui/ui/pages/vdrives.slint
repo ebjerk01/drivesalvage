@@ -183,7 +183,7 @@ component DrivesPanel inherits Panel {
         }
         Button {
             text: "Remove";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             enabled: !VdrivesState.busy;
             hint: "Remove the drive from the system (the image is not touched)";
             clicked => { VdrivesState.remove-drive(); }

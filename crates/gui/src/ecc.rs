@@ -426,16 +426,21 @@ impl Ecc {
         }
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         match self.phase {
-            Phase::Idle => ("READY", Tone::Neutral),
-            Phase::Working => ("WORKING", Tone::Accent),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("GOOD", Tone::Good),
-            Phase::Problems => ("DAMAGE", Tone::Warn),
-            Phase::Stopped => ("STOPPED", Tone::Unknown),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle => Status::idle(false, self.blocker().is_none()),
+            Phase::Working => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Problems => Status::Damaged,
+            Phase::Stopped => Status::Stopped,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 
     /// The ECC data line.
@@ -587,7 +592,7 @@ mod tests {
         let j = e.job(&|_| false, false).unwrap();
         e.start(j, "t");
         e.finish("t", Ok(report(false, None)));
-        assert_eq!(e.word().0, "DAMAGE");
+        assert_eq!(e.word().0, "DAMAGED");
         let j = e.job(&|_| false, false).unwrap();
         e.start(j, "t");
         assert!(e.stop());

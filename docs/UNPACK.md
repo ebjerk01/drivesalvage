@@ -141,6 +141,13 @@ missing, are counted from the start. When the report has no block layout and
 the block lengths vary, the lengths are derived from the index extents and
 checked against the bytes read.
 
+## Acronis .tib file backups
+
+A `.tib` file backup of Acronis True Image 2015 and later is read with all
+its slices (found next to the file): members are `DRIVE/PATH`, the newest
+version unless `--backup-version N`, every block checked against its MD5.
+See [ACRONIS.md](ACRONIS.md).
+
 ## Microsoft Tape Format (NTBackup, Backup Exec)
 
 MTF is the format of NTBackup (Windows NT 4 to Windows Server 2003; tapes

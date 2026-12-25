@@ -207,7 +207,7 @@ component ScanButtons {
         }
         if root.part != 2 && FilesState.busy: Button {
             text: FilesState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: "Ctrl+.";
             enabled: FilesState.phase == PagePhase.working;
             hint: "Stop the listing or the copy";

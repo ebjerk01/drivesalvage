@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The stall toast's "Stop waiting", with
+//! The stall banner's "Stop waiting", with
 //! Slint's testing backend: a watched mock drive whose READ never returns
-//! stalls, the toast says so and stays, "Stop waiting" ends the wait (the
+//! stalls, the banner says so and stays, "Stop waiting" ends the wait (the
 //! command is abandoned, as `drivesalvage::stall` does for Ctrl-C), and the
-//! toast and the stop request go once the stall is over.
+//! banner and the stop request go once the stall is over.
 //!
 //! A test binary of its own: the stall and its stop request are
 //! process-wide.
@@ -89,7 +89,7 @@ fn stop_waiting_ends_a_stalled_read() {
     let (ui, app) = setup();
     let s = ui.global::<AppState>();
     app.poll_stall();
-    assert!(!s.get_toast_shown() && s.get_toast_action().is_empty());
+    assert!(!s.get_stall_shown() && s.get_stall_action().is_empty());
 
     // A read through the stall watch, wired as `stall::watch` does for the
     // Disc backup job (appcore::backup): 50 ms timeout, 1 s grace, the
@@ -111,28 +111,34 @@ fn stop_waiting_ends_a_stalled_read() {
         stall::entries(&w)
     });
 
-    // The stall shows as a toast with "Stop waiting" and stays.
+    // The stall shows as a banner with "Stop waiting" and stays; it is not
+    // a toast.
     wait("the stall", || stall::current().is_some());
     app.poll_stall();
-    assert!(s.get_toast_shown());
+    assert!(s.get_stall_shown());
+    assert!(!s.get_toast_shown());
     assert!(
-        s.get_toast_text().contains("drive not answering"),
+        s.get_stall_text().contains("No answer for"),
         "{}",
-        s.get_toast_text()
+        s.get_stall_text()
     );
-    assert_eq!(s.get_toast_action(), STOP_WAITING);
-    assert!(s.get_toast_action_enabled());
-    assert!(!s.get_toast_action_hint().is_empty());
+    assert_eq!(s.get_stall_action(), STOP_WAITING);
+    assert!(
+        !s.get_stall_text().contains("Ctrl-C"),
+        "the app's stop key is Ctrl+."
+    );
+    assert!(s.get_stall_action_enabled());
+    assert!(!s.get_stall_action_hint().is_empty());
     // It stays while the drive hangs.
     app.poll_stall();
-    assert!(s.get_toast_shown() && s.get_toast_action() == STOP_WAITING);
+    assert!(s.get_stall_shown() && s.get_stall_action() == STOP_WAITING);
     assert!(rx.try_recv().is_err(), "still waiting");
 
     // Stop waiting: the read is given up on and ends as a stall.
-    s.invoke_toast_action_clicked();
+    s.invoke_stall_action_clicked();
     assert!(stall::stop_requested());
-    assert_eq!(s.get_toast_action(), STOPPING);
-    assert!(!s.get_toast_action_enabled(), "asked once");
+    assert_eq!(s.get_stall_action(), STOPPING);
+    assert!(!s.get_stall_action_enabled(), "asked once");
     let r = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("the read came back after Stop waiting");
@@ -142,8 +148,8 @@ fn stop_waiting_ends_a_stalled_read() {
     // the next stall is not ended before anyone asks.
     wait("the stall to end", || stall::current().is_none());
     app.poll_stall();
-    assert!(!s.get_toast_shown());
-    assert!(s.get_toast_action().is_empty());
+    assert!(!s.get_stall_shown());
+    assert!(s.get_stall_action().is_empty());
     assert!(!stall::stop_requested());
     // Nothing to stop now.
     app.stop_waiting();

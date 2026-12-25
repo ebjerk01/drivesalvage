@@ -523,7 +523,7 @@ pub fn render(app: &App) {
     s.set_word_tone(tone(wt));
     let (h, ht) = st.headline();
     s.set_headline(ss(h));
-    s.set_headline_tone(tone(ht));
+    s.set_headline_tone(tone(crate::status::line_tone(st.status(), ht)));
     s.set_fraction(st.fraction.map_or(-1.0, |f| f as f32));
     s.set_rip_stats(stats(st.rip_stats()));
     s.set_options_enabled(!st.busy());

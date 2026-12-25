@@ -107,7 +107,7 @@ fn protect_verify_damage_and_repair_an_image() {
     press(&ui, Key::RightArrow);
     press(&ui, Key::RightArrow);
     assert_eq!(s.get_button(), "Create ECC data");
-    assert_eq!(run(&ui, "protect"), "GOOD");
+    assert_eq!(run(&ui, "protect"), "COMPLETE");
     let mut ecc = image.clone().into_os_string();
     ecc.push(".ecc");
     let ecc = PathBuf::from(ecc);
@@ -119,7 +119,7 @@ fn protect_verify_damage_and_repair_an_image() {
     press(&ui, Key::LeftArrow);
     press(&ui, Key::LeftArrow);
     assert_eq!(s.get_button(), "Verify");
-    assert_eq!(run(&ui, "verify"), "GOOD");
+    assert_eq!(run(&ui, "verify"), "COMPLETE");
 
     // Damage 3 blocks, as dd conv=notrunc would.
     {
@@ -132,7 +132,7 @@ fn protect_verify_damage_and_repair_an_image() {
             f.write_all(&[0x5a; 512]).unwrap();
         }
     }
-    assert_eq!(run(&ui, "verify the damaged image"), "DAMAGE");
+    assert_eq!(run(&ui, "verify the damaged image"), "DAMAGED");
     assert!(
         s.get_headline().contains("can be repaired"),
         "{}",
@@ -144,7 +144,7 @@ fn protect_verify_damage_and_repair_an_image() {
     assert_eq!(s.get_button(), "Repair");
     let out = PathBuf::from(s.get_output().as_str());
     assert!(!out.exists());
-    assert_eq!(run(&ui, "repair"), "GOOD");
+    assert_eq!(run(&ui, "repair"), "COMPLETE");
     let repaired = std::fs::read(&out).unwrap();
     assert!(
         repaired == original,

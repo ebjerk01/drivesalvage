@@ -45,16 +45,23 @@ impl Phase {
     }
 
     /// The badge word.
-    pub fn word(self) -> (&'static str, Tone) {
+    /// The state of a job that runs or ran (`Idle`: none ran; the page
+    /// decides between Needs input and Ready).
+    pub fn status(self) -> crate::status::Status {
+        use crate::status::Status;
         match self {
-            Phase::Idle => ("READY", Tone::Neutral),
-            Phase::Working => ("WORKING", Tone::Accent),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("GOOD", Tone::Good),
-            Phase::Problems => ("DAMAGE", Tone::Warn),
-            Phase::Stopped => ("STOPPED", Tone::Unknown),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle => Status::NeedsInput,
+            Phase::Working => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Problems => Status::Damaged,
+            Phase::Stopped => Status::Stopped,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 }
 

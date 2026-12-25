@@ -65,8 +65,10 @@ drivesalvage copies discs and disks into files on your computer, called
 
 What it does **not** do:
 
-- It does not decrypt anything and does not remove copy protection. Protection
-  features are only reported.
+- It does not remove copy protection and does not decrypt protected discs.
+  Protection features are only reported. Encrypted disks (LUKS, BitLocker,
+  VeraCrypt) are opened only with a key you give; passwords are never
+  guessed ([ENCRYPTED.md](ENCRYPTED.md)).
 - It does not write to the disc or disk you are saving. Everything is
   read-only by default. Only `burn` and `write-image` can write, and only to a
   target you name and confirm (see [section 15](#15-the-safety-model-in-one-page)).
@@ -860,6 +862,45 @@ drivesalvage zfs extract disk1.img disk2.img --dataset tank/home -o recovered
 
 Details: [ZFS.md](ZFS.md).
 
+### Encrypted disks (LUKS, BitLocker, VeraCrypt)
+
+A partition encrypted with LUKS (Linux), BitLocker (Windows) or VeraCrypt /
+TrueCrypt shows up without a file system. With **your own key** drivesalvage
+reads it through a decrypted, read-only view; sectors the rescue could not
+read stay unreadable, and files touching them are reported as damaged.
+
+```sh
+drivesalvage unlock info disk.img                  # format, key slots/protectors, header copies; no key needed
+drivesalvage disk files disk.img --unlock          # asks for the password (no echo)
+drivesalvage disk extract disk.img --key-file BitLocker-recovery-key.txt -o recovered
+drivesalvage unlock export disk.img -o plain.img --password-stdin < pw.txt   # decrypted copy + map
+```
+
+BitLocker opens with the 48-digit recovery password, the user password, the
+`.BEK` startup key or the recovery key text file Windows saves. The key is
+never accepted on the command line, is tried once per key slot or protector,
+and never appears in any output or log. There is no guessing or password
+recovery. Details: [ENCRYPTED.md](ENCRYPTED.md).
+
+### Acronis True Image backups
+
+A `.tibx` backup (True Image 2020 and later) opens like a disk image: the
+newest version of its disk, or another with `--backup-version`, one
+partition with `--backup-part`. Differential and split files next to it are
+found by name. A damaged or missing part of the backup stays unreadable:
+the files touching it are reported as damaged.
+
+```sh
+drivesalvage acronis info MyPC.tibx                   # versions, disks, partitions
+drivesalvage disk files MyPC.tibx --backup-version 2  # files as they were then
+drivesalvage disk extract MyPC.tibx --backup-part 3 -o recovered --password-stdin < pw.txt
+drivesalvage acronis export MyPC.tibx -o disk.img     # raw image + disk.img.map
+drivesalvage unpack extract Docs_full_b1_s1_v1.tib -o recovered   # a .tib file backup
+```
+
+Encrypted backups open with their password (AES-128/192/256), tried once.
+Details and what is not supported: [ACRONIS.md](ACRONIS.md).
+
 ## 8. Images and conversion
 
 **App:** the **Images** page opens an image (**Open…**) and shows, in its
@@ -1285,6 +1326,8 @@ The first rule of recovery is **do not make it worse**.
 - **The source is never the target.** Outputs may not land on the disk being
   rescued. `burn` refuses a source on the disc being burned, and
   `write-image` refuses a stick that holds the image.
+- **Encrypted volumes** open only with your own key, tried once per key
+  slot; keys are never taken from the command line and never logged.
 - **Virtual drives** never send anything to a real device, and refuse every
   write to their medium. Data mounts are read-only at every layer, and
   unreadable sectors are errors, never zeros.

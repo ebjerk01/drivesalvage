@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/transport", "crates/cli", "crates/image", "crates/nand", "crates/cdsector", "crates/merge", "crates/discfs", "crates/formats", "crates/dsr", "crates/vdrive", "crates/vhba", "crates/master", "crates/appcore", "crates/gui", "crates/ecc", "crates/diag", "crates/audio", "crates/burn", "crates/salvage", "crates/firewire", "crates/dv", "crates/diskfs", "crates/archive", "crates/net", "crates/notify", "crates/loader", "crates/android", "crates/zfs", "crates/raid", "crates/fbackup", "crates/unpack", "crates/flux", "crates/helper"]
+members = ["crates/core", "crates/transport", "crates/cli", "crates/image", "crates/nand", "crates/cdsector", "crates/merge", "crates/discfs", "crates/formats", "crates/dsr", "crates/vdrive", "crates/vhba", "crates/master", "crates/appcore", "crates/gui", "crates/ecc", "crates/diag", "crates/audio", "crates/burn", "crates/salvage", "crates/firewire", "crates/dv", "crates/diskfs", "crates/archive", "crates/net", "crates/notify", "crates/loader", "crates/android", "crates/zfs", "crates/raid", "crates/fbackup", "crates/unpack", "crates/flux", "crates/helper", "crates/unlock", "crates/acronis"]
 
 [workspace.package]
 version = "1.0.0-rc3"
@@ -14,3 +14,39 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Key derivation (PBKDF2, Argon2, BitLocker's SHA-256 stretch) is far too slow
+# unoptimised for the unlock tests (and for anyone running a debug build).
+[profile.dev.package.drivesalvage-unlock]
+opt-level = 3
+[profile.dev.package.sha1]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.serpent]
+opt-level = 3
+[profile.dev.package.twofish]
+opt-level = 3
+[profile.dev.package.camellia]
+opt-level = 3
+[profile.dev.package.kuznyechik]
+opt-level = 3
+[profile.dev.package.whirlpool]
+opt-level = 3
+[profile.dev.package.ripemd]
+opt-level = 3
+[profile.dev.package.streebog]
+opt-level = 3
+# Acronis backups: PBKDF2 with 2^20 rounds, zstd and LZ4 over whole disks.
+[profile.dev.package.drivesalvage-acronis]
+opt-level = 3
+[profile.dev.package.ruzstd]
+opt-level = 3
+[profile.dev.package.md-5]
+opt-level = 3

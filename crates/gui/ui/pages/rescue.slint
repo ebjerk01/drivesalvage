@@ -16,7 +16,8 @@ import { StatGrid } from "../components/statgrid.slint";
 import { SectorMap } from "../components/sectormap.slint";
 import { LogConsole } from "../components/logconsole.slint";
 import { CheckList } from "../components/checklist.slint";
-import { PageTitle, Banner, ListPane, PageTab } from "../components/pagekit.slint";
+import { PageTitle, Banner, ListPane, PageTab, StallBanner } from "../components/pagekit.slint";
+import { AppState } from "../state.slint";
 
 component Small inherits Text {
     wrap: word-wrap;
@@ -247,7 +248,7 @@ component RescueButtons {
         }
         if RescueState.busy: Button {
             text: RescueState.phase == PagePhase.stopping ? "Stopping…" : "Stop rescue";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: "Ctrl+.";
             enabled: RescueState.phase == PagePhase.working;
             hint: "Stop after the current read; the map is kept, so the rescue can continue later";
@@ -259,6 +260,7 @@ component RescueButtons {
 component JobPanel inherits Panel {
     in property <bool> narrow;
     title: "RESCUE";
+    if AppState.stall-shown && AppState.stall-page == "rescue": StallBanner { }
     HorizontalLayout {
         spacing: Theme.s2;
         VerticalLayout {

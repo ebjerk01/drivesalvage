@@ -8,6 +8,7 @@
 //! Provenance: original code; disc states per MMC-6 (READ DISC INFORMATION)
 //! where cited.
 
+pub mod acronis;
 pub mod alerts;
 pub mod archives;
 pub mod audio;
@@ -23,6 +24,7 @@ pub mod diagnostics;
 pub mod diskfiles;
 pub mod disks;
 pub mod ecc;
+pub mod encrypted;
 pub mod filebackup;
 pub mod human;
 pub mod images;

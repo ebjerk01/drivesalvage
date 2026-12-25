@@ -196,7 +196,7 @@ component CaptureButtons {
         }
         if TapeState.busy: Button {
             text: TapeState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: root.narrow ? "" : "Ctrl+.";
             enabled: TapeState.phase == PagePhase.working;
             hint: "Stop; what was saved so far is kept";

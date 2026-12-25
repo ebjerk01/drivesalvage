@@ -98,11 +98,12 @@ pub const KINDS: [(&str, Option<FileKind>); 6] = [
 /// A batch outcome's tone and badge word.
 pub fn outcome_look(o: Outcome) -> (Tone, &'static str) {
     match o {
-        Outcome::Done => (Tone::Good, "DONE"),
-        Outcome::DoneWithErrors => (Tone::Warn, "ERRORS"),
+        // The app's one vocabulary (src/status.rs) where a state applies.
+        Outcome::Done => (Tone::Good, crate::status::Status::Complete.word()),
+        Outcome::DoneWithErrors => (Tone::Warn, crate::status::Status::Damaged.word()),
         Outcome::NeedsAnotherPass => (Tone::Warn, "AGAIN"),
-        Outcome::Failed => (Tone::Bad, "FAILED"),
-        Outcome::Refused => (Tone::Unknown, "REFUSED"),
+        Outcome::Failed => (Tone::Bad, crate::status::Status::Failed.word()),
+        Outcome::Refused => (Tone::Warn, crate::status::Status::Blocked.word()),
         Outcome::Duplicate => (Tone::Neutral, "DUPLICATE"),
         Outcome::Skipped => (Tone::Neutral, "SKIPPED"),
     }
@@ -1058,19 +1059,24 @@ impl Library {
         }
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         match self.phase {
-            // The chip says what the line below it says.
+            // The background service runs a batch: the line below says so.
             Phase::Idle if self.service.as_ref().is_some_and(|s| s.batch.is_some()) => {
-                ("SERVICE", Tone::Accent)
+                Status::Working
             }
-            Phase::Idle => ("IDLE", Tone::Unknown),
-            Phase::Running => ("RUNNING", Tone::Accent),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("DONE", Tone::Good),
-            Phase::Problems => ("CHECK DISCS", Tone::Warn),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle => Status::idle(false, self.blocker().is_none()),
+            Phase::Running => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Problems => Status::Damaged,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 
     /// The service's line, when it runs.
@@ -1261,7 +1267,7 @@ mod tests {
         // While idle, the console's chip agrees with its line: the service
         // runs a batch.
         let was = std::mem::replace(&mut l.phase, Phase::Idle);
-        assert_eq!(l.word().0, "SERVICE");
+        assert_eq!(l.word().0, "WORKING");
         assert!(l.headline().0.contains("background service"));
         l.phase = was;
         assert!(

@@ -575,15 +575,32 @@ pub fn demo_burn_plan(r: &drivesalvage_appcore::burn::Request) -> drivesalvage_a
             target: "USB Flash Disk (/dev/sdx) · 16.0 GB, USB".into(),
             lines: vec![
                 format!(
-                    "Write 1.2 GB of {} from the start of the disk; everything there now is overwritten",
-                    image.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                    "The image {} (1.2 GB) is written from the start of the disk",
+                    image
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
                 ),
                 "The 14.8 GB after it are left as they are".into(),
             ],
+            overwrite: Some(drivesalvage_appcore::burn::Overwrite {
+                device: "/dev/sdx".into(),
+                name: "USB Flash Disk".into(),
+                size_bytes: 16_000_000_000,
+                write_bytes: 1_200_000_000,
+            }),
             checks: vec![
                 (true, false, "whole disk: sdx, not a partition".into()),
-                (true, false, "not a system disk: nothing of the running system is on it".into()),
-                (true, true, "storage signatures: a FAT file system (it is overwritten)".into()),
+                (
+                    true,
+                    false,
+                    "not a system disk: nothing of the running system is on it".into(),
+                ),
+                (
+                    true,
+                    true,
+                    "storage signatures: a FAT file system (it is overwritten)".into(),
+                ),
             ],
             needs_erase: false,
             error: None,
@@ -606,6 +623,7 @@ pub fn demo_burn_plan(r: &drivesalvage_appcore::burn::Request) -> drivesalvage_a
                     checks: Vec::new(),
                     needs_erase: true,
                     error: Some("this erases the disc's data: add --erase".into()),
+                    overwrite: None,
                 };
             }
             let audio = source
@@ -640,7 +658,10 @@ pub fn demo_burn_plan(r: &drivesalvage_appcore::burn::Request) -> drivesalvage_a
             );
             if audio {
                 lines.push(match write_offset.as_deref() {
-                    Some("auto") => "Audio shifted by the drive's write offset, +6 samples (drive database)".into(),
+                    Some("auto") => {
+                        "Audio shifted by the drive's write offset, +6 samples (drive database)"
+                            .into()
+                    }
                     Some(n) => format!("Audio shifted by {n} samples"),
                     None => "Audio written without write offset correction".into(),
                 });
@@ -661,6 +682,7 @@ pub fn demo_burn_plan(r: &drivesalvage_appcore::burn::Request) -> drivesalvage_a
                 checks: Vec::new(),
                 needs_erase: false,
                 error: None,
+                overwrite: None,
             }
         }
     }

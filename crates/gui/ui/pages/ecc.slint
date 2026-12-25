@@ -155,7 +155,7 @@ component EccButtons {
         }
         if EccState.busy: Button {
             text: EccState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: "Ctrl+.";
             enabled: EccState.phase == PagePhase.working;
             hint: "Stop; nothing is changed and no partial file is kept";

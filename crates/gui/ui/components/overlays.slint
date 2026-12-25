@@ -12,6 +12,9 @@ export component Toast {
     in property <bool> shown;
     /// The widest the toast may be (the window sets it).
     in property <length> max-text-width: 560px;
+    /// One line, elided (a narrow window's top bar); the full text is the
+    /// accessible label.
+    in property <bool> one-line;
     /// A button after the text ("" for none), e.g. "Stop waiting" while a
     /// drive does not answer. A toast with an action stays shown and is not
     /// dismissed by a click: it goes when its cause ends.
@@ -21,7 +24,7 @@ export component Toast {
     callback dismissed();
     callback action-clicked();
     width: Math.min(root.max-text-width, body.preferred-width);
-    height: Math.max(44px, body.preferred-height);
+    height: root.one-line ? 44px : Math.max(44px, body.preferred-height);
     opacity: root.shown ? 1 : 0;
     animate opacity { duration: Theme.reduced-motion ? 0ms : 160ms; }
     accessible-role: AccessibleRole.text;
@@ -49,7 +52,7 @@ export component Toast {
         padding-top: Theme.s2;
         padding-bottom: Theme.s2;
         spacing: Theme.s3;
-        Text { text: root.text; vertical-alignment: center; wrap: word-wrap; font-family: Theme.font-sans; font-size: Theme.t-body; color: Theme.text; }
+        Text { text: root.text; vertical-alignment: center; wrap: root.one-line ? no-wrap : word-wrap; overflow: elide; font-family: Theme.font-sans; font-size: root.one-line ? Theme.t-small : Theme.t-body; color: Theme.text; }
         if root.action != "": VerticalLayout {
             alignment: center;
             Button {
@@ -75,7 +78,10 @@ export component Dialog {
     in property <Tone> tone: Tone.neutral;
     in property <string> confirm-text: "OK";
     in property <string> cancel-text: "";
+    /// The safe answer (cancel) has the focus.
     in property <bool> destructive;
+    /// The confirm button is red: the answer destroys data.
+    in property <bool> danger;
     /// A third answer, between cancel and confirm ("" for none).
     in property <string> alt-text: "";
     callback alt();
@@ -176,7 +182,7 @@ export component Dialog {
                     }
                     ok := Button {
                         text: root.confirm-text;
-                        kind: root.destructive ? ButtonKind.danger : ButtonKind.primary;
+                        kind: root.danger ? ButtonKind.danger : root.destructive ? ButtonKind.secondary : ButtonKind.primary;
                         clicked => { root.confirmed(); }
                     }
                 }

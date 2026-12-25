@@ -114,7 +114,7 @@ fn work_log_from_the_keyboard() {
         ui.global::<WorklogState>().get_line_total() > 0
     });
     assert!(s.get_job_title().contains("HOLIDAY_2024"));
-    assert_eq!(s.get_job_word(), "DONE");
+    assert_eq!(s.get_job_word(), "DAMAGED");
     let all = s.get_line_total();
     // Only problems.
     let after = tab_to(&ui, "Only problems");
@@ -126,20 +126,20 @@ fn work_log_from_the_keyboard() {
     press(&ui, " ");
     assert!(s.get_only_problems());
     assert!(s.get_line_total() > 0 && s.get_line_total() < all);
-    // The filter: Problems shows the failed and the stopped job.
+    // The filter: Problems shows the failed, the stopped and the damaged job.
     tab_to(&ui, "Show jobs");
     press(&ui, Key::RightArrow);
     assert_eq!(s.get_filter(), 1);
-    assert_eq!(s.get_job_total(), 2);
+    assert_eq!(s.get_job_total(), 3);
     // A search narrows the list; Escape in the box clears it.
     s.invoke_set_search("wedding".into());
     assert_eq!(s.get_job_total(), 1);
     s.invoke_set_search("".into());
-    assert_eq!(s.get_job_total(), 2);
+    assert_eq!(s.get_job_total(), 3);
     // F5 reads the index again and keeps the filter.
     press(&ui, Key::F5);
     wait(&ui, "the reload", |ui| {
-        ui.global::<WorklogState>().get_job_total() == 2
+        ui.global::<WorklogState>().get_job_total() == 3
     });
 }
 
@@ -422,6 +422,11 @@ fn disc_library_stop_asks_first() {
     let (ui, app) = setup_with("library", Duration::from_millis(15));
     let s = ui.global::<LibraryState>();
     let a = ui.global::<AppState>();
+    // The sidebar's drive rows (Disc backup's drive list).
+    app.handle(drivesalvage_gui::runner::Msg::Drives(
+        drivesalvage_gui::backend::demo::demo_drives(),
+        None,
+    ));
     wait(&ui, "the drives", |ui| {
         ui.global::<LibraryState>().get_drives().row_count() >= 2
     });
@@ -432,6 +437,17 @@ fn disc_library_stop_asks_first() {
     });
     ctrl(&ui, Key::Return);
     assert_eq!(s.get_phase(), PagePhase::Working);
+    // The sidebar says which job holds the drives.
+    app.pump();
+    let rows: Vec<String> = a
+        .get_drives()
+        .iter()
+        .map(|d| format!("{} {}", d.device, d.state))
+        .collect();
+    assert!(
+        rows.iter().any(|r| r.ends_with("Library · reading")),
+        "{rows:?}"
+    );
     // Escape keeps the batch going.
     ctrl(&ui, ".");
     assert!(a.get_dialog_shown());
@@ -589,7 +605,7 @@ fn disc_library_retry_map_and_service() {
     assert!(s.get_service_batch());
     // The console's chip agrees with its line (here the retry batch's
     // result; while idle, the service's batch: src/library.rs tests).
-    assert_ne!(s.get_word(), "IDLE");
+    assert_ne!(s.get_word(), "NEEDS INPUT");
     assert_eq!(s.get_service_drives().row_count(), 2);
     assert!(!s.get_can_service_start(), "{}", s.get_service_start_hint());
     tab_to(&ui, "Pause intake");

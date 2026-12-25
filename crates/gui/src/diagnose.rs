@@ -159,16 +159,20 @@ impl Diagnose {
         }
     }
 
+    /// The badge: while asking and before a diagnosis the page's state;
+    /// after one, the device's state (its verdict, in its tone).
     pub fn word(&self) -> (&'static str, Tone) {
+        use crate::status::Status;
         if self.busy() {
-            return ("ASKING", Tone::Accent);
+            return Status::Working.pair();
         }
         if self.error.is_some() {
-            return ("ERROR", Tone::Bad);
+            return Status::Failed.pair();
         }
         match &self.view {
             Some(v) => (state_word(v.state), state_tone(v.state)),
-            None => ("READY", Tone::Neutral),
+            None if self.devices.is_empty() && self.loaded => Status::Blocked.pair(),
+            None => Status::idle(false, !self.busy() && self.selected.is_some()).pair(),
         }
     }
 

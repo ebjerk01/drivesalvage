@@ -135,6 +135,22 @@ pub struct Plan {
     pub needs_erase: bool,
     /// Why it was refused.
     pub error: Option<String>,
+    /// What a write to a disk (a USB stick) destroys: shown as a warning
+    /// of its own, not as one line among the others.
+    pub overwrite: Option<Overwrite>,
+}
+
+/// The part of a disk a write overwrites.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Overwrite {
+    /// "/dev/sdb".
+    pub device: String,
+    /// "DSTEST Stick".
+    pub name: String,
+    /// The whole disk.
+    pub size_bytes: u64,
+    /// Written from the start of the disk; what was there is lost.
+    pub write_bytes: u64,
 }
 
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -310,10 +326,18 @@ pub fn usb_plan(v: &Value) -> Plan {
     }
     let write = pl["write_bytes"].as_u64().unwrap_or(0);
     if write > 0 {
-        p.lines.push(format!(
-            "Write {} from the start of the disk; everything there now is overwritten",
-            human::bytes(write)
-        ));
+        p.overwrite = Some(Overwrite {
+            device: str_of(id, "device").to_owned(),
+            name: format!(
+                "{} {}",
+                str_of(id, "vendor").trim(),
+                str_of(id, "model").trim()
+            )
+            .trim()
+            .to_owned(),
+            size_bytes: id["size_bytes"].as_u64().unwrap_or(0),
+            write_bytes: write,
+        });
         let left = pl["leftover_bytes"].as_u64().unwrap_or(0);
         if left > 0 {
             p.lines.push(format!(
@@ -779,6 +803,18 @@ mod tests {
                        {"name": "storage signatures", "status": "warn", "detail": "zfs"}]}}));
         assert!(u.ok);
         assert_eq!(u.identity.as_deref(), Some("S1"));
+        // What is destroyed is its own field, not a line among the others.
+        let o = u.overwrite.as_ref().unwrap();
+        assert_eq!(
+            (
+                o.device.as_str(),
+                o.name.as_str(),
+                o.size_bytes,
+                o.write_bytes
+            ),
+            ("/dev/sdz", "DSTEST Stick", 67_108_864, 1_048_576)
+        );
+        assert!(!u.lines.iter().any(|l| l.contains("overwritten")));
         assert!(
             u.target.starts_with("DSTEST Stick (/dev/sdz)"),
             "{}",

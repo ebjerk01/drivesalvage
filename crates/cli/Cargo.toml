@@ -49,6 +49,12 @@ drivesalvage-loader = { path = "../loader" }
 drivesalvage-raid = { path = "../raid" }
 # GPL-3.0-or-later (this workspace): file backups (backup).
 drivesalvage-fbackup = { path = "../fbackup" }
+# GPL-3.0-or-later (this workspace): encrypted volumes with the user's key (unlock).
+drivesalvage-unlock = { path = "../unlock" }
+# GPL-3.0-or-later (this workspace): Acronis True Image backups (acronis).
+drivesalvage-acronis = { path = "../acronis" }
+# Apache-2.0: the password prompt without echo (unlock, disk --unlock).
+rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"

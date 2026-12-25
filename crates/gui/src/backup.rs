@@ -86,6 +86,8 @@ pub struct Notice {
 #[derive(Debug, Clone, Default)]
 pub struct Backup {
     pub drives: Vec<DriveInfo>,
+    /// The drive list was read at least once.
+    pub listed: bool,
     pub selected: Option<usize>,
     pub disc: Option<DiscInfo>,
     /// Why there is no disc ("Insert a disc", a probe error).
@@ -139,6 +141,7 @@ impl Backup {
     pub fn set_drives(&mut self, list: Vec<DriveInfo>) {
         let current = self.selected_drive().map(|d| d.device.clone());
         self.drives = list;
+        self.listed = true;
         if let Some(i) = self.preferred() {
             self.prefer = None;
             self.selected = Some(i);
@@ -238,6 +241,26 @@ impl Backup {
             Some("Insert a disc with data")
         } else {
             None
+        }
+    }
+
+    /// The page's state (the header chip), in the app's one vocabulary.
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
+        match self.phase {
+            Phase::Idle => Status::idle(
+                self.listed && self.drives.is_empty(),
+                self.start_blocker().is_none(),
+            ),
+            Phase::Running => Status::Working,
+            Phase::Cancelling => Status::Stopping,
+            // Every file intact, but sectors outside the files unreadable:
+            // the image still lost something.
+            Phase::Done => Status::finished(self.failed),
+            Phase::Damaged => Status::Damaged,
+            // Stopped by an error, not by the user.
+            Phase::Stopped if self.attention => Status::Failed,
+            Phase::Stopped => Status::Stopped,
         }
     }
 
@@ -540,7 +563,7 @@ impl Backup {
             })
             .unwrap_or(p.failed);
         vec![
-            ("DONE".into(), pct, Tone::Accent),
+            ("READ".into(), pct, Tone::Accent),
             (
                 "FAILED".into(),
                 human::count(unreadable),
@@ -591,7 +614,7 @@ impl Backup {
                 "FILES DAMAGED".into(),
                 human::count(n("damaged_files")),
                 if n("damaged_files") > 0 {
-                    Tone::Bad
+                    Tone::Warn
                 } else {
                     Tone::Neutral
                 },
@@ -645,9 +668,15 @@ impl Backup {
         }
         if selected {
             return match (&self.disc, self.phase) {
-                (_, Phase::Damaged) => ("Finished with damage".into(), Tone::Warn, false, -1.0),
-                (_, Phase::Done) => ("Finished".into(), Tone::Good, false, -1.0),
-                (Some(_), _) => ("Ready".into(), Tone::Good, false, -1.0),
+                (_, Phase::Damaged | Phase::Done) => {
+                    let st = self.status();
+                    (st.label().into(), st.tone(), false, -1.0)
+                }
+                // "Ready" only when Start backup is enabled.
+                (Some(_), _) if self.start_blocker().is_none() => {
+                    ("Ready".into(), Tone::Accent, false, -1.0)
+                }
+                (Some(_), _) => ("Disc inserted".into(), Tone::Neutral, false, -1.0),
                 (None, _) => (self.disc_message.clone(), Tone::Unknown, false, -1.0),
             };
         }

@@ -42,6 +42,22 @@ impl StallView {
     }
 }
 
+/// The app's words for a stalled command: what is stalled and for how
+/// long, and what the banner's own button does. The command line's
+/// message names Ctrl-C; an app names its buttons instead (its stop
+/// shortcut is Ctrl+.).
+pub fn app_message(n: &drivesalvage_transport::StallNotice) -> String {
+    let at = n.lba.map(|l| format!(" at LBA {l}")).unwrap_or_default();
+    format!(
+        "No answer for {} s ({}{at}; its timeout is {} s). Stop waiting keeps \
+         what was read and ends the run, as the job's Stop (Ctrl+.) does. \
+         Replugging the drive or its USB bridge usually frees it.",
+        n.waited.as_secs(),
+        n.command,
+        n.timeout.as_secs()
+    )
+}
+
 /// Follows the process's stall for one window.
 #[derive(Debug, Default)]
 pub struct StallWatch {
@@ -56,7 +72,7 @@ impl StallWatch {
     /// Looks at the process's stall now.
     pub fn poll(&mut self) -> StallView {
         self.update(
-            drivesalvage::stall::current_message(),
+            drivesalvage::stall::current().map(|n| app_message(&n)),
             drivesalvage::stall::stop_requested(),
         )
     }
@@ -100,6 +116,25 @@ impl StallWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_names_its_buttons_not_ctrl_c() {
+        let n = drivesalvage_transport::StallNotice {
+            phase: drivesalvage_transport::StallPhase::Stalled,
+            command: "READ (10)",
+            opcode: 0x28,
+            lba: Some(1234),
+            waited: std::time::Duration::from_secs(95),
+            timeout: std::time::Duration::from_secs(30),
+        };
+        let m = app_message(&n);
+        assert!(
+            m.contains("95 s") && m.contains("READ (10) at LBA 1234"),
+            "{m}"
+        );
+        assert!(m.contains("Stop waiting") && m.contains("Ctrl+."), "{m}");
+        assert!(!m.contains("Ctrl-C"), "{m}");
+    }
 
     // Only the pure transitions: the process-wide stop request is not
     // touched here (other tests of this crate run watched transports).

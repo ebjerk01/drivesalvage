@@ -25,6 +25,16 @@ export global AppState {
     in-out property <bool> toast-action-enabled: true;
     in-out property <string> toast-action-hint;
     callback toast-action-clicked();
+    // A drive that stopped answering: a banner in the status panel of the
+    // page whose job waits (stall-page), or at the top of any other page.
+    in-out property <bool> stall-shown;
+    in-out property <string> stall-text;
+    in-out property <string> stall-page;
+    in-out property <string> stall-page-title;
+    in-out property <string> stall-action;
+    in-out property <bool> stall-action-enabled: true;
+    in-out property <string> stall-action-hint;
+    callback stall-action-clicked();
     // Confirm dialog.
     in-out property <bool> dialog-shown;
     in-out property <string> dialog-title;
@@ -32,7 +42,10 @@ export global AppState {
     in-out property <Tone> dialog-tone;
     in-out property <string> dialog-confirm;
     in-out property <string> dialog-cancel;
+    // The safe answer has the focus.
     in-out property <bool> dialog-destructive;
+    // The confirm button is red: the answer destroys data.
+    in-out property <bool> dialog-danger;
     // A third answer between cancel and confirm ("" for none).
     in-out property <string> dialog-alt;
     // The pages Ctrl+1 … Ctrl+9 open (the first nine, in the 1.0.0-rc2 order).
@@ -79,6 +92,9 @@ export global BackupState {
     in-out property <bool> ecc-available;
     // Job.
     in-out property <JobPhase> phase;
+    // The page's state in the app's one vocabulary (src/status.rs).
+    in-out property <string> word: "NEEDS INPUT";
+    in-out property <Tone> word-tone: Tone.neutral;
     in-out property <bool> can-start;
     in-out property <string> start-hint;
     in-out property <bool> can-cancel;
@@ -133,6 +149,7 @@ export global BackupState {
     callback open-folder();
     callback eject-disc();
     callback new-backup();
+    in property <int> map-epoch;
     callback map-geometry(int, int);
     pure callback map-describe(int) -> string;
     callback map-zoom-in(int);
@@ -162,6 +179,7 @@ export global GalleryState {
     in-out property <[DriveView]> drives;
     in-out property <string> field-text;
     in-out property <string> picked;
+    in property <int> map-epoch;
     callback map-geometry(int, int);
     pure callback map-describe(int) -> string;
     callback map-zoom-in(int);

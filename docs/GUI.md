@@ -36,7 +36,7 @@ app (`drivesalvage-ui`, removed after rc3; see History below).
 | Data tapes & archives | two tabs. Read a tape: the SCSI tape drives (`appcore::datatape`; sysfs, the device filter applies), the drive's identity, cartridge, density and TapeAlert flags (log page 12h only, never 2Eh), the read options of `tape read` (folder, retries, bad blocks in a row, tape files, buffer, variable blocks), the read as a logged job with live counts (tape files, blocks, data, bad blocks), stop asks first, the tape files with their format and an Open button each (an MTF or LTFS tape opens as a whole); rewind, load, unload and "Rewind first" only with **Allow tape motion** (off by default, explained on the page). Archives: open an archive, an NTBackup / Backup Exec `.bkf`, a tape read folder or a `file-NNNN.bin` with its mapfile (`appcore::archives` over `drivesalvage-unpack`); what it is, its MTF backup sets (encrypted and password-protected sets listed and explained, never decrypted), **Add next tape/file…** for a backup that spans media; the member tree with intact / damaged / lost / encrypted / unsupported, a filter, marks (Space), the damaged byte ranges of the selected member; extract the chosen members or all into a new folder (damaged ones only when asked, with zeros and a note), Open folder. Nothing is ever written to a tape |
 | File backup | saved backup jobs (`appcore::filebackup` over `drivesalvage-fbackup`) with their health (ok, partial, failed, stopped, missed, never, running); Run now with progress and a verdict; the snapshots of the selected job and a browser of a snapshot's folders; restore a whole snapshot or one file or folder into a new or empty folder (damaged files named); check (quick or full) with repair; retention: dry run first (keep/remove per snapshot with the reason), then prune after a question, and the rules saved as the job's own;  the schedule switch (a systemd user timer, off by default); a new job, edit a job (sources, repository, leave-out patterns), delete a job (asks first; the repository and its snapshots are kept) |
 | Create image | a folder mastered into an ISO 9660 / Joliet / Rock Ridge / UDF image (`appcore::images`, `drivesalvage-master`): level, UDF version and bridge, El Torito BIOS/UEFI boot images you supply, hybrid MBR/GPT, a fixed date, ISO or BIN/CUE; a live preview of the layout; progress with a percentage; an existing file is never overwritten; "Burn this image" |
-| Burn | an image, a folder or an audio CD (CUE/BIN with audio tracks) to a disc, or an image to a USB stick (`appcore::burn`): the dry run first (drive and medium checks, the plan, whether the disc must be erased), speed, test write (simulation), erase, multisession, read back and compare, write offset from the drive database or a number; the write needs Writing on in Settings, the identity typed exactly and a question; progress, stop (asks first), the verify verdict. Tests use the demo backend only |
+| Burn | an image, a folder or an audio CD (CUE/BIN with audio tracks) to a disc, or an image to a USB stick (`appcore::burn`): the dry run first (drive and medium checks, the plan, whether the disc must be erased), speed, test write (simulation), erase, multisession, read back and compare, write offset from the drive database or a number; the write needs Writing on in Settings (when it is off a "Writing is turned off" banner opens that setting), the identity typed exactly (a live ✓/✗ under the field) and a question; what is overwritten is a red row with the device and size in bold, and the write button names them ("Overwrite /dev/sdx (16.0 GB)…"); progress, stop (asks first), the verify verdict. Tests use the demo backend only |
 | Error correction | ECC files for images (`appcore::ecc`): verify, repair to a new file (the image is never changed), protect (create `IMAGE.ecc`, low / normal / high), augment for a disc, repair a recovery project; live steps, stop (asks first), verdict and details. Folders are not supported by the ECC format |
 | Virtual drives | the vdrive daemon's drives and data views (`appcore::vdrives`): add an image or project (replaying damage off by default), change disc, eject or close, remove (asks first); open a data track's files; start and stop the service, start at login; the list kept current every two seconds while the page is shown; errors in plain words |
 | Tape capture | a DV camcorder over FireWire (`appcore::tape`): the camera's state (no FireWire card, no camera, no access with the udev fix and Copy commands, connected, simulated), tape status and transport, capture settings, live capture with scenes, stop (asks first), recover damaged frames, MP4 copies, open an earlier project; `DRIVESALVAGE_UI_DV_SIM` uses the simulator |
@@ -144,8 +144,9 @@ prefix of rc1 and rc2):
 
 ## Design system "console"
 
-A dark recovery console: quiet surfaces, one amber accent for what is
-happening now, colour reserved for meaning. Components take every colour,
+A dark recovery console: quiet surfaces, one blue accent for what is
+happening now, colour reserved for meaning (the accent is a different hue
+from every status colour, so "selected" never reads as "warning"). Components take every colour,
 size and font from `Theme`; none is written into a component.
 
 | Token | Value | Use |
@@ -153,9 +154,9 @@ size and font from `Theme`; none is written into a component.
 | `bg` / `panel` / `raised` / `sunken` | #0d0f12 / #15191e / #1c2128 / #0a0c0e | window, panels, cards and inputs, map and log wells |
 | `line` / `line-strong` | #2a313a / #3b444f | borders |
 | `text` / `text-dim` / `text-faint` | #e7e9ec / #9aa4af / #8a94a0 | text levels |
-| `accent` (+ hover, pressed, `on-accent`, tint) | #eda81a | the brand amber: selection, focus, primary action, the drive at work |
+| `accent` (+ hover, pressed, `on-accent`, tint) | #5aa2f8 (#7ab5fa, #3b88e6, #0a1626, #14243a) | selection, primary action, the drive at work; a selected option is a tint fill, the keyboard focus a ring, so the two never look alike |
 | `good` / `warn` / `bad` / `unknown` | #45c27a / #ff9a52 / #ff6b66 / #8e99a6 | semantic states, with tints for badges |
-| `danger` / `on-danger` | #b93431 / #fff | destructive buttons |
+| `danger` / `on-danger` | #b93431 / #fff | buttons that destroy data: overwrite, write or erase a device, prune, remove snapshots, delete ripped tracks. Stop, Cancel and "Delete job…" (which keeps the data) are neutral outlined buttons |
 | `map-*` | read #2a8a50, retried #36aec4, not tried #2c333c, pending #ff9a52, unreadable #ff4d4a, gap #6f62a8 | sector map cells |
 | `s1` … `s6` | 4, 8, 12, 16, 24, 32 px | spacing |
 | `r-sm` / `r-md` / `r-lg` | radii | |
@@ -164,8 +165,8 @@ size and font from `Theme`; none is written into a component.
 | `reduced-motion` | bool | stops the spinner, pulsing lights and live map pulse (Settings page toggle, saved as `gui_reduced_motion`) |
 
 A light palette with the same roles (`src/theme.rs`, `LIGHT`: surfaces
-#f3f4f6 / #ffffff / #f9fafb / #e9ecef, text #14181d, a darker amber
-#8a5800 for the accent and focus, darker tones) is applied when Settings
+#f3f4f6 / #ffffff / #f9fafb / #e9ecef, text #14181d, a darker blue
+#1f5fc0 for the accent and focus, darker tones) is applied when Settings
 asks for light, or for "Follow the system" on a light desktop (Slint's
 `Palette.color-scheme`); `DARK` mirrors the defaults below.
 
@@ -175,6 +176,41 @@ surface at 4.5:1, text on filled buttons and badges at 4.5:1, the focus ring
 and map states at 3:1 against their background. "Not tried" cells are meant
 to recede and are only required to be distinguishable (1.3:1); read and
 unreadable cells must also differ in luminance, not only in hue.
+
+### One status vocabulary
+
+Every badge, dot and summary line says the state in the same words, and
+which word applies is decided in Rust (`src/status.rs`, unit-tested; the
+page state machines call `Status::idle`, `Status::finished` and
+`outcome_tone`), never in `.slint`:
+
+| State | Tone | When |
+| --- | --- | --- |
+| NEEDS INPUT | neutral | something must be chosen before the page can act |
+| BLOCKED | warn | the page cannot act (no drive, writing turned off, a refusal) |
+| READY | accent | only while the page's primary action is enabled |
+| WORKING / STOPPING | accent | a job runs / is ending |
+| COMPLETE | good | finished, nothing lost |
+| DAMAGED ("Finished with damage") | warn | finished, something unreadable or damaged |
+| STOPPED | warn | the user stopped it; what was done is kept |
+| FAILED | bad | an error ended it |
+| PREVIEW | neutral | a dry run finished; nothing was changed |
+
+A result line takes its colour from the outcome (`line_tone`), so a
+damaged result is never green. The Work log rows (`End::Damaged`: the
+job's end record says `damaged`), the Images dots and Disk rescue's live
+stats and Summary use the same states for the same job.
+
+Questions (`app::Ask`): `Plain`, `Careful` (stop a job, delete a job or
+preset: an outlined confirm button) and `Destroys` (a red confirm button:
+burning, pruning, stopping a rip that deletes its tracks).
+
+A drive that stops answering shows a persistent banner ("Drive not
+answering", the time and command, **Stop waiting**) at the top of the
+job's own status panel; on any other page a strip above the page says
+the same with "Show the job". Job results stay in the page's result panel.
+Toasts are only for confirmations (saved, ejected, copied), and sit over
+the sidebar foot (wide) or in the top bar (narrow), never over a control.
 
 ### Components
 
@@ -191,7 +227,9 @@ keeps Tab inside, Escape cancels, the safe button has the focus in a
 destructive question); `Sidebar`. The gallery page (`--demo`, or
 `--gallery`) shows them all. The pages beyond Disc backup add
 (`components/pagekit.slint`): `PageTitle`, `PageTab`, `Segmented`,
-`Chooser`, `SearchField`, `Banner`, `PropList`, `HopChain`, `ListPane`
+`Chooser`, `SearchField`, `Banner`, `Subtitle` (a page subtitle that
+always takes two lines, so the header never changes height),
+`StallBanner`, `PropList`, `HopChain`, `ListPane`
 (virtualised two-line rows; Up/Down/PgUp/PgDn/Home/End) and `LogTable`.
 
 Behaviour: every control is reachable with Tab in reading order and shows
@@ -229,7 +267,8 @@ and `create-done`, `ecc-*` plus `ecc-repaired`, `vdrives-*`, `tape-*` plus
 `backup-files-filter`, `backup-repair-ecc`, `library-contents`,
 `library-read-again`, `library-kind`, `library-duplicates`,
 `library-weekly`, `audio-verified`, `salvage-preview`, `files-zvol`,
-`backup-light`, `library-light`, `files-light`,
+`backup-light`, `library-light`, `files-light`, `app-stall-elsewhere`,
+`burn-usb-match`, `burn-usb-light`, `app-toast`,
 `settings-*` plus `settings-general`, `about-*`, `archives-*` plus
 `archives-motion`, `archives-nodrive`, `archives-open`, `archives-sets`,
 `archives-spanned`, `archives-extracted` and `archives-cannot`; `--only` takes a part of the name) at 1280x800 and 420x800 (or each `--size`,
@@ -301,10 +340,13 @@ runs it on the installed package).
   measures a line of button labels in each family and checks that the
   fallback order is narrowest first. CI installs `fonts-inter
   fonts-jetbrains-mono fonts-dejavu-core fonts-noto-core`; `scripts/check.sh`
-  says when Inter is missing locally. `tests/stall.rs` stalls a
-  watched mock drive and checks the stall toast, "Stop waiting" (the read
-  is abandoned) and that the toast and the stop request go with the
-  stall.
+  says when Inter is missing locally. `panels_fit_and_headers_hold_still` renders every screenshot
+  state at 1280x800 and 420x800 and fails if a panel runs past the side
+  of the window or a page's header is a different height in another of
+  its states (idle against working). `tests/stall.rs` stalls a
+  watched mock drive and checks the stall banner, "Stop waiting" (the read
+  is abandoned), that no toast is used, that the text names Ctrl+. (not
+  Ctrl-C), and that the banner and the stop request go with the stall.
 - `scripts/vtest/guitest.sh` (needs vhba and xorriso): a DSTEST virtual
   drive with replayed damage; backup, retry and re-export driven from the
   keyboard with the real backend, limited to that drive; then a two-track
@@ -339,7 +381,7 @@ source is in the git history (the 1.0.0-rc3 release).
 
 | Page | Done in Slint | Missing or different in Slint |
 | --- | --- | --- |
-| App window | sidebar with a drawer on narrow windows; Ctrl+Return, Ctrl+., F5; Ctrl+1…9 open the GTK app's pages in its order (Disc backup, Audio CD, Disc library, Disk rescue, Files, Diagnose, Images, Salvage, Create image; each sidebar row shows its key, File backup has none); Ctrl+, Settings, Ctrl+O open an image, Ctrl+? the shortcuts sheet, Ctrl+Q quit, F10 and the ⋮ button the main menu (Settings, Keyboard shortcuts, About, Quit); closing or quitting while a job runs asks first ("Show the job" / "Keep running"); a desktop notification when a job ends (Settings "notify when a job ends", `drivesalvage-notify` as the GTK app); the Settings colour scheme (system, light, dark); a drive that stops answering (`drivesalvage::stall`) shows as a toast with the time so far and **Stop waiting**, which ends the wait as the GTK banner does (the run saves what it has; `appcore::stall`); the toast stays while the stall lasts | the sidebar keeps its own order (File backup 4th) |
+| App window | sidebar with a drawer on narrow windows; Ctrl+Return, Ctrl+., F5; Ctrl+1…9 open the GTK app's pages in its order (Disc backup, Audio CD, Disc library, Disk rescue, Files, Diagnose, Images, Salvage, Create image; each sidebar row shows its key, File backup has none); Ctrl+, Settings, Ctrl+O open an image, Ctrl+? the shortcuts sheet, Ctrl+Q quit, F10 and the ⋮ button the main menu (Settings, Keyboard shortcuts, About, Quit); closing or quitting while a job runs asks first ("Show the job" / "Keep running"); a desktop notification when a job ends (Settings "notify when a job ends", `drivesalvage-notify` as the GTK app); the Settings colour scheme (system, light, dark); a drive that stops answering (`drivesalvage::stall`) shows as a banner in the job's status panel (or a strip above any other page) with the time so far and **Stop waiting**, which ends the wait as the GTK banner did (the run saves what it has; `appcore::stall`); the banner stays while the stall lasts | the sidebar keeps its own order (File backup 4th) |
 | Disc backup | drive, disc, eject, polling; folder, read passes, extract files, eject when finished, the error-correction switch; start, open project, cancel, read damaged areas again, re-export, open folder; live map; verdict; file list with a filter (all, damaged and lost, intact), Open file and Open files folder; Save damaged files… (every file, damaged ones with zeros, into a new folder); Repair with ECC… (an ECC file or the built-in data, then re-export) | — |
 | Audio CD | drive, read disc, tracks with CD-TEXT, ISRC, MCN; folder, name, mode, FLAC/WAV, read offset; AccurateRip; MusicBrainz names with a chooser for several releases; live rip, results, open folder; Verify a rip… checks an earlier rip's `NAME.json` | — |
 | Disc library | library folder, drives, batch name; presets (apply, save, delete); duplicates, copy protection, limits; start, stop, retry the discs that need another pass; drive cards, live map, queue (a row opens its disc's folder); batch reports (the report opens when a batch ends); catalogue search and filter by kind of file, photo thumbnails; a disc's tracks and files, open an extracted file, Read again for one disc; disc title and notes; Duplicates…; Open library folder; export HTML, rebuild; library check and the weekly check (the same systemd user timer as the GTK app); service: run in the service, intake, stop batch, stop drive, eject; the chip says SERVICE while the service runs a batch | read passes, extract files, minutes per disc and the sound are set in Settings (shared with the GTK app), not repeated on the page: they rarely change per batch and the page is already dense |

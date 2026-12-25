@@ -101,6 +101,52 @@ pub fn running(app: &App) -> Vec<&'static str> {
     v
 }
 
+/// Which other page's job holds an optical drive, as the sidebar says it
+/// ("Library · reading"); Disc backup's own job shows on its drive card.
+pub fn drive_owner(app: &App, node: &std::path::Path) -> Option<String> {
+    let p = &app.pages;
+    {
+        let a = p.audio.state.borrow();
+        if a.busy() && a.device().is_some_and(|d| d.node == node) {
+            return Some("Audio CD · ripping".into());
+        }
+    }
+    {
+        let l = p.library.state.borrow();
+        if l.busy()
+            && l.drives
+                .iter()
+                .zip(&l.use_drive)
+                .any(|(d, u)| *u && d.node == node)
+        {
+            return Some("Library · reading".into());
+        }
+    }
+    {
+        let b = p.burn.state.borrow();
+        if b.busy() && b.current_target().is_some_and(|t| t.node == node) {
+            return Some("Burn · writing".into());
+        }
+    }
+    None
+}
+
+/// The pages whose jobs read a drive through the stall watch, and show a
+/// stall in their own status panel.
+pub const STALL_PAGES: [&str; 4] = ["backup", "audio", "library", "rescue"];
+
+/// The page whose job waits for a stalled drive: the first running job of
+/// a page that reads drives ("" when none runs, e.g. a probe).
+pub fn stall_page(app: &App) -> &'static str {
+    let now = running(app);
+    STALL_PAGES
+        .iter()
+        .copied()
+        .find(|p| now.contains(p))
+        .or_else(|| now.first().copied())
+        .unwrap_or("")
+}
+
 /// How the job of page `id` ended: finished (true) or stopped, and a line.
 fn ended(app: &App, id: &str) -> (bool, String) {
     let p = &app.pages;
@@ -174,6 +220,10 @@ fn ended(app: &App, id: &str) -> (bool, String) {
 pub fn watch(app: &App) {
     let now = running(app);
     let before = app.jobs_seen.replace(now.clone());
+    if before != now {
+        // The sidebar's drive rows say which job holds a drive.
+        app.render();
+    }
     for id in before.into_iter().filter(|id| !now.contains(id)) {
         let (ok, summary) = ended(app, id);
         job_finished(app, title(id), &summary, ok);

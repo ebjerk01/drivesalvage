@@ -354,7 +354,14 @@ pub fn refresh(app: &App) -> bool {
 
 /// Ask a page's question in the app's dialog; the answer comes back in
 /// [`dialog_answer`] with the same `id`.
-pub fn ask(app: &App, id: u32, title: &str, body: &str, confirm: &str, destructive: bool) {
+pub fn ask(
+    app: &App,
+    id: u32,
+    title: &str,
+    body: &str,
+    confirm: &str,
+    destructive: impl Into<crate::app::Ask>,
+) {
     app.show_dialog(
         crate::app::DialogAction::Page(id),
         title,

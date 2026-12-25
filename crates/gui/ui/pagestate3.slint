@@ -50,6 +50,13 @@ export global BurnState {
     in-out property <bool> can-write;
     in-out property <string> write-hint;
     in-out property <string> write-label: "Write…";
+    // The write changes what is on the medium (not a test write).
+    in-out property <bool> write-danger: true;
+    // What the write destroys (device and size in bold, then what happens).
+    in-out property <string> danger-head;
+    in-out property <string> danger-text;
+    // The typed identity: 0 nothing typed, 1 matches, 2 does not match.
+    in-out property <int> typed-match;
     // The write.
     in-out property <PagePhase> phase;
     in-out property <bool> busy;

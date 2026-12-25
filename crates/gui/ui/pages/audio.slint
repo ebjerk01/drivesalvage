@@ -13,7 +13,8 @@ import { AudioState, PagePhase, TrackRow } from "../pagestate.slint";
 import { Button, ButtonKind, Toggle, Stepper, Field, FilePicker, Badge, StatusLight, Spinner, ProgressBar, Overline, Panel, FocusRing } from "../components/controls.slint";
 import { StatGrid } from "../components/statgrid.slint";
 import { SectorMap } from "../components/sectormap.slint";
-import { PageTitle, PageActions, Banner, Segmented, Chooser, PageTab } from "../components/pagekit.slint";
+import { PageTitle, PageActions, Banner, Segmented, Chooser, PageTab, StallBanner } from "../components/pagekit.slint";
+import { AppState } from "../state.slint";
 
 component DiscPanel inherits Panel {
     in property <bool> narrow;
@@ -180,7 +181,7 @@ component RipButtons {
         }
         if root.part != 2 && AudioState.busy: Button {
             text: AudioState.phase == PagePhase.stopping ? "Stopping…" : "Stop rip";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: "Ctrl+.";
             enabled: AudioState.phase == PagePhase.working;
             hint: "Stop the rip; nothing is kept";
@@ -192,6 +193,7 @@ component RipButtons {
 component JobPanel inherits Panel {
     in property <bool> narrow;
     title: "SECURE RIP";
+    if AppState.stall-shown && AppState.stall-page == "audio": StallBanner { }
     HorizontalLayout {
         spacing: Theme.s2;
         VerticalLayout {

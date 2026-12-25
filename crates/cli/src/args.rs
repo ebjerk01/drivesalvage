@@ -60,12 +60,15 @@ USAGE:
     drivesalvage unpack info|list|extract <IMAGE> [--map MAPFILE] [-o DIR]
                        [--include-damaged] [--force] [--json]
                        [--progress text|jsonl|none]
+    drivesalvage acronis info|verify|export <BACKUP> [-o OUT.img] [--backup-version N]
+                       [--backup-part N] [--key-file F | --password-stdin] [--json]
     drivesalvage raid examine|lvm|guess MEMBER... [--json]
     drivesalvage floppy info|decode|map <INPUT> [-o OUT.img] [--map OUT.map]
                        [--format NAME] [--json] (flux .scp/.hfe/KryoFlux,
                        .g64, sector .imd/.td0; writes raw, .d64, .dc42;
                        see drivesalvage floppy --help)
     drivesalvage raid assemble MEMBER... (-o OUT.img | --volume OUT.dsvol) [--layout SPEC] [--lv VG/LV]
+    drivesalvage unlock info|test|export <IMAGE> [--partition N] [--key-file F | --password-stdin]
     drivesalvage inspect <IMAGE> [--verify] [--json]
     drivesalvage hash <IMAGE> [--name NAME] [--dat-out FILE.dat] [--force]
                        [--json] [--progress text|jsonl|none]
@@ -303,6 +306,22 @@ COMMANDS:
                multi-revolution voting with weak sector report, a sector
                image (raw, D64, DiskCopy 4.2) plus mapfile for disk files.
                See drivesalvage floppy --help and docs/FLOPPY.md.
+    acronis info / verify / export
+               Acronis True Image backups, read-only: .tibx disk and
+               partition images (every version, incremental and
+               differential, split files, AES with your password) open in
+               disk parts/files/extract or export as an image plus mapfile;
+               .tib file backups list and extract with unpack. Damaged or
+               missing chunks stay unreadable. See drivesalvage acronis
+               --help and docs/ACRONIS.md.
+    unlock info / test / export
+               Encrypted volumes opened with your own password, key file or
+               recovery key: LUKS1, LUKS2, VeraCrypt, TrueCrypt, BitLocker.
+               Header copies and key slots (info, no key needed), testing a
+               key, writing the decrypted volume plus mapfile (export); `disk
+               files/extract --unlock` read the files in place. Unrescued
+               sectors stay unreadable. No guessing, no brute force. See
+               drivesalvage unlock --help and docs/ENCRYPTED.md.
     raid examine / assemble / lvm / guess
                Multi-disk volumes, read-only: Linux md RAID (superblocks 0.90
                and 1.x; linear, RAID 0/1/4/5/6/10) assembled from member images
@@ -994,6 +1013,8 @@ pub enum Command {
     Android(Vec<String>),
     /// `raid ...`: arguments after `raid`, parsed by `raid::parse`.
     Raid(Vec<String>),
+    /// `unlock ...`: arguments after `unlock`, parsed by `unlock::parse`.
+    Unlock(Vec<String>),
     /// `inspect ...`: arguments after `inspect`, parsed by `convert::parse_inspect`.
     Inspect(Vec<String>),
     /// `convert ...`: arguments after `convert`, parsed by `convert::parse_convert`.
@@ -1050,6 +1071,8 @@ pub enum Command {
     Unpack(Vec<String>),
     /// `floppy ...`: arguments after `floppy`, parsed by `floppy::parse`.
     Floppy(Vec<String>),
+    /// `acronis ...`: arguments after `acronis`, parsed by `acronis::parse`.
+    Acronis(Vec<String>),
 }
 
 fn parse_kind(s: &str) -> Result<Interface, String> {
@@ -1078,6 +1101,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("disk") => return Ok(Command::Disk(args[1..].to_vec())),
         Some("android") => return Ok(Command::Android(args[1..].to_vec())),
         Some("raid") => return Ok(Command::Raid(args[1..].to_vec())),
+        Some("unlock") => return Ok(Command::Unlock(args[1..].to_vec())),
         Some("inspect") => return Ok(Command::Inspect(args[1..].to_vec())),
         Some("convert") => return Ok(Command::Convert(args[1..].to_vec())),
         Some("master") => return Ok(Command::Master(args[1..].to_vec())),
@@ -1109,6 +1133,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("backup") => return Ok(Command::Backup(args[1..].to_vec())),
         Some("unpack") => return Ok(Command::Unpack(args[1..].to_vec())),
         Some("floppy") => return Ok(Command::Floppy(args[1..].to_vec())),
+        Some("acronis") => return Ok(Command::Acronis(args[1..].to_vec())),
         Some(other) => return Err(format!("unknown command '{other}'")),
     };
     let mut device = None;

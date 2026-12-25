@@ -87,7 +87,7 @@ component SalvageButtons {
         }
         if SalvageState.busy: Button {
             text: SalvageState.phase == PagePhase.stopping ? "Stopping…" : "Stop salvage";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: "Ctrl+.";
             enabled: SalvageState.phase == PagePhase.working;
             hint: "Stop; what was saved so far is kept";

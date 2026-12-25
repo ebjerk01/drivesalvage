@@ -24,6 +24,9 @@ export component SectorMap {
     in property <bool> live;
     in property <length> pitch: 8px;
     in property <length> gap: 2px;
+    /// Bumped by the app once its `geometry` handler is set: the map
+    /// reports its size again (an unchanged size is never re-reported).
+    in property <int> epoch;
     callback geometry(int, int);
     pure callback describe(int) -> string;
     callback zoom-in(int);
@@ -39,6 +42,7 @@ export component SectorMap {
 
     changed cols => { root.geometry(root.cols, root.rows); }
     changed rows => { root.geometry(root.cols, root.rows); }
+    changed epoch => { root.geometry(root.cols, root.rows); }
     init => { root.geometry(root.cols, root.rows); }
 
     forward-focus: fs;
@@ -153,21 +157,27 @@ export component SectorMap {
                 accessible-label: self.text;
             }
         }
-        Rectangle {
-            height: legend-flow.preferred-height;
-            legend-flow := HorizontalLayout {
-                spacing: Theme.s4;
-                alignment: start;
-                for item in root.legend: HorizontalLayout {
-                    spacing: Theme.s1 + 2px;
-                    Rectangle {
-                        width: 10px; height: 10px; y: (parent.height - 10px) / 2;
-                        border-radius: 2px;
-                        background: Theme.map-color(item.state);
-                    }
-                    Text { text: item.label; font-family: Theme.font-sans; font-size: Theme.t-small; color: Theme.text-dim; vertical-alignment: center; }
-                    Text { text: item.count; font-family: Theme.font-mono; font-size: Theme.t-small; color: Theme.text; vertical-alignment: center; }
+        // The legend wraps: fixed-width entries, as many per row as fit.
+        legend-box := Rectangle {
+            property <length> item-w: 150px;
+            property <length> item-h: 18px;
+            property <length> gap-x: Theme.s3;
+            property <int> per-row: Math.max(1, Math.floor((self.width + self.gap-x) / (self.item-w + self.gap-x)));
+            min-width: self.item-w;
+            height: Math.ceil(root.legend.length / self.per-row) * self.item-h;
+            for item[i] in root.legend: HorizontalLayout {
+                x: Math.mod(i, legend-box.per-row) * (legend-box.item-w + legend-box.gap-x);
+                y: Math.floor(i / legend-box.per-row) * legend-box.item-h;
+                width: legend-box.item-w;
+                height: legend-box.item-h;
+                spacing: Theme.s1 + 2px;
+                Rectangle {
+                    width: 10px; height: 10px; y: (parent.height - 10px) / 2;
+                    border-radius: 2px;
+                    background: Theme.map-color(item.state);
                 }
+                Text { text: item.label; font-family: Theme.font-sans; font-size: Theme.t-small; color: Theme.text-dim; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; text: item.count; overflow: elide; font-family: Theme.font-mono; font-size: Theme.t-small; color: Theme.text; vertical-alignment: center; }
             }
         }
     }

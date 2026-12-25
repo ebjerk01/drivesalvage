@@ -13,13 +13,14 @@ use std::path::{Path, PathBuf};
 use drivesalvage_appcore::worklog::{short_time, End, JobEntry, LogLine};
 
 use crate::backup::Tone;
+use crate::status::Status;
 
 /// Which jobs the list shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Filter {
     #[default]
     All,
-    /// Failed or cancelled.
+    /// Failed, cancelled or finished with damage.
     Problems,
     /// No end recorded: running, or the app stopped.
     Open,
@@ -46,7 +47,9 @@ impl Filter {
     fn keeps(self, j: &JobEntry) -> bool {
         match self {
             Filter::All => true,
-            Filter::Problems => matches!(j.end, End::Failed(_) | End::Cancelled(_)),
+            Filter::Problems => {
+                matches!(j.end, End::Failed(_) | End::Cancelled(_) | End::Damaged(_))
+            }
             Filter::Open => j.end == End::Open,
         }
     }
@@ -55,24 +58,30 @@ impl Filter {
 /// The most lines of one work log kept on screen at once (the file has all).
 pub const MAX_LINES: usize = 20_000;
 
-/// A job's end in plain words, with its tone.
-pub fn end_text(e: &End) -> (String, Tone) {
+/// A job's state in the app's one vocabulary: a job that lost anything is
+/// "finished with damage", never complete.
+pub fn end_status(e: &End) -> Status {
     match e {
-        End::Open => ("running, or the app stopped".into(), Tone::Accent),
-        End::Ok(r) => (first_line(r), Tone::Good),
-        End::Cancelled(r) => (first_line(r), Tone::Warn),
-        End::Failed(r) => (first_line(r), Tone::Bad),
+        End::Open => Status::Working,
+        End::Ok(_) => Status::Complete,
+        End::Damaged(_) => Status::Damaged,
+        End::Cancelled(_) => Status::Stopped,
+        End::Failed(_) => Status::Failed,
+    }
+}
+
+/// A job's end in plain words, with its tone (the tone of its state).
+pub fn end_text(e: &End) -> (String, Tone) {
+    let t = end_status(e).tone();
+    match e {
+        End::Open => ("running, or the app stopped".into(), t),
+        End::Ok(r) | End::Damaged(r) | End::Cancelled(r) | End::Failed(r) => (first_line(r), t),
     }
 }
 
 /// The short status word of a job.
 pub fn end_word(e: &End) -> &'static str {
-    match e {
-        End::Open => "RUNNING",
-        End::Ok(_) => "DONE",
-        End::Cancelled(_) => "STOPPED",
-        End::Failed(_) => "FAILED",
-    }
+    end_status(e).word()
 }
 
 fn first_line(s: &str) -> String {
@@ -364,7 +373,11 @@ impl WorkLog {
                 Tone::Neutral,
             ),
             ("TOOK".into(), took, Tone::Neutral),
-            ("STATE".into(), end_word(&j.end).to_lowercase(), tone),
+            (
+                "STATE".into(),
+                end_status(&j.end).label().to_lowercase(),
+                tone,
+            ),
             ("STEPS".into(), steps.to_string(), Tone::Neutral),
             (
                 "PROBLEMS".into(),

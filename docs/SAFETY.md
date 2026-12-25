@@ -829,6 +829,32 @@ metadata, so a degraded array is not resynced or marked.
 - Metadata is parsed bounds-checked from bytes read into memory; hostile
   and random members are fuzz-tested (`md`, `lvm`, `guess`).
 
+## Encrypted volumes (`unlock`, `disk --unlock`)
+
+LUKS, BitLocker and VeraCrypt/TrueCrypt volumes in an image are opened only
+with a key the user supplies, and only read: no command is sent to any
+device, the image is never written, and the decrypted bytes stay in memory
+unless `unlock export` writes them to a new file (never over an existing
+one without `--force`; the output is plaintext and says so).
+
+Key handling:
+
+- Keys are read from a no-echo terminal prompt, the first line of standard
+  input (`--password-stdin`) or a file (`--key-file`, at most 8 MiB). Option
+  words that would put a key on the command line (`--password`,
+  `--passphrase`, `--key`, `--recovery-password`) are refused, and no
+  environment variable is read: both are visible to other users.
+- Keys and derived keys live in buffers zeroed on drop. They never appear in
+  output, `--json`, progress, errors, logs, the app's work log or job
+  folders; only which key slot or protector opened is reported.
+- Each supplied key is tried exactly once against each key slot, header copy
+  or protector the volume lists. There is no password list, dictionary,
+  brute force, cracking or key recovery, and no third-party unlock tool or
+  closed-source component is bundled or called.
+- Unreadable ciphertext stays unreadable: its whole encryption sector reads
+  as zeros and is marked bad, so nothing is reported intact that was not
+  read ([ENCRYPTED.md](ENCRYPTED.md)).
+
 ## Floppy images (`floppy`)
 
 `floppy` reads files only: flux captures (SCP, KryoFlux stream files, HFE)
@@ -877,5 +903,6 @@ truncated, bit-flipped and random input ([UNPACK.md](UNPACK.md)).
 
 ## Out of scope, permanently
 
-- Defeating encryption or passwords (SED/Opal, ATA security).
+- Defeating encryption or passwords (SED/Opal, ATA security), guessing or
+  recovering keys of encrypted volumes (only the user's own key opens them).
 - Modifying firmware or bypassing firmware signature checks.

@@ -144,7 +144,7 @@ component StopButton {
     HorizontalLayout {
         if ImagesState.busy: Button {
             text: ImagesState.phase == PagePhase.stopping ? "Stopping…" : "Stop";
-            kind: ButtonKind.danger;
+            kind: ButtonKind.secondary;
             shortcut: "Ctrl+.";
             enabled: ImagesState.phase == PagePhase.working;
             hint: "Stop the tool";

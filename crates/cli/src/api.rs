@@ -35,6 +35,7 @@ pub fn run(argv: &[String]) -> Done {
         Ok(Command::Disk(a)) => crate::disk::run_with(&a, &|| false, &mut std::io::sink()),
         Ok(Command::Android(a)) => crate::android::run_with(&a, &|| false, &mut std::io::sink()),
         Ok(Command::Raid(a)) => crate::raid::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Unlock(a)) => crate::unlock::run_with(&a, &|| false, &mut std::io::sink()),
         Ok(Command::Inspect(a)) => crate::convert::inspect_cmd(&a),
         Ok(Command::Convert(a)) => crate::convert::convert_cmd(&a),
         Ok(Command::Master(a)) => crate::master::master_cmd(&a),
@@ -127,6 +128,7 @@ pub fn run(argv: &[String]) -> Done {
         Ok(Command::Backup(a)) => crate::fbackup::run_with(&a, &|| false, &mut std::io::sink()),
         Ok(Command::Unpack(a)) => crate::unpack::run_with(&a, &|| false, &mut std::io::sink()),
         Ok(Command::Floppy(a)) => crate::floppy::run_with(&a, &|| false, &mut std::io::sink()),
+        Ok(Command::Acronis(a)) => crate::acronis::run_with(&a, &|| false, &mut std::io::sink()),
         Err(msg) => Done {
             out: String::new(),
             err: msg,

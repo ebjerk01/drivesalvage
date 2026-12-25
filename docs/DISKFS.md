@@ -96,8 +96,9 @@ cleanly on Ctrl-C. `drivesalvage disk --help` lists every option.
 
 ## Limits
 
-- Encrypted volumes (BitLocker, LUKS, VeraCrypt) are not read; they show up
-  as partitions without a known file system.
+- Encrypted volumes (BitLocker, LUKS, VeraCrypt) show up as partitions
+  without a known file system; with your key (`--unlock`) they are read
+  through a decrypted view ([ENCRYPTED.md](ENCRYPTED.md)).
 - Deleted files: only what the file system still records is found. Files
   whose records are gone can only be carved by content (the **Salvage**
   page's PhotoRec option, [SALVAGE.md](SALVAGE.md)).

@@ -100,6 +100,7 @@ pub fn jobs_text(index: &Path, n: usize) -> String {
         let end = match &j.end {
             crate::worklog::End::Open => "open".to_string(),
             crate::worklog::End::Ok(v) => format!("ok: {v}"),
+            crate::worklog::End::Damaged(v) => format!("damaged: {v}"),
             crate::worklog::End::Cancelled(v) => format!("cancelled: {v}"),
             crate::worklog::End::Failed(v) => format!("failed: {v}"),
         };

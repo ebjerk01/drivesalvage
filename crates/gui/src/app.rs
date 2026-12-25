@@ -134,6 +134,30 @@ pub struct App {
     stall: RefCell<drivesalvage_appcore::stall::StallWatch>,
 }
 
+/// How a question is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// The confirm button has the focus.
+    Plain,
+    /// The safe answer has the focus; the confirm button is not red
+    /// (stopping a job that keeps what it did, deleting a job's settings).
+    Careful,
+    /// The safe answer has the focus and the confirm button is red: the
+    /// answer destroys data (overwrites a device, prunes snapshots).
+    Destroys,
+}
+
+/// `true`: destroys data (the old `destructive` flag).
+impl From<bool> for Ask {
+    fn from(destructive: bool) -> Ask {
+        if destructive {
+            Ask::Destroys
+        } else {
+            Ask::Plain
+        }
+    }
+}
+
 fn ss(s: impl AsRef<str>) -> SharedString {
     SharedString::from(s.as_ref())
 }
@@ -327,26 +351,29 @@ impl App {
         self.show_stall(&view);
     }
 
-    /// Shows a stall view (the toast and its action).
+    /// Shows a stall view: a banner that stays in the status panel of the
+    /// page whose job reads (or at the top of any other page), with "Stop
+    /// waiting", until the stall ends.
     pub fn show_stall(&self, view: &drivesalvage_appcore::stall::StallView) {
         use drivesalvage_appcore::stall::{StallView, STOP_WAITING_HINT};
         match view {
             StallView::Show { text, stopping } => {
-                self.toast(&Notice {
-                    text: text.clone(),
-                    tone: Tone::Warn,
-                });
+                let page = crate::pages::jobs::stall_page(self);
                 self.with_ui(|ui| {
                     let s = ui.global::<AppState>();
-                    s.set_toast_action(ss(view.action()));
-                    s.set_toast_action_hint(ss(STOP_WAITING_HINT));
-                    s.set_toast_action_enabled(!*stopping);
+                    s.set_stall_text(ss(text));
+                    s.set_stall_page(ss(page));
+                    s.set_stall_page_title(ss(crate::pages::jobs::title(page)));
+                    s.set_stall_action(ss(view.action()));
+                    s.set_stall_action_hint(ss(STOP_WAITING_HINT));
+                    s.set_stall_action_enabled(!*stopping);
+                    s.set_stall_shown(true);
                 });
             }
             StallView::Hide => self.with_ui(|ui| {
                 let s = ui.global::<AppState>();
-                s.set_toast_shown(false);
-                s.set_toast_action(SharedString::new());
+                s.set_stall_shown(false);
+                s.set_stall_action(SharedString::new());
             }),
             StallView::Idle => {}
         }
@@ -449,6 +476,7 @@ impl App {
             app.with_ui(|ui| ui.global::<AppState>().set_toast_shown(false))
         }));
         state.on_toast_action_clicked(on(|app| app.stop_waiting()));
+        state.on_stall_action_clicked(on(|app| app.stop_waiting()));
         state.on_dialog_confirmed(on(|app| app.dialog_answer(true)));
         state.on_dialog_cancelled(on(|app| app.dialog_answer(false)));
         state.on_dialog_alt_chosen(on(|app| app.dialog_alt()));
@@ -562,6 +590,8 @@ impl App {
                 }
             }
         });
+        // The map may have sized itself before the handler existed.
+        b.set_map_epoch(1);
         let w = Rc::downgrade(self);
         b.on_map_describe(move |i| {
             w.upgrade()
@@ -637,7 +667,7 @@ impl App {
             g.set_total(gal.2.len() as i32);
         }
         g.set_stats(stats(vec![
-            ("DONE".into(), "46.2%".into(), Tone::Accent),
+            ("READ".into(), "46.2%".into(), Tone::Accent),
             ("FAILED".into(), "2\u{2009}318".into(), Tone::Warn),
             ("SPEED".into(), "10.9 MB/s".into(), Tone::Neutral),
             ("TIME LEFT".into(), "3 min 41 s".into(), Tone::Neutral),
@@ -713,6 +743,7 @@ impl App {
                 app.render_gallery_map();
             }
         });
+        g.set_map_epoch(1);
         let w = Rc::downgrade(self);
         g.on_map_describe(move |i| {
             w.upgrade()
@@ -890,9 +921,9 @@ impl App {
                     }
                     self.probe();
                 }
-                if let Some(n) = notice {
-                    self.toast(&n);
-                }
+                // The result (or why it stopped) stays in the page's own
+                // Result panel with its next steps; no toast over it.
+                drop(notice);
             }
             Msg::Ejected(_, r) => {
                 let mut b = self.backup.borrow_mut();
@@ -933,8 +964,9 @@ impl App {
         tone: Tone,
         confirm: &str,
         cancel: &str,
-        destructive: bool,
+        ask: impl Into<Ask>,
     ) {
+        let ask = ask.into();
         self.dialog.set(Some(action));
         self.with_ui(|ui| {
             let s = ui.global::<AppState>();
@@ -943,7 +975,10 @@ impl App {
             s.set_dialog_tone(ui_tone(tone));
             s.set_dialog_confirm(ss(confirm));
             s.set_dialog_cancel(ss(cancel));
-            s.set_dialog_destructive(destructive);
+            // The safe answer has the focus in a careful question too; only
+            // a question that destroys data gets a red button.
+            s.set_dialog_destructive(ask != Ask::Plain);
+            s.set_dialog_danger(ask == Ask::Destroys);
             s.set_dialog_alt(ss(""));
             s.set_dialog_shown(true);
             ui.invoke_focus_dialog();
@@ -1027,7 +1062,7 @@ impl App {
             Tone::Warn,
             "Stop backup",
             "Keep reading",
-            true,
+            Ask::Careful,
         );
     }
 
@@ -1188,7 +1223,12 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, d)| {
-                let (state, tone, active, progress) = b.drive_state(i);
+                let (mut state, mut tone, mut active, progress) = b.drive_state(i);
+                if !(b.selected == Some(i) && b.phase.busy()) {
+                    if let Some(owner) = crate::pages::jobs::drive_owner(self, &d.device) {
+                        (state, tone, active) = (owner, Tone::Accent, true);
+                    }
+                }
                 let medium = match (&b.disc, b.selected == Some(i)) {
                     (Some(disc), true) => format!("{} · {}", disc.profile, disc.title()),
                     (None, true) if b.phase.busy() => "Disc in use".into(),
@@ -1248,6 +1288,9 @@ impl App {
             Phase::Damaged => JobPhase::Damaged,
             Phase::Stopped => JobPhase::Stopped,
         });
+        let (w, wt) = b.status().pair();
+        s.set_word(ss(w));
+        s.set_word_tone(ui_tone(wt));
         let blocker = b.start_blocker();
         s.set_can_start(blocker.is_none());
         s.set_start_hint(ss(
@@ -1263,10 +1306,10 @@ impl App {
         s.set_progress(b.progress_fraction());
         s.set_progress_text(ss(b.progress_text()));
         s.set_live_stats(stats(b.live_stats()));
+        // Coloured by what the job lost, as the chip (src/status.rs).
         let (verdict, tone) = match (&b.outcome, &b.error, b.phase) {
-            (Some(o), _, Phase::Done) => (o.verdict.clone(), Tone::Good),
-            (Some(o), _, _) => (o.verdict.clone(), Tone::Warn),
-            (None, Some(e), _) => (e.clone(), Tone::Bad),
+            (Some(o), _, _) => (o.verdict.clone(), b.status().tone()),
+            (None, Some(e), _) => (e.clone(), b.status().tone()),
             (None, None, Phase::Stopped) => (
                 "Project opened. Insert the original disc to read the damaged areas again, or re-export without a disc.".into(),
                 Tone::Neutral,

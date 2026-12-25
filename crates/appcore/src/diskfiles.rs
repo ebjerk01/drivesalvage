@@ -783,7 +783,7 @@ pub fn copy(c: &Copy, stop: &AtomicBool, update: &mut dyn FnMut(Update)) -> Resu
             res.verdict = copied_verdict(&res);
             Ok(res)
         },
-        |r| r.verdict.clone(),
+        |r| (r.verdict.clone(), r.damaged > 0 || !r.errors.is_empty()),
     )
 }
 

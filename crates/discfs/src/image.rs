@@ -252,6 +252,12 @@ impl<R: Read + Seek> DiscImage<R> {
         &mut self.inner
     }
 
+    /// The underlying reader, giving up the image (an encrypted volume's
+    /// decrypted view is built over it, `drivesalvage-unlock`).
+    pub fn into_inner(self) -> R {
+        self.inner
+    }
+
     /// The bad areas from the mapfile.
     pub fn bad(&self) -> &BadRanges {
         &self.bad

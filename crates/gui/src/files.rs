@@ -871,19 +871,24 @@ impl Files {
         }
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
-        match (self.phase, self.job) {
-            (Phase::Idle, _) => ("READY", Tone::Neutral),
-            (Phase::Working, Some(Job::Copy)) => ("COPYING", Tone::Accent),
-            (Phase::Working, _) => ("READING", Tone::Accent),
-            (Phase::Stopping, _) => ("STOPPING", Tone::Warn),
-            (Phase::Done, _) => ("DONE", Tone::Good),
-            (Phase::Problems, _) if self.copied.as_ref().is_some_and(|c| c.cancelled) => {
-                ("STOPPED", Tone::Unknown)
-            }
-            (Phase::Problems, _) => ("DAMAGE", Tone::Warn),
-            (Phase::Failed, _) => ("FAILED", Tone::Bad),
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
+        match self.phase {
+            Phase::Idle => Status::idle(
+                false,
+                self.scan_blocker().is_none() || self.copy_blocker().is_none(),
+            ),
+            Phase::Working => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Problems if self.copied.as_ref().is_some_and(|c| c.cancelled) => Status::Stopped,
+            Phase::Problems => Status::Damaged,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 
     /// What the source panel says about the input.

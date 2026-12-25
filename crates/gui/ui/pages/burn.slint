@@ -154,13 +154,6 @@ component BurnButtons {
             hint: BurnState.can-check ? "Ask the drive what would be written; nothing is written (Ctrl+Return)" : BurnState.check-hint;
             clicked => { BurnState.check(); }
         }
-        if !BurnState.busy: Button {
-            text: BurnState.write-label;
-            kind: ButtonKind.danger;
-            enabled: BurnState.can-write;
-            hint: BurnState.can-write ? "Write, after one more question" : BurnState.write-hint;
-            clicked => { BurnState.write(); }
-        }
         if BurnState.busy: Button {
             text: BurnState.phase == PagePhase.stopping ? "Stopping…" : "Stop writing";
             kind: ButtonKind.danger;
@@ -168,6 +161,95 @@ component BurnButtons {
             enabled: BurnState.phase == PagePhase.working;
             hint: "Stop between writes; a stopped burn can leave the disc unusable";
             clicked => { BurnState.stop(); }
+        }
+    }
+}
+
+/// What the write destroys: a red row, the device and its size in bold.
+component DangerRow inherits Rectangle {
+    in property <string> head;
+    in property <string> text;
+    background: Theme.bad-tint;
+    border-radius: Theme.r-md;
+    border-width: 1px;
+    border-color: Theme.bad;
+    min-height: col.preferred-height;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "Warning: " + root.head + ". " + root.text;
+    col := HorizontalLayout {
+        padding: Theme.s3;
+        spacing: Theme.s3;
+        Text {
+            text: "⚠";
+            font-size: Theme.t-title;
+            color: Theme.bad;
+            vertical-alignment: top;
+            accessible-role: none;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.head;
+                wrap: word-wrap;
+                font-family: Theme.font-mono;
+                font-size: Theme.t-body;
+                font-weight: 700;
+                color: Theme.bad;
+                accessible-role: none;
+            }
+            Text {
+                text: root.text;
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-body;
+                color: Theme.text;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+/// Writing is off in Settings: said where it matters, with the way there.
+component WritingOff inherits Rectangle {
+    background: Theme.warn-tint;
+    border-radius: Theme.r-md;
+    border-width: 1px;
+    border-color: Theme.warn.with-alpha(0.6);
+    min-height: row.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: "Writing is turned off";
+    row := HorizontalLayout {
+        padding: Theme.s3;
+        spacing: Theme.s3;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: "Writing is turned off";
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-body;
+                font-weight: 700;
+                color: Theme.warn;
+            }
+            Text {
+                text: "This page only shows what would be written. Turn on “Allow burning discs and writing USB sticks” in Settings to write.";
+                wrap: word-wrap;
+                font-family: Theme.font-sans;
+                font-size: Theme.t-small;
+                color: Theme.text;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Turn on writing…";
+                compact: true;
+                hint: "Open Settings, Opt-in, where Writing is";
+                clicked => { BurnState.open-settings(); }
+            }
         }
     }
 }
@@ -198,19 +280,7 @@ component PlanPanel inherits Panel {
         label: "Dry run";
         rows: BurnState.plan-rows;
     }
-    if BurnState.identity != "" && !BurnState.allowed: Banner {
-        tone: Tone.warn;
-        text: "Writing is off in Settings (“Allow burning discs and writing USB sticks”): this page only shows what would be written.";
-    }
-    if BurnState.identity != "" && !BurnState.allowed: HorizontalLayout {
-        alignment: start;
-        Button {
-            text: "Open Settings";
-            compact: true;
-            hint: "Turn Writing on in Settings";
-            clicked => { BurnState.open-settings(); }
-        }
-    }
+    if BurnState.danger-head != "": DangerRow { head: BurnState.danger-head; text: BurnState.danger-text; }
     if BurnState.identity != "" && BurnState.allowed: VerticalLayout {
         spacing: Theme.s2;
         Overline { text: "CONFIRM"; }
@@ -237,6 +307,28 @@ component PlanPanel inherits Panel {
             text <=> BurnState.typed;
             edited(t) => { BurnState.set-typed(t); }
             accepted(t) => { if BurnState.can-write { BurnState.write(); } }
+        }
+        // Live: matches or not, as it is typed.
+        Text {
+            text: BurnState.typed-match == 1 ? "✓ Matches: the write can start"
+                : BurnState.typed-match == 2 ? "✗ Does not match the identity above" : "Type it exactly; the write button stays off until it matches";
+            wrap: word-wrap;
+            font-family: Theme.font-sans;
+            font-size: Theme.t-small;
+            font-weight: BurnState.typed-match == 0 ? 400 : 600;
+            color: BurnState.typed-match == 1 ? Theme.good : BurnState.typed-match == 2 ? Theme.bad : Theme.text-dim;
+            accessible-role: AccessibleRole.text;
+            accessible-live-region: polite;
+        }
+        if !BurnState.busy: HorizontalLayout {
+            alignment: start;
+            Button {
+                text: BurnState.write-label;
+                kind: BurnState.write-danger ? ButtonKind.danger : ButtonKind.primary;
+                enabled: BurnState.can-write;
+                hint: BurnState.can-write ? "Write, after one more question" : BurnState.write-hint;
+                clicked => { BurnState.write(); }
+            }
         }
     }
 }
@@ -285,7 +377,7 @@ export component BurnPage {
         spacing: Theme.s3;
         PageTitle {
             title: "Burn";
-            subtitle: "Write an image or a folder to a disc, or an image to a USB stick. A dry run shows first what would be written and where; nothing is written unless Writing is on in Settings and you type the identity it shows.";
+            subtitle: "Write an image or a folder to a disc, or an image to a USB stick. A dry run first shows what would be written and where.";
             VerticalLayout { alignment: center; BurnButtons { } }
         }
         HorizontalLayout {
@@ -318,6 +410,7 @@ export component BurnPage {
                         width: parent.width;
                         height: Math.max(self.preferred-height, parent.height);
                         spacing: Theme.s3;
+                        if !BurnState.allowed: WritingOff { }
                         PlanPanel { vertical-stretch: 0; }
                         JobPanel { vertical-stretch: 0; }
                         EventsPanel { vertical-stretch: 1; min-height: 160px; }
@@ -338,6 +431,7 @@ export component BurnPage {
             padding: Theme.s3;
             spacing: Theme.s3;
             PageTitle { title: "Burn"; narrow: true; BurnButtons { } }
+            if !BurnState.allowed && !BurnState.busy: WritingOff { }
             // A write under way or its result first.
             if BurnState.busy || BurnState.has-result: JobPanel { }
             WherePanel { }

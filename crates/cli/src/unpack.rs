@@ -54,6 +54,9 @@ directory is gone. Deflate data after a hole is lost (it cannot be
 resumed). MTF members are SET/VOLUME/PATH (set-1/C/Users/...); NTFS
 alternate data streams are members FILE:STREAM; encrypted, password
 protected and software-compressed (LZS) sets are listed, not extracted.
+Acronis True Image .tib file backups (2015 and later) are read with all
+their slices (found next to the file): members are DRIVE/PATH (N/docs/..),
+every block's checksum is verified; see docs/ACRONIS.md.
 
 Options:
     --format tar|cpio|zip|mtf|raw the archive format (default: detected)
@@ -65,6 +68,8 @@ Options:
     --next PATH                   MTF: the next medium of a backup that spans
                                   media (a tape read folder or a .bkf);
                                   repeat in order
+    --backup-version N            Acronis .tib: the backup version (slice)
+                                  to read (default: the newest)
     --max-output BYTES            extract: stop after this many bytes
                                   (default 64 GiB)
     --max-decoded BYTES           stop decompressing after this many bytes
@@ -199,6 +204,13 @@ pub fn parse(args: &[String]) -> Result<Option<UnpackArgs>, String> {
             "--index" => a.opts.ltfs_index = Some(PathBuf::from(value("--index")?)),
             "--ltfs-other" => a.opts.ltfs_other = Some(PathBuf::from(value("--ltfs-other")?)),
             "--next" => a.opts.mtf_next.push(PathBuf::from(value("--next")?)),
+            "--backup-version" => {
+                let v = value("--backup-version")?;
+                a.opts.tib_version = Some(
+                    v.parse()
+                        .map_err(|_| format!("--backup-version: '{v}' is not a version number"))?,
+                );
+            }
             "--max-output" => a.max_output = number("--max-output", &value("--max-output")?)?,
             "--max-decoded" => {
                 a.opts.limits.max_decoded = number("--max-decoded", &value("--max-decoded")?)?

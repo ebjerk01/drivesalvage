@@ -73,7 +73,7 @@ pub fn demo_jobs() -> Vec<JobEntry> {
             22,
             "10:15",
             6,
-            End::Ok("3 files damaged (412 kB missing); 2 318 unreadable sectors".into()),
+            End::Damaged("3 files damaged (412 kB missing); 2 318 unreadable sectors".into()),
         ),
         job(
             "library-check",

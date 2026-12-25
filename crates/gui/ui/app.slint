@@ -19,7 +19,7 @@ import { BackupPage, PhaseChip } from "pages/backup.slint";
 import { GalleryPage } from "pages/gallery.slint";
 import { PlaceholderPage } from "pages/placeholder.slint";
 // The pages beyond Disc backup (src/pages/).
-import { ListRow, LogRow, HopView } from "components/pagekit.slint";
+import { ListRow, LogRow, HopView, StallBanner } from "components/pagekit.slint";
 import { PagePhase, WorklogState, DrivesState, AudioState, TrackRow, LibraryState, DriveChoice, CardView } from "pagestate.slint";
 import { WorklogPage } from "pages/worklog.slint";
 import { DrivesPage } from "pages/drives.slint";
@@ -51,6 +51,20 @@ export { ListRow, LogRow, HopView, PagePhase, WorklogState, DrivesState, AudioSt
 export { CheckView, StepView, RescueState, FilesState, ImagesState, SalvageState, DiagnoseState }
 export { BurnState, EccState, VdrivesState, TapeState, CreateState, SettingsState, AboutState, FbackupState }
 export { ArchivesState, SetView }
+
+/// A stall shows in the status panel of these pages' jobs (src/pages/jobs.rs, STALL_PAGES).
+component StallElsewhere inherits VerticalLayout {
+    in property <bool> narrow;
+    // Only as high as the banner (nothing when hidden): the page takes the rest.
+    vertical-stretch: 0;
+    property <bool> in-panel: AppState.page == AppState.stall-page
+        && (AppState.stall-page == "backup" || AppState.stall-page == "audio" || AppState.stall-page == "library" || AppState.stall-page == "rescue");
+    out property <bool> shown: AppState.stall-shown && !self.in-panel;
+    padding-left: root.shown ? (root.narrow ? Theme.s3 : Theme.s5) : 0px;
+    padding-right: self.padding-left;
+    padding-top: root.shown ? (root.narrow ? Theme.s3 : Theme.s4) : 0px;
+    if root.shown: StallBanner { elsewhere: true; }
+}
 
 component Content {
     in property <bool> narrow;
@@ -212,10 +226,15 @@ export component AppWindow inherits Window {
                 navigate(id) => { root.open-page(id); }
                 menu => { root.show-menu(); }
             }
-            Content { narrow: false; horizontal-stretch: 1; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                StallElsewhere { narrow: false; }
+                Content { narrow: false; vertical-stretch: 1; }
+            }
         }
         if root.narrow: VerticalLayout {
             TopBar { menu => { root.drawer-open = true; drawer.focus-list(); } main-menu => { root.show-menu(); } }
+            StallElsewhere { narrow: true; }
             Content { narrow: true; vertical-stretch: 1; }
         }
     }
@@ -239,10 +258,15 @@ export component AppWindow inherits Window {
         menu => { root.drawer-open = false; root.show-menu(); }
     }
 
+    // Toasts are short confirmations ("Report copied") and never cover a
+    // control: over the sidebar's foot (drives and version) in the wide
+    // layout, over the top bar's middle (its drive lights) in the narrow
+    // one, one line there. Results and stalls are banners in the pages.
     toast := Toast {
-        max-text-width: Math.min(560px, root.width - 2 * Theme.s3);
-        x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - Theme.s5;
+        one-line: root.narrow;
+        max-text-width: root.narrow ? root.width - 104px - 48px : 232px - 2 * Theme.s3;
+        x: root.narrow ? 104px : Theme.s3;
+        y: root.narrow ? 2px : parent.height - self.height - Theme.s3;
         text: AppState.toast-text;
         tone: AppState.toast-tone;
         shown: AppState.toast-shown;
@@ -263,6 +287,7 @@ export component AppWindow inherits Window {
         confirm-text: AppState.dialog-confirm;
         cancel-text: AppState.dialog-cancel;
         destructive: AppState.dialog-destructive;
+        danger: AppState.dialog-danger;
         alt-text: AppState.dialog-alt;
         confirmed => { AppState.dialog-confirmed(); }
         cancelled => { AppState.dialog-cancelled(); }

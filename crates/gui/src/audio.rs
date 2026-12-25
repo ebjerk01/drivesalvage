@@ -899,16 +899,23 @@ impl Audio {
     }
 
     /// The phase word for the badge.
-    pub fn word(&self) -> (&'static str, Tone) {
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         match self.phase {
-            Phase::Idle if self.disc.is_some() => ("READY", Tone::Neutral),
-            Phase::Idle => ("IDLE", Tone::Unknown),
-            Phase::Ripping => ("RIPPING", Tone::Accent),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("DONE", Tone::Good),
-            Phase::Problems => ("CHECK TRACKS", Tone::Warn),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle => Status::idle(
+                self.loaded && self.device().is_none(),
+                self.blocker().is_none(),
+            ),
+            Phase::Ripping => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            Phase::Problems => Status::Damaged,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 }
 

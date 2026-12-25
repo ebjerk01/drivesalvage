@@ -14,16 +14,14 @@ import { SectorMap } from "../components/sectormap.slint";
 import { StatGrid } from "../components/statgrid.slint";
 import { TreeTable } from "../components/treetable.slint";
 import { LogConsole } from "../components/logconsole.slint";
-import { Segmented } from "../components/pagekit.slint";
+import { Segmented, StallBanner, Subtitle } from "../components/pagekit.slint";
+import { AppState } from "../state.slint";
 
 export component PhaseChip {
     property <JobPhase> p: BackupState.phase;
-    property <Tone> tone: p == JobPhase.running || p == JobPhase.cancelling ? Tone.accent
-        : p == JobPhase.done ? Tone.good : p == JobPhase.damaged ? Tone.warn
-        : p == JobPhase.stopped ? Tone.bad : Tone.unknown;
-    property <string> text: p == JobPhase.running ? "READING" : p == JobPhase.cancelling ? "STOPPING"
-        : p == JobPhase.done ? "FINISHED" : p == JobPhase.damaged ? "FINISHED · DAMAGE"
-        : p == JobPhase.stopped ? "STOPPED" : BackupState.disc-ready ? "READY" : "IDLE";
+    // Which state applies is decided in Rust (src/status.rs).
+    property <Tone> tone: BackupState.word-tone;
+    property <string> text: BackupState.word;
     height: 26px;
     width: row.preferred-width;
     accessible-role: AccessibleRole.text;
@@ -66,12 +64,8 @@ component PageHeader {
                 color: Theme.text;
                 accessible-role: AccessibleRole.text;
             }
-            if !root.narrow: Text {
+            if !root.narrow: Subtitle {
                 text: "Back up a CD, DVD or Blu-ray into a recovery project: every read is kept, failed sectors are retried. Nothing is ever written to the disc.";
-                wrap: word-wrap;
-                font-family: Theme.font-sans;
-                font-size: Theme.t-small;
-                color: Theme.text-dim;
             }
         }
         VerticalLayout { alignment: center; PhaseChip { } }
@@ -226,6 +220,7 @@ component SetupPanel inherits Panel {
 component RunPanel inherits Panel {
     title: BackupState.phase == JobPhase.cancelling ? "STOPPING" : "READING";
     note: BackupState.project;
+    if AppState.stall-shown && AppState.stall-page == "backup": StallBanner { }
     HorizontalLayout {
         spacing: Theme.s2;
         Spinner { size: 14px; y: (parent.height - 14px) / 2; }
@@ -251,7 +246,7 @@ component RunPanel inherits Panel {
     StatGrid { stats: BackupState.live-stats; columns: 2; large: true; }
     Button {
         text: BackupState.phase == JobPhase.cancelling ? "Stopping…" : "Cancel";
-        kind: ButtonKind.danger;
+        kind: ButtonKind.secondary;
         shortcut: "Ctrl+.";
         enabled: BackupState.can-cancel;
         hint: "Stop after the current read; the project keeps everything read so far";
@@ -340,6 +335,7 @@ component MapPanel inherits Panel {
         scale-text: BackupState.map-scale;
         summary: BackupState.map-summary;
         live: BackupState.map-live;
+        epoch: BackupState.map-epoch;
         geometry(c, r) => { BackupState.map-geometry(c, r); }
         describe(i) => { return BackupState.map-describe(i); }
         zoom-in(i) => { BackupState.map-zoom-in(i); }

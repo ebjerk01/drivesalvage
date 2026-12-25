@@ -37,6 +37,7 @@
 //! and metadata size caps) and decoded output is capped by [`Limits`].
 //! Encrypted zip members are listed as encrypted, never attacked.
 
+pub mod acronis;
 pub mod codec;
 pub mod cpio;
 pub mod detect;
@@ -463,6 +464,9 @@ pub struct Options {
     /// MTF: the next media of a backup that spans media, in order (tape
     /// read folders or `.bkf`/image files).
     pub mtf_next: Vec<std::path::PathBuf>,
+    /// Acronis `.tib`: the backup version (slice) to read; the newest when
+    /// `None`.
+    pub tib_version: Option<u32>,
 }
 
 /// Progress of a read.
@@ -605,6 +609,24 @@ pub fn read_path(
     opts: &Options,
     sink: &mut dyn Sink,
 ) -> Result<Report, Error> {
+    // Acronis .tib file backups: their own reader (slices next to the file).
+    if path.is_file() && acronis::is_tib(path) {
+        let mut report = Report {
+            complete: true,
+            ..Report::default()
+        };
+        if map.is_some() {
+            report.notes.push(
+                "the mapfile is not used for .tib backups: damaged blocks are found by their \
+                 checksums"
+                    .into(),
+            );
+        }
+        acronis::read(path, opts, sink, &mut report)?;
+        report.summary = Summary::of(&report.members);
+        report.detail = detail(&report);
+        return Ok(report);
+    }
     let mtf_wanted = opts.format == Some(Format::Mtf) || !opts.mtf_next.is_empty();
     if (path.is_dir() && !ltfs::is_ltfs_dir(path) && (mtf_wanted || mtf::is_mtf_dir(path)))
         || (path.is_file() && mtf_wanted)

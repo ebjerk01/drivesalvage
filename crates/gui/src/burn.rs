@@ -577,14 +577,73 @@ impl Burn {
                     return (b, Tone::Neutral);
                 }
                 match self.write_blocker() {
-                    None => (
-                        format!("Ready to {}: press Write…", self.next_what().to_lowercase()),
-                        Tone::Accent,
-                    ),
+                    None => (format!("Ready: press {}", self.write_label()), Tone::Accent),
                     Some(b) => (b, Tone::Neutral),
                 }
             }
         }
+    }
+
+    /// What the write destroys, for a red warning row: (what, in bold:
+    /// the device and its size; what happens to it). `None` when nothing
+    /// that is there now is lost (a blank disc, a test write).
+    pub fn danger_row(&self) -> Option<(String, String)> {
+        let (r, p) = self.plan.as_ref().filter(|(_, p)| p.ok)?;
+        match r {
+            Request::Usb { .. } => {
+                let o = p.overwrite.as_ref()?;
+                let head = format!(
+                    "{} · {}{}",
+                    o.device,
+                    crate::human::bytes(o.size_bytes),
+                    if o.name.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {}", o.name)
+                    }
+                );
+                Some((
+                    head,
+                    format!(
+                        "Everything in its first {} is overwritten and lost.",
+                        crate::human::bytes(o.write_bytes)
+                    ),
+                ))
+            }
+            Request::Disc {
+                device,
+                erase: true,
+                simulate: false,
+                ..
+            } => Some((
+                format!("{} · {}", device.display(), p.target),
+                "The disc is erased first: everything on it now is lost.".into(),
+            )),
+            Request::Disc { .. } => None,
+        }
+    }
+
+    /// The write button: the write, the device and, for a stick, its size
+    /// ("Overwrite /dev/sdx (16.0 GB)…").
+    pub fn write_label(&self) -> String {
+        let what = self.next_what();
+        let Some(t) = self.current_target() else {
+            return format!("{what}…");
+        };
+        let size = self
+            .plan
+            .as_ref()
+            .and_then(|(_, p)| p.overwrite.as_ref())
+            .map(|o| format!(" ({})", crate::human::bytes(o.size_bytes)))
+            .unwrap_or_default();
+        format!("{what} {}{size}…", t.node.display())
+    }
+
+    /// The typed identity against the dry run's: `None` while nothing is
+    /// typed, else whether it matches exactly.
+    pub fn typed_matches(&self) -> Option<bool> {
+        let id = self.identity()?;
+        (!self.typed.is_empty()).then(|| confirmed(id, &self.typed))
     }
 
     /// The write the current settings would do.
@@ -592,18 +651,36 @@ impl Burn {
         self.request().as_ref().map_or("Write", what)
     }
 
-    pub fn word(&self) -> (&'static str, Tone) {
+    /// The page's state. Before a dry run the dry run is the main action;
+    /// after one, the write: Ready only once Writing is on and the typed
+    /// identity matches. No drive or stick, a refused dry run or Writing
+    /// off is Blocked.
+    pub fn status(&self) -> crate::status::Status {
+        use crate::status::Status;
         match self.phase {
-            Phase::Idle if self.checking => ("CHECKING", Tone::Accent),
-            Phase::Idle if !self.allowed => ("DRY RUN ONLY", Tone::Neutral),
-            Phase::Idle => ("READY", Tone::Neutral),
-            Phase::Working => ("WRITING", Tone::Accent),
-            Phase::Stopping => ("STOPPING", Tone::Warn),
-            Phase::Done => ("DONE", Tone::Good),
-            Phase::Problems => ("MISMATCH", Tone::Bad),
-            Phase::Stopped => ("STOPPED", Tone::Warn),
-            Phase::Failed => ("FAILED", Tone::Bad),
+            Phase::Idle if self.checking => Status::Working,
+            Phase::Idle if self.targets.is_empty() && self.loaded => Status::Blocked,
+            // The page's purpose is the write: Blocked while writing is
+            // off, Needs input until the dry run and the typed identity
+            // allow it, Ready only then (the dry run alone is not Ready).
+            Phase::Idle => match &self.plan {
+                _ if self.plan_error.is_some() || !self.allowed => Status::Blocked,
+                None => Status::NeedsInput,
+                Some((_, p)) if !p.ok => Status::Blocked,
+                Some(_) => Status::idle(false, self.write_blocker().is_none()),
+            },
+            Phase::Working => Status::Working,
+            Phase::Stopping => Status::Stopping,
+            Phase::Done => Status::Complete,
+            // The read-back found differences: the copy is not usable.
+            Phase::Problems => Status::Failed,
+            Phase::Stopped => Status::Stopped,
+            Phase::Failed => Status::Failed,
         }
+    }
+
+    pub fn word(&self) -> (&'static str, Tone) {
+        self.status().pair()
     }
 }
 
@@ -645,6 +722,7 @@ mod tests {
             checks: Vec::new(),
             needs_erase: false,
             error: (!ok).then(|| "this erases the disc: add --erase".into()),
+            overwrite: None,
         }
     }
 
@@ -678,7 +756,7 @@ mod tests {
         assert_eq!(b.identity(), Some("VR1:CD-R"));
         // Writing off: never.
         assert!(b.write_blocker().unwrap().contains("off in Settings"));
-        assert_eq!(b.word().0, "DRY RUN ONLY");
+        assert_eq!(b.word().0, "BLOCKED");
         b.allowed = true;
         assert!(b.write_blocker().unwrap().contains("Type VR1:CD-R"));
         b.set_typed("VR1:CD-RW");

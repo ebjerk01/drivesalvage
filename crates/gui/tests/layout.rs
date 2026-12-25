@@ -12,7 +12,9 @@
 //! Tab keeps the focused control in view in every scrolling column: the
 //! record column of the Disc library at 1366x700, and every page at a
 //! short laptop window and in the narrow layout. Every button stays inside
-//! its panel in every screenshot state, at 1366x700 and 420x800.
+//! its panel in every screenshot state, at 1366x700 and 420x800. No panel
+//! runs past the window, and a page's header keeps its height in every
+//! state, at 1280x800 and 420x800.
 //!
 //! Every check runs once per font ("leg"): Inter, the app's font, and each
 //! installed fallback the app may pick without it (DejaVu Sans, Noto Sans,
@@ -360,6 +362,71 @@ fn buttons_stay_inside_their_panels() {
             "buttons run past their panel:\n{}",
             bad.join("\n")
         );
+    });
+}
+
+/// No panel runs past the window's sides, and a page's header (its title,
+/// subtitle and buttons) keeps its height in every state of the page, at
+/// 1280x800 and in the narrow layout (420x800): the outside review found
+/// Disk rescue's running column past the window edge and the panels
+/// jumping up when a job started (the subtitle wrapped to two lines or
+/// one by the header buttons' width).
+#[test]
+fn panels_fit_and_headers_hold_still() {
+    i_slint_backend_testing::init_no_event_loop();
+    each_font("panels_fit_and_headers_hold_still", |leg| {
+        let mut bad = Vec::new();
+        for size in [(1280.0, 800.0), (NARROWEST, 800.0)] {
+            // Page id -> (state, header height) of its first state.
+            let mut first: Vec<(String, String, f32)> = Vec::new();
+            for (name, state) in shots::STATES {
+                let (ui, app) = setup_with(size.0, size.1, true);
+                state(&app, &ui);
+                app::pump();
+                let page = ui
+                    .global::<drivesalvage_gui::ui::AppState>()
+                    .get_page()
+                    .to_string();
+                let panels = ElementQuery::from_root(&ui)
+                    .match_descendants()
+                    .match_inherits("Panel")
+                    .find_all();
+                for panel in panels {
+                    let p = rect(&panel);
+                    if p.2 - p.0 <= 0.0 || p.3 - p.1 <= 0.0 {
+                        continue;
+                    }
+                    if p.0 < -0.5 || p.2 > size.0 + 0.5 {
+                        let msg = format!(
+                            "{leg} {name} at {}x{}: panel {:?} {p:?} runs past the window",
+                            size.0,
+                            size.1,
+                            panel.accessible_label().unwrap_or_default()
+                        );
+                        if !bad.contains(&msg) {
+                            bad.push(msg);
+                        }
+                    }
+                }
+                let headers: Vec<Rect> = ["PageTitle", "PageHeader"]
+                    .iter()
+                    .flat_map(|k| ElementHandle::find_by_element_type_name(&ui, k))
+                    .map(|h| rect(&h))
+                    .filter(|r| r.2 - r.0 > 0.0)
+                    .collect();
+                let Some(h) = headers.first() else { continue };
+                let height = h.3 - h.1;
+                match first.iter().find(|(p, _, _)| *p == page) {
+                    None => first.push((page, (*name).to_owned(), height)),
+                    Some((_, was, h0)) if (height - h0).abs() > 0.5 => bad.push(format!(
+                        "{leg} {name} at {}x{}: the {page} header is {height} px high, {h0} in {was}",
+                        size.0, size.1
+                    )),
+                    Some(_) => {}
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     });
 }
 

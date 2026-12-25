@@ -68,6 +68,11 @@ with demo data by the app's own screenshot mode
   ([DISKFS](docs/DISKFS.md)); qcow2, VMDK, VDI and E01 images; md RAID and LVM
   ([RAID](docs/RAID.md)); read-only ZFS pool recovery ([ZFS](docs/ZFS.md));
   Android partitions and images ([ANDROID](docs/ANDROID.md)).
+- **Encrypted volumes with your own key**: LUKS1/LUKS2, VeraCrypt/TrueCrypt and
+  BitLocker, opened read-only with the password, key file or recovery key you
+  give it, so a damaged encrypted disk can be rescued and browsed like any
+  other ([ENCRYPTED](docs/ENCRYPTED.md)). No guessing, no cracking.
+- **Acronis True Image backups** without Acronis: `.tibx` disk images (every version, split, AES with your password) and `.tib` file backups, damage reported ([ACRONIS](docs/ACRONIS.md)).
 - **File backups**: versioned, deduplicating, verifiable backups of folders
   with parity, retention and systemd timers ([FBACKUP](docs/FBACKUP.md)).
 - **Damaged archives and media**: tar, cpio, zip, compressed streams and
@@ -173,7 +178,9 @@ them.
   results, never as a source. See [docs/CLEANROOM.md](docs/CLEANROOM.md).
   Sources and oracles per component: [docs/PROVENANCE.md](docs/PROVENANCE.md).
 - **Bring your own firmware.** The project will never host or ship vendor firmware.
-- **No encryption bypass.** No features to defeat SED/Opal or ATA security.
+- **No encryption bypass.** Encrypted volumes open only with a key the user
+  supplies, one try per key: no password lists, brute force or key recovery.
+  No features to defeat SED/Opal or ATA security.
 
 ## Building
 
@@ -233,7 +240,9 @@ instead.
 
 drivesalvage is a recovery tool. It does not decrypt or remove copy protection
 (CSS, AACS, BD+, CPRM), contains no keys, does not bypass drive passwords or
-encryption, and never ships vendor firmware. Protection-related data on a disc
+encryption, and never ships vendor firmware. Encrypted volumes (LUKS,
+VeraCrypt/TrueCrypt, BitLocker) are opened only with the password or key their
+owner gives it; it never guesses, cracks or recovers keys. Protection-related data on a disc
 is only reported, and the few grey-area features (for example raw reads on
 drives running community firmware) are opt-in and off by default. Use it on
 discs and drives you own or are allowed to recover.
